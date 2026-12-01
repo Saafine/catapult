@@ -45,7 +45,14 @@
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
-    ufo: { t: 4.5, vx: 4200 }
+    ufo: { t: 4.5, vx: 4200 },
+    // boost lanes: above the cloud deck a line of gifts leads to a guaranteed rocket/firework.
+    // launch lane (only after a PERFECT jump) after launchKm if y >= launchMinY; then only while minY <= y <= maxY. gapKm: km between lanes (+growKm per lane);
+    // climb: how fast (u/s at the dog's speed) the lane rises from its entry point, so you must flap along it to reach the prize.
+    lane: { launchKm: 3, launchMinY: 1100, minY: 2700, maxY: 4800, minVy: -900, gapKm: [5, 7], growKm: 2.5, max: 3, n: 7, dx: 230, climb: 520, launchClimb: 560, riseMin: 30, riseMax: 95, magnetR: 150, rocketMagnetR: 220 },
+    // stomp-bounce chains: each consecutive stomp landing (no plain landing in between) adds
+    // `step` to the horizontal speed multiplier (cap `max`) and `vyStep` to the bounce height.
+    chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 }
   });
 
   O.reset = function (w) {
@@ -54,6 +61,7 @@
     w.genCells = {};
     w.cold = 0;
     w.giftCombo = { n: 0, t: 0 };
+    w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     parts.length = 0; shells.length = 0;
   };
 
@@ -72,6 +80,7 @@
     sleigh: { r: 120, vx: 650 },
     storm: { r: 250 },
     wind: { w: 2200, h: 1400 },
+    lane: { w: 2000, h: 800 },
     hole: { w: 240, y: 0 },
     crater: { w: 340, y: 0 },
     ufo: { r: 150 }
@@ -276,6 +285,78 @@
         genSky(w, i, b);
       }
     }
+    laneDirector(w, p);
+  }
+
+  /* ------------------------------------------------------------ boost lanes */
+  // Lanes of glowing gifts that lead to a guaranteed rocket/firework, so a skilled
+  // flyer can push further on purpose. Lane 0 is a "launch lane" (a firework, offered
+  // after a PERFECT jump once past TUNE.lane.launchKm and flying high); lanes otherwise only appear while
+  // you are above the cloud deck (y >= minY), every few km (the gap grows, max per run).
+  // Each lane is placed just off-screen ahead along the dog's predicted no-input path
+  // and rises above it, so you have to flap along it to reach the prize.
+  // Deterministic per (seed, lane index, dog state).
+  function laneDirector(w, p) {
+    var L = T.lane, lz = w.lanes || (w.lanes = { n: 0, nextX: 0, hit: 0, armed: false });
+    if (lz.n >= L.max || p.tow || p.meteor || p.boost || p.frozen > 0 || p.stun > 0 || p.vx < 700 || p.vy < L.minVy) return;
+    if (!lz.armed) { lz.armed = true; lz.nextX = U.fromKm(L.launchKm); }
+    if (p.x < lz.nextX || p.y > L.maxY) return;
+    // the low launch lane is the reward for a PERFECT jump; otherwise lanes start above the clouds
+    var launchOk = lz.n === 0 && w.stats.jumpQuality === 'perfect';
+    if (p.y < (launchOk ? Math.min(L.launchMinY, L.minY) : L.minY)) return;
+    spawnLane(w, p, lz);
+  }
+  // no-input trajectory (same gravity/drag as the game) sampled at x positions
+  function predictPath(w, p, xs) {
+    var dog = w.dog.stats, x = p.x, y = p.y, vx = Math.max(300, p.vx), vy = p.vy, out = [], k = 0, dt = 1 / 30;
+    for (var it = 0; it < 240 && k < xs.length; it++) {
+      var air = 1 - 0.7 * U.smoothstep(CFG.SPACE_Y * 0.7, CFG.SPACE_Y, y);
+      var g = CFG.GRAVITY * DL.Game.gravityScale(y) * (p.wings > 0 ? 0.38 : 1) * dog.weight;
+      var sp = Math.hypot(vx, vy), drag = (CFG.AIR_DRAG_LIN + CFG.AIR_DRAG_QUAD * sp) * dog.drag * air;
+      vy -= g * dt; vx -= vx * drag * dt;
+      if (vy > 0) vy -= vy * drag * dt; else vy += vy * vy * CFG.VERT_DRAG_QUAD * air * dt;
+      var nx = x + vx * dt, ny = y + vy * dt;
+      while (k < xs.length && xs[k] <= nx) { out.push(U.lerp(y, ny, (xs[k] - x) / Math.max(1e-6, nx - x))); k++; }
+      x = nx; y = ny;
+    }
+    while (out.length < xs.length) out.push(y);
+    return out;
+  }
+  function spawnLane(w, p, lz) {
+    var L = T.lane, r = cellRng(w, 700 + lz.n, 97), launch = lz.n === 0 && p.y < L.minY;
+    var view = viewRect(w, 320);
+    var x0 = Math.max(view ? view.r + 120 : p.x + 2600, p.x + 1500);
+    var xs = [], k;
+    for (k = 0; k < L.n; k++) xs.push(x0 + k * L.dx);
+    var rx = x0 + L.n * L.dx + 170;
+    xs.push(rx);
+    // the lane starts on the predicted path (easy to enter), then climbs at a steady rate in time
+    // (TUNE.lane.climb u/s at the dog's speed) while the natural arc sinks away: flap along it
+    var path = predictPath(w, p, xs), vxe = Math.max(700, p.vx * 0.95);
+    var rise = U.clamp((launch ? L.launchClimb : L.climb) * L.dx / vxe, L.riseMin, L.riseMax);
+    var ys = Math.max(launch ? 260 : L.minY - 500, Math.min(path[0], p.y + 900));
+    var pts = [];
+    for (k = 0; k < L.n; k++) pts.push([xs[k], ys + k * rise + Math.sin(k / (L.n - 1) * Math.PI) * 30]);
+    var ry = pts[L.n - 1][1] + rise * (rx - xs[L.n - 1]) / L.dx + 30;
+    // clear the lane of storms / arctic wind that are still off-screen
+    var y0 = Math.min(pts[0][1], ry), y1 = Math.max(pts[0][1], ry);
+    for (var i = w.objects.length - 1; i >= 0; i--) {
+      var o = w.objects[i];
+      if (o.type !== 'storm' && o.type !== 'wind') continue;
+      var hw = o.type === 'wind' ? o.w / 2 : o.r, hh = o.type === 'wind' ? o.h / 2 : o.r;
+      if (o.x + hw < x0 - 200 || o.x - hw > rx + 400 || o.y - hh > y1 + 450 || o.y + hh < y0 - 450) continue;
+      if (view && o.x - hw < view.r) continue;
+      w.objects.splice(i, 1);
+    }
+    var fw = launch || (lz.n % 2 === 1 ? r.chance(0.6) : r.chance(0.35));
+    var rocket = O.spawn(w, 'rocket', rx, ry, { variant: fw ? 'firework' : 'rocket', lane: true });
+    var gifts = [];
+    for (k = 0; k < pts.length; k++) gifts.push(O.spawn(w, 'present', pts[k][0], pts[k][1], k === pts.length - 1 && r.chance(0.5) ? { lane: true, golden: true, r: 58 } : { lane: true }));
+    pts.push([rx, ry]);
+    O.spawn(w, 'lane', (x0 + rx) / 2, (y0 + y1) / 2, { w: rx - x0 + 400, h: y1 - y0 + 400, pts: pts, rocket: rocket, gifts: gifts, idx: lz.n });
+    lz.n++;
+    lz.nextX = rx + U.fromKm(r.range(L.gapKm[0], L.gapKm[1]) + L.growKm * (lz.n - 1));
+    E.emit('boostLane', { x: x0, y: pts[0][1], rocketX: rx, rocketY: ry, kind: fw ? 'firework' : 'rocket', n: lz.n, launch: launch });
   }
 
   /* ------------------------------------------------------------ helpers */
@@ -360,7 +441,7 @@
         case 'present': {
           if (!o.used && flying && !p.meteor) {
             // gentle magnet so near-misses still feel good
-            var mr = T.present.magnetR + (o.golden ? 40 : 0), d2 = U.dist2(p.x, p.y, o.x, o.y);
+            var mr = (o.lane ? T.lane.magnetR : T.present.magnetR) + (o.golden ? 40 : 0), d2 = U.dist2(p.x, p.y, o.x, o.y);
             if (d2 < mr * mr) { var kk = Math.min(1, dt * 7); o.x += (p.x - o.x) * kk; o.y += (p.y - o.y) * kk; }
             if (touch(p, o, 45)) {
               o.used = true; o.t = 0;
@@ -381,8 +462,14 @@
           break;
         }
         case 'rocket':
+          if (o.lane && !o.used && flying && !p.meteor && !p.tow) {
+            // lane rockets home in on a dog that made it close: "within reach"
+            var lr = T.lane.rocketMagnetR, ld2 = U.dist2(p.x, p.y, o.x, o.y);
+            if (ld2 < lr * lr) { var lk = Math.min(1, dt * 6); o.x += (p.x - o.x) * lk; o.y += (p.y - o.y) * lk; }
+          }
           if (!o.used && flying && !p.meteor && touch(p, o, 55)) {
             o.used = true;
+            if (o.lane && w.lanes) w.lanes.hit++;
             var fw = o.variant === 'firework', R = fw ? T.firework : T.rocket;
             p.boost = { kind: fw ? 'firework' : 'rocket', t: R.t, ax: R.ax, ay: R.ay };
             p.vy = Math.max(p.vy, R.minVy);
@@ -510,6 +597,10 @@
             }
           }
           break;
+        case 'lane':
+          // fades out once the dog is past the rocket (or grabbed it)
+          if (o.rocket && (o.rocket.used || p.x > o.rocket.x + 300)) o.done = Math.min(1, (o.done || 0) + dt * 2.5);
+          break;
         case 'hole':
           break;
         case 'ufo':
@@ -570,6 +661,16 @@
   };
 
   O.addCrater = function (w, x) { return O.spawn(w, 'crater', x, 0); };
+
+  // stomp chains + boost lanes: tell the player what they just earned
+  E.on('stompLand', function (e) {
+    var FX = DL.FX;
+    if (!FX || !e.chain || e.chain < 2) return;
+    FX.banner('STOMP CHAIN x' + e.chain, { color: '#74c0fc', stroke: '#0b2a4a', size: 44, sub: 'SPEED x' + e.mult.toFixed(2), dur: 1.3, slot: 'sub', style: 'pop' });
+  });
+  E.on('boostLane', function (e) {
+    if (DL.FX && e.n === 1) DL.FX.banner('BOOST LANE AHEAD', { color: '#ffd43b', stroke: '#5c3b00', size: 40, sub: 'follow the gifts to the ' + e.kind, dur: 1.8, slot: 'sub', style: 'drop' });
+  });
 
   // mark the hole the dog dove into so it draws the front lip over the dog
   E.on('crash', function (e) {
@@ -640,7 +741,10 @@
       try { fn(ctx, v, o, w); } finally { ctx.restore(); }
     }
     if (layer === 'back') drawAttached(ctx, v, w);
-    else drawParts(ctx, v);
+    else {
+      drawParts(ctx, v);
+      if (v.state === 'flight') { ctx.save(); try { drawEdgeCues(ctx, v, w); drawChainBadge(ctx, v, w); } finally { ctx.restore(); } }
+    }
   };
 
   /* ------------------------------------------------------------ presents */
@@ -920,6 +1024,100 @@
     });
   }
 
+  /* ------------------------------------------------------------ zone helpers */
+  var LEAF_COLS = ['#ff922b', '#e8590c', '#ffd43b', '#d9480f'];
+  function leafSprite(k) {
+    return sprite('leaf' + k, 56, 56, 28, 28, function (c) {
+      var col = LEAF_COLS[k % LEAF_COLS.length];
+      if (DL.Scenery && DL.Scenery.mapleLeaf) DL.Scenery.mapleLeaf(c, col);
+      else { c.fillStyle = col; c.beginPath(); c.ellipse(0, 0, 20, 10, 0, 0, TAU); c.fill(); }
+      c.strokeStyle = 'rgba(90,30,0,0.55)'; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 20); c.lineTo(0, -12); c.stroke();
+    });
+  }
+  // the chinook arch: a long lens-shaped cloud bank, warm-lit underneath (cx,cy = screen px)
+  function archCloud(ctx, cx, cy, width, s, alpha, t) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    var n = 11, half = width / 2;
+    for (var k = 0; k < n; k++) {
+      var f = k / (n - 1) * 2 - 1, ax = cx + f * half, ay = cy + f * f * 46 * s + Math.sin(t * 0.6 + k) * 3 * s;
+      var rx = half / n * 1.9 + 18 * s, ry = (44 - Math.abs(f) * 16) * s;
+      var g = ctx.createLinearGradient(0, ay - ry, 0, ay + ry);
+      g.addColorStop(0, 'rgba(255,252,244,0.95)'); g.addColorStop(0.55, 'rgba(255,226,190,0.92)'); g.addColorStop(1, 'rgba(255,150,80,0.85)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(ax, ay, rx, ry, 0, 0, TAU); ctx.fill();
+    }
+    // orange underside rim (the arch glows with the sunset-coloured warm wind)
+    ctx.strokeStyle = 'rgba(255,120,40,0.75)'; ctx.lineWidth = Math.max(2, 6 * s);
+    ctx.beginPath();
+    for (k = 0; k <= 24; k++) { var f2 = k / 24 * 2 - 1, X = cx + f2 * half * 1.02, Y = cy + f2 * f2 * 46 * s + 34 * s; if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // six-armed frosty snowflake medallion marking the arctic wind's entry edge (screen px)
+  function snowflakeEmblem(ctx, x, y, r, t) {
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(t * 0.4);
+    ctx.fillStyle = 'rgba(30,95,170,0.55)'; ctx.beginPath(); ctx.arc(0, 0, r * 1.25, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = Math.max(2, r * 0.13); ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (var k = 0; k < 6; k++) {
+      var a = k / 6 * TAU, cx = Math.cos(a), sy = Math.sin(a);
+      ctx.moveTo(0, 0); ctx.lineTo(cx * r, sy * r);
+      for (var b = 0; b < 2; b++) {
+        var m = r * (0.45 + b * 0.25), bl = r * (0.3 - b * 0.08);
+        ctx.moveTo(cx * m, sy * m); ctx.lineTo(cx * m + Math.cos(a + 0.8) * bl, sy * m + Math.sin(a + 0.8) * bl);
+        ctx.moveTo(cx * m, sy * m); ctx.lineTo(cx * m + Math.cos(a - 0.8) * bl, sy * m + Math.sin(a - 0.8) * bl);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // soft glow on the right screen edge for an arctic wind / chinook just beyond the view, so you can plan ahead
+  function drawEdgeCues(ctx, v, w) {
+    var list = w.objects, S = 2600;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o.type !== 'wind' && o.type !== 'chinook') continue;
+      var d = (o.x - o.w / 2) - v.right;
+      if (d < 0 || d > S) continue;
+      var yt = o.type === 'wind' ? o.y + o.h / 2 : o.h, yb = o.type === 'wind' ? o.y - o.h / 2 : 0;
+      var st = U.clamp(v.sy(yt), 0, v.h - 70), sb = U.clamp(v.sy(yb), 70, v.h);
+      if (sb - st < 70) { var mid = (st + sb) / 2; st = mid - 35; sb = mid + 35; }
+      var a = 0.95 * (1 - d / S) + 0.05, wdt = 120;
+      var col = o.type === 'wind' ? '110,185,255' : '255,150,50';
+      var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
+      g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
+      // little arrows pointing in from the edge
+      ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.9, a * 1.3) + ')';
+      var ay = U.clamp((st + sb) / 2, 90, v.h - 90), bob = Math.sin(v.t * 6) * 3;
+      for (var k = 0; k < 2; k++) {
+        var ax = v.w - 52 - k * 13 + bob;
+        ctx.beginPath(); ctx.moveTo(ax - 8, ay); ctx.lineTo(ax, ay - 8); ctx.lineTo(ax, ay + 8); ctx.closePath(); ctx.fill();
+      }
+    }
+  }
+  // stomp-chain speed badge riding behind the dog
+  var chainFx = { n: 0, t: 0 };
+  function drawChainBadge(ctx, v, w) {
+    var p = w.player;
+    if (p.chain !== chainFx.n) { chainFx.n = p.chain || 0; chainFx.t = v.t; }
+    if (!p.chain || p.chain < 2 || DL.Game.state !== 'flight' || p.crashed) return;
+    var age = v.t - chainFx.t, pop = (v.w < 600 ? 0.8 : 1) * (1 + Math.max(0, 0.45 - age) * 1.2);
+    var hsc = DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1;
+    // behind (left of) the dog, kept fully on screen and clear of the bottom HUD
+    var X = Math.max(14 + 54 * pop, v.sx(v.player.x) - 100 - 45 * hsc), Y = Math.min(v.h - 110, v.sy(v.player.y) + 10);
+    var mult = p.chainMult || 1;
+    ctx.save();
+    ctx.translate(X, Y); ctx.scale(pop, pop); ctx.rotate(-0.08);
+    ctx.fillStyle = 'rgba(11,42,74,0.82)'; rr(ctx, -52, -30, 104, 58, 14); ctx.fill();
+    ctx.strokeStyle = '#74c0fc'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#a5d8ff'; ctx.font = '800 12px system-ui, sans-serif'; ctx.fillText('STOMP CHAIN ' + p.chain, 0, -16);
+    ctx.fillStyle = '#ffffff'; ctx.font = '900 26px system-ui, sans-serif'; ctx.fillText('x' + mult.toFixed(2), 0, 9);
+    ctx.restore();
+  }
+
   /* ================================================================ per-type drawing */
   var DRAW_FRONT = {
     present: function (ctx, v, o) {
@@ -1164,48 +1362,71 @@
       }
     },
     chinook: function (ctx, v, o) {
-      var z = v.z, x0 = v.sx(o.x - o.w / 2), x1 = v.sx(o.x + o.w / 2), top = v.sy(o.h), gy = v.sy(0);
+      // Chinook: a warm-orange column of rising air, leaves + heat shimmer, capped by the chinook arch cloud
+      var z = v.z, hw = o.w / 2, x0 = v.sx(o.x - hw), x1 = v.sx(o.x + hw), top = v.sy(o.h), gy = v.sy(0), cxs = v.sx(o.x);
       var yTop = Math.max(top, -20), yBot = Math.min(gy, v.h + 20);
-      var cxs = v.sx(o.x);
       if (yBot > yTop) {
         var g = ctx.createLinearGradient(x0, 0, x1, 0);
-        g.addColorStop(0, 'rgba(255,170,90,0)'); g.addColorStop(0.18, 'rgba(255,184,108,0.14)'); g.addColorStop(0.5, 'rgba(255,206,140,0.36)');
-        g.addColorStop(0.82, 'rgba(255,184,108,0.14)'); g.addColorStop(1, 'rgba(255,170,90,0)');
+        g.addColorStop(0, 'rgba(255,128,40,0)'); g.addColorStop(0.12, 'rgba(255,140,50,0.20)'); g.addColorStop(0.5, 'rgba(255,160,70,0.42)');
+        g.addColorStop(0.88, 'rgba(255,140,50,0.20)'); g.addColorStop(1, 'rgba(255,128,40,0)');
         ctx.fillStyle = g; ctx.fillRect(x0, yTop, x1 - x0, yBot - yTop);
-        // rising chevrons (filled arrows)
-        var yLo = Math.max(0, v.bottom - 600), yHi = Math.min(o.h - 300, v.top + 600), sp = 520, off = (v.t * 760) % sp;
-        ctx.fillStyle = 'rgba(255,240,210,0.55)';
+        // hotter glow near the ground where the warm wind pours over the snow
+        if (gy > -60 && gy < v.h + 400) {
+          var hg = ctx.createLinearGradient(0, gy, 0, gy - 700 * z);
+          hg.addColorStop(0, 'rgba(255,120,30,0.30)'); hg.addColorStop(1, 'rgba(255,120,30,0)');
+          ctx.fillStyle = hg; ctx.fillRect(x0 + (x1 - x0) * 0.1, Math.max(yTop, gy - 700 * z), (x1 - x0) * 0.8, Math.min(gy, yBot) - Math.max(yTop, gy - 700 * z));
+        }
+        // warm dashed borders so the width of the column reads at any zoom
+        ctx.setLineDash([Math.max(6, 26 * z), Math.max(5, 20 * z)]); ctx.lineDashOffset = -v.t * 90;
+        ctx.strokeStyle = 'rgba(255,146,43,0.55)'; ctx.lineWidth = Math.max(1.5, 5 * z);
+        ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * 0.08, yTop); ctx.lineTo(x0 + (x1 - x0) * 0.08, yBot); ctx.moveTo(x1 - (x1 - x0) * 0.08, yTop); ctx.lineTo(x1 - (x1 - x0) * 0.08, yBot); ctx.stroke();
+        ctx.setLineDash([]);
+        var yLo = Math.max(0, v.bottom - 600), yHi = Math.min(o.h - 300, v.top + 600);
+        // heat shimmer
+        ctx.strokeStyle = 'rgba(255,248,230,0.26)'; ctx.lineWidth = Math.max(1.2, 4 * z);
+        for (var sh = 0; sh < 5; sh++) {
+          var sx0 = o.x - hw * 0.7 + sh * hw * 0.35;
+          ctx.beginPath();
+          for (var y3 = Math.floor(yLo / 90) * 90, f3 = true; y3 < yHi; y3 += 90) {
+            var X3 = v.sx(sx0 + Math.sin(y3 / 150 + v.t * 5 + sh * 1.7) * 22), Y3 = v.sy(y3);
+            if (f3) { ctx.moveTo(X3, Y3); f3 = false; } else ctx.lineTo(X3, Y3);
+          }
+          ctx.stroke();
+        }
+        // rising chevrons
+        var sp = 520, off = (v.t * 760) % sp;
+        ctx.fillStyle = 'rgba(255,236,200,0.62)'; ctx.strokeStyle = 'rgba(214,100,20,0.45)'; ctx.lineWidth = Math.max(1, 2.5 * z);
         ctx.beginPath();
         for (var col = -1; col <= 1; col++) {
           var cxw = o.x + col * o.w * 0.27, stagger = col === 0 ? sp / 2 : 0;
           for (var yy = Math.floor((yLo - off - stagger) / sp) * sp + off + stagger; yy < yHi; yy += sp) {
             if (yy < 80) continue;
-            var X = v.sx(cxw), Y = v.sy(yy), hw = 78 * z, hh = 50 * z, th = 22 * z;
-            ctx.moveTo(X - hw, Y + hh); ctx.lineTo(X, Y); ctx.lineTo(X + hw, Y + hh); ctx.lineTo(X + hw, Y + hh + th); ctx.lineTo(X, Y + th); ctx.lineTo(X - hw, Y + hh + th); ctx.closePath();
+            var X = v.sx(cxw), Y = v.sy(yy), chw = Math.max(9, 78 * z), chh = Math.max(6, 50 * z), th = Math.max(3, 22 * z);
+            ctx.moveTo(X - chw, Y + chh); ctx.lineTo(X, Y); ctx.lineTo(X + chw, Y + chh); ctx.lineTo(X + chw, Y + chh + th); ctx.lineTo(X, Y + th); ctx.lineTo(X - chw, Y + chh + th); ctx.closePath();
           }
         }
-        ctx.fill();
-        // warm swirl ribbons
-        ctx.strokeStyle = 'rgba(255,226,180,0.4)'; ctx.lineWidth = Math.max(1, 4 * z);
-        for (var rbn = 0; rbn < 3; rbn++) {
-          ctx.beginPath();
-          var first = true, bx = o.x + (rbn - 1) * o.w * 0.36;
-          for (var y2 = Math.max(0, Math.floor(yLo / 120) * 120); y2 < yHi; y2 += 120) {
-            var X2 = v.sx(bx + Math.sin(y2 / 420 - v.t * 2.2 + rbn * 2) * 90), Y2 = v.sy(y2);
-            if (first) { ctx.moveTo(X2, Y2); first = false; } else ctx.lineTo(X2, Y2);
+        ctx.fill(); ctx.stroke();
+        // rising maple leaves (deterministic field: same everywhere, no per-frame randomness)
+        var LSP = 300, lspd = 520, lsz = Math.max(0.2, 0.62 * z);
+        for (var ln = 0; ln < 7; ln++) {
+          var lh = ((ln + 3) * 2654435761 >>> 0) % 1000, lx0 = o.x - hw * 0.8 + ln * hw * 0.27;
+          var loff = (v.t * (lspd + lh % 160) + lh) % LSP;
+          for (var ly = Math.floor((yLo - loff) / LSP) * LSP + loff; ly < yHi; ly += LSP) {
+            if (ly < 30) continue;
+            var lk = ((ln * 31 + Math.round((ly - loff) / LSP) * 7) % 4 + 4) % 4;
+            ctx.save();
+            ctx.translate(v.sx(lx0 + Math.sin(ly / 180 + v.t * 2 + ln) * 70), v.sy(ly));
+            ctx.rotate(Math.sin(v.t * 3 + ly * 0.01 + ln) * 0.9);
+            ctx.scale(lsz, lsz);
+            blit(ctx, leafSprite(lk));
+            ctx.restore();
           }
-          ctx.stroke();
         }
       }
-      // chinook arch: long lens cloud band at the top of the column
-      if (top > -200 * z && top < v.h + 200 * z) {
-        for (var k = -4; k <= 4; k++) {
-          var ax = cxs + k * o.w * 0.34 * z, ay = top + Math.abs(k) * 22 * z, arx = o.w * 0.3 * z, ary = (70 - Math.abs(k) * 6) * z;
-          var ag = ctx.createRadialGradient(ax, ay - ary * 0.4, 2, ax, ay, arx);
-          ag.addColorStop(0, 'rgba(255,248,236,0.85)'); ag.addColorStop(0.7, 'rgba(255,226,196,0.55)'); ag.addColorStop(1, 'rgba(255,210,170,0)');
-          ctx.fillStyle = ag; ctx.beginPath(); ctx.ellipse(ax, ay, arx, ary, 0, 0, TAU); ctx.fill();
-        }
-      }
+      // the chinook arch: a long warm-lit cloud bank capping the column. While the real top is above
+      // the view it hangs at the top of the screen as a beacon, so the column reads from far below.
+      var pinned = top < 34, ay = pinned ? 34 : top;
+      if (ay < v.h + 200 * z) archCloud(ctx, cxs, ay, Math.max(240, o.w * 2.4 * z), Math.max(0.35, z), pinned ? 0.85 : 1, v.t);
       // melted ground patches (chinooks melt the snow)
       if (gy < v.h + 40 && gy > -40) {
         for (var m = 0; m < 6; m++) {
@@ -1216,50 +1437,144 @@
       }
     },
     wind: function (ctx, v, o) {
-      var z = v.z, x0 = v.sx(o.x - o.w / 2), x1 = v.sx(o.x + o.w / 2), yT = v.sy(o.y + o.h / 2), yB = v.sy(o.y - o.h / 2);
-      var cx = (x0 + x1) / 2, cy = (yT + yB) / 2;
-      ctx.save();
-      ctx.translate(cx, cy); ctx.scale(1, (yB - yT) / (x1 - x0)); ctx.translate(-cx, -cy);
-      var g = ctx.createRadialGradient(cx, cy, 10, cx, cy, (x1 - x0) / 1.9);
-      g.addColorStop(0, 'rgba(180,225,255,0.34)'); g.addColorStop(0.75, 'rgba(170,215,250,0.2)'); g.addColorStop(1, 'rgba(170,220,255,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, (x1 - x0) / 1.9, 0, TAU); ctx.fill();
-      ctx.restore();
-      // gusts streaming east (against the flight): rows of streaks, constant density
-      var zl = o.x - o.w / 2, zr = o.x + o.w / 2, zb = o.y - o.h / 2, zt = o.y + o.h / 2;
+      // Arctic wind: a clearly tinted icy-blue band, frost-edged, with snow streaming east (against the flight)
+      var z = v.z, zl = o.x - o.w / 2, zr = o.x + o.w / 2, zb = o.y - o.h / 2, zt = o.y + o.h / 2;
+      var X0 = v.sx(zl), X1 = v.sx(zr), YT = v.sy(zt), YB = v.sy(zb), W = X1 - X0, H = YB - YT, rad = Math.min(H / 2, 200 * z);
+      var g = ctx.createLinearGradient(0, YT, 0, YB);
+      g.addColorStop(0, 'rgba(90,165,245,0.58)'); g.addColorStop(0.2, 'rgba(130,195,255,0.38)'); g.addColorStop(0.5, 'rgba(155,210,255,0.32)');
+      g.addColorStop(0.8, 'rgba(130,195,255,0.38)'); g.addColorStop(1, 'rgba(90,165,245,0.58)');
+      ctx.fillStyle = g; rr(ctx, X0, YT, W, H, rad); ctx.fill();
+      // steel-blue rim (reads on a pale sky) + white frost line
+      ctx.strokeStyle = 'rgba(30,95,170,0.62)'; ctx.lineWidth = Math.max(2, 7 * z); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = Math.max(1, 2.5 * z);
+      ctx.setLineDash([Math.max(5, 30 * z), Math.max(4, 16 * z)]); ctx.lineDashOffset = v.t * 60; ctx.stroke(); ctx.setLineDash([]);
+      // frost crystals growing inward from the top and bottom edges
+      var step = 70, i0 = Math.max(0, Math.floor((v.left - zl) / step)), i1 = Math.min(Math.floor(o.w / step), Math.ceil((v.right - zl) / step));
+      ctx.fillStyle = 'rgba(240,250,255,0.92)';
+      ctx.beginPath();
+      for (var e = 0; e < 2; e++) {
+        var ey = e ? zb : zt, dir = e ? 1 : -1;
+        for (var i = i0; i < i1; i++) {
+          var fx = zl + i * step, hsh = ((i * 7 + e * 13 + o.seed) * 2654435761 >>> 0) % 1000;
+          var dx = fx - zl, dxr = zr - fx;
+          if (dx < rad / z || dxr < rad / z) continue;
+          var hgt = Math.max(5 / z, 34 + hsh % 60) * 1, wdt = step * 0.42;
+          ctx.moveTo(v.sx(fx - wdt), v.sy(ey)); ctx.lineTo(v.sx(fx), v.sy(ey + dir * hgt)); ctx.lineTo(v.sx(fx + wdt), v.sy(ey));
+        }
+      }
+      // ... and from the east (entry) / west edges
+      var j0 = Math.max(0, Math.floor((v.bottom - zb) / step)), j1 = Math.min(Math.floor(o.h / step), Math.ceil((v.top - zb) / step));
+      for (e = 0; e < 2; e++) {
+        var ex2 = e ? zr : zl, dir2 = e ? -1 : 1;
+        if (ex2 < v.left - 200 || ex2 > v.right + 200) continue;
+        for (var j = j0; j < j1; j++) {
+          var fy3 = zb + j * step, h3 = ((j * 11 + e * 17 + o.seed) * 2654435761 >>> 0) % 1000;
+          if (fy3 - zb < rad / z || zt - fy3 < rad / z) continue;
+          var hg3 = Math.max(5 / z, 30 + h3 % 55), wd3 = step * 0.42;
+          ctx.moveTo(v.sx(ex2), v.sy(fy3 - wd3)); ctx.lineTo(v.sx(ex2 + dir2 * hg3), v.sy(fy3)); ctx.lineTo(v.sx(ex2), v.sy(fy3 + wd3));
+        }
+      }
+      ctx.fill();
+      // gust streaks
       var vy0 = Math.max(zb, v.bottom - 100), vy1 = Math.min(zt, v.top + 100);
       var CW = 520, CH = 210;
       ctx.lineCap = 'round';
       for (var row = Math.floor((vy0 - zb) / CH); zb + row * CH < vy1; row++) {
-        var hsh = ((row + 11) * 2654435761 >>> 0) % 1000;
-        var ly = zb + row * CH + CH * 0.5 + (hsh % 80) - 40;
+        var hs = ((row + 11) * 2654435761 >>> 0) % 1000;
+        var ly = zb + row * CH + CH * 0.5 + (hs % 80) - 40;
         if (ly < zb + 40 || ly > zt - 40) continue;
-        var spd = 1300 + (hsh % 5) * 110, off = (v.t * spd + hsh) % CW;
+        var spd = 1300 + (hs % 5) * 110, off = (v.t * spd + hs) % CW;
         for (var sx = zr - off; sx > zl; sx -= CW) {
           if (sx < v.left - 400 || sx - 300 > v.right) continue;
           var edge = Math.min(1, (sx - 300 - zl) / 300, (zr - sx) / 260, (ly - zb) / 220, (zt - ly) / 220);
           if (edge <= 0) continue;
           var thick = (row + Math.round(sx / CW)) % 3 === 0;
-          ctx.strokeStyle = 'rgba(240,250,255,' + (0.8 * edge) + ')'; ctx.lineWidth = Math.max(1.5, (thick ? 8 : 4.5) * z);
+          ctx.strokeStyle = 'rgba(245,252,255,' + (0.9 * edge) + ')'; ctx.lineWidth = Math.max(2, (thick ? 8 : 4.5) * z);
           ctx.beginPath(); ctx.moveTo(v.sx(sx), v.sy(ly)); ctx.quadraticCurveTo(v.sx(sx - 150), v.sy(ly + 34), v.sx(sx - 310), v.sy(ly));
           if (thick) ctx.quadraticCurveTo(v.sx(sx - 380), v.sy(ly - 40), v.sx(sx - 330), v.sy(ly - 62));
           ctx.stroke();
         }
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      for (row = Math.floor((vy0 - zb) / 160); zb + row * 160 < vy1; row++) {
-        var h2 = ((row + 5) * 40503 >>> 0) % 1000, fy = zb + row * 160 + (h2 % 120);
-        var off2 = (v.t * (950 + h2 % 400) + h2) % 380;
-        for (var fx = zr - off2; fx > zl; fx -= 380) {
-          if (fx < v.left - 50 || fx > v.right + 50) continue;
-          var wob = fy + Math.sin(v.t * 3 + fx * 0.01) * 30;
-          ctx.save(); ctx.translate(v.sx(fx), v.sy(wob)); ctx.rotate(v.t * 2 + row);
-          star4(ctx, 0, 0, Math.max(1.5, (6 + h2 % 5) * z));
+      // streaming snow: flakes with motion tails, density fixed in world space
+      var FR = 110, FS = 300;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, 3 * z);
+      var flakes = [];
+      for (row = Math.max(0, Math.floor((vy0 - zb) / FR)); zb + row * FR < vy1; row++) {
+        var h2 = ((row + 5) * 40503 >>> 0) % 1000, fy = zb + row * FR + (h2 % 70) + 20;
+        if (fy > zt - 20) continue;
+        var fsp = 1500 + h2 % 500, off2 = (v.t * fsp + h2 * 3) % FS;
+        for (var fx2 = zr - off2; fx2 > zl + 20; fx2 -= FS) {
+          if (fx2 < v.left - 50 || fx2 > v.right + 200) continue;
+          var wob = fy + Math.sin(v.t * 3 + fx2 * 0.01) * 26, tl = fsp * 0.07;
+          var X2 = v.sx(fx2), Y2 = v.sy(wob);
+          ctx.beginPath(); ctx.moveTo(X2, Y2); ctx.lineTo(X2 + Math.max(8, tl * z), Y2 - 2 * z); ctx.stroke();
+          flakes.push(X2, Y2, Math.max(2, (5 + h2 % 4) * z));
+        }
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      for (var fk = 0; fk < flakes.length; fk += 3) { ctx.moveTo(flakes[fk] + flakes[fk + 2], flakes[fk + 1]); ctx.arc(flakes[fk], flakes[fk + 1], flakes[fk + 2], 0, TAU); }
+      ctx.fill();
+      // snowflake emblem at the east (entry) edge + Old Man Winter blowing from the west edge
+      if (o.w > 900) {
+        var ex = v.sx(zl + 150), eyc = v.sy(U.clamp(o.y, Math.max(zb + 150, v.bottom + 200 / z), Math.min(zt - 150, v.top - 200 / z)));
+        snowflakeEmblem(ctx, ex, eyc, Math.max(16, 70 * z), v.t);
+      }
+      at(ctx, v, zr - 60, o.y + o.h * 0.18, 1.25 + 0.04 * Math.sin(v.t * 5));
+      blit(ctx, windFaceSprite());
+    },
+    lane: function (ctx, v, o, w) {
+      // boost lane: a glowing golden ribbon through the gifts, chevrons flowing toward the prize
+      var pts = o.pts, n = pts.length, fade = 1 - (o.done || 0);
+      if (!pts || fade <= 0) return;
+      var z = v.z, px = w.player.x, k;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      function path(from) {
+        ctx.beginPath();
+        ctx.moveTo(v.sx(pts[from][0]), v.sy(pts[from][1]));
+        for (var q = from + 1; q < n; q++) ctx.lineTo(v.sx(pts[q][0]), v.sy(pts[q][1]));
+      }
+      var first = 0;
+      while (first < n - 2 && pts[first + 1][0] < px) first++;
+      ctx.globalAlpha = fade;
+      ctx.strokeStyle = 'rgba(255,190,40,0.3)'; ctx.lineWidth = Math.max(14, 90 * z); path(first); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,214,90,0.7)'; ctx.lineWidth = Math.max(6, 30 * z); path(first); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,250,220,0.9)'; ctx.lineWidth = Math.max(2, 7 * z); path(first); ctx.stroke();
+      // flowing chevrons
+      var SP = 160, off = (v.t * 700) % SP;
+      ctx.fillStyle = 'rgba(255,140,0,0.9)';
+      for (k = first; k < n - 1; k++) {
+        var ax = pts[k][0], ay = pts[k][1], bx = pts[k + 1][0], by = pts[k + 1][1], seg = Math.hypot(bx - ax, by - ay), ang = Math.atan2(-(by - ay), bx - ax);
+        for (var d = off; d < seg; d += SP) {
+          var cx = ax + (bx - ax) * d / seg, cy = ay + (by - ay) * d / seg;
+          if (cx < px) continue;
+          var s = Math.max(5, 26 * z);
+          ctx.save(); ctx.translate(v.sx(cx), v.sy(cy)); ctx.rotate(ang);
+          ctx.beginPath(); ctx.moveTo(s * 0.6, 0); ctx.lineTo(-s * 0.4, -s * 0.55); ctx.lineTo(-s * 0.1, 0); ctx.lineTo(-s * 0.4, s * 0.55); ctx.closePath(); ctx.fill();
           ctx.restore();
         }
       }
-      // Old Man Winter blowing from the west edge
-      at(ctx, v, o.x + o.w / 2 - 60, o.y + o.h * 0.18, 1.25 + 0.04 * Math.sin(v.t * 5));
-      blit(ctx, windFaceSprite());
+      // the prize: pulsing beacon rings + a light shaft
+      var R = o.rocket;
+      if (R && !R.used) {
+        var P = lerpPos(R, v), X = v.sx(P[0]), Y = v.sy(P[1]), pr = Math.max(26, 120 * z);
+        var sg = ctx.createLinearGradient(0, Y - pr * 4, 0, Y + pr);
+        sg.addColorStop(0, 'rgba(255,230,140,0)'); sg.addColorStop(0.8, 'rgba(255,230,140,0.35)'); sg.addColorStop(1, 'rgba(255,230,140,0)');
+        ctx.fillStyle = sg; ctx.fillRect(X - pr * 0.35, Y - pr * 4, pr * 0.7, pr * 5);
+        glowDisc(ctx, X, Y, pr * 1.3, '255,214,90', 0.5);
+        for (var rg = 0; rg < 2; rg++) {
+          var ph = (v.t * 1.3 + rg * 0.5) % 1;
+          ctx.strokeStyle = 'rgba(255,212,59,' + (0.9 * (1 - ph)) + ')'; ctx.lineWidth = Math.max(2, 8 * z);
+          ctx.beginPath(); ctx.arc(X, Y, pr * (0.7 + ph * 0.9), 0, TAU); ctx.stroke();
+        }
+        var fs = Math.max(12, Math.round(34 * z));
+        ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = Math.max(2, fs * 0.18); ctx.strokeStyle = '#5c3b00'; ctx.fillStyle = '#ffe066';
+        var label = R.variant === 'firework' ? 'FIREWORK!' : 'ROCKET!';
+        ctx.strokeText(label, X, Y - pr * 1.35); ctx.fillText(label, X, Y - pr * 1.35);
+        ctx.textBaseline = 'alphabetic';
+      }
+      ctx.globalAlpha = 1;
     },
     hole: function (ctx, v, o) {
       var z = v.z, cx = v.sx(o.x), cy = v.sy(0) + 6 * z, rx = o.w / 2 * z, ry = 32 * z;
@@ -1354,7 +1669,7 @@
     var p = w.player;
     if (!p.boost || (p.boost.kind !== 'rocket' && p.boost.kind !== 'firework') || DL.Game.state !== 'flight') return;
     ctx.save();
-    at(ctx, v, v.player.x, v.player.y, 0.62);
+    at(ctx, v, v.player.x, v.player.y, 0.62 * (DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1)); // grows with the hero at altitude
     ctx.rotate(-v.player.angle);
     ctx.translate(-22, -26);
     ctx.rotate(Math.PI / 2);

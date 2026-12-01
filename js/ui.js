@@ -1051,7 +1051,7 @@
       chip(ctx, 'alt', U.fmtAlt(v.player.y), pad, cy, chw, chh, S);
       chip(ctx, 'speed', UI.fmtSpeed(speed), pad + chw + 8 * S, cy, chw, chh, S);
       chip(ctx, 'gift', String(w.stats.presents), pad + (chw + 8 * S) * 2, cy, chw, chh, S, '#ffd60a');
-      toastY = v.h - 200 * S;
+      toastY = v.h - 250 * S; // narrow: newest toast sits above the FLAP hint / stamina bar, older ones stack upward
       drawAltimeter(ctx, v, w, L, v.w - pad - 6 * S, cy + chh + 40 * S, v.h - 110 * S, false);
     }
 
@@ -1141,10 +1141,12 @@
       var to = list[i], age = t - to.t0, life = 3.4;
       if (age > life) { list.splice(i, 1); continue; }
     }
-    for (var j = 0; j < list.length; j++) {
+    var j0 = L.narrow ? Math.max(0, list.length - 2) : 0; // narrow screens: at most 2 toasts
+    for (var j = j0; j < list.length; j++) {
       var tt = list[j], a = t - tt.t0;
       var inK = U.easeOutBack(U.clamp(a / 0.35, 0, 1)), outK = U.clamp((3.4 - a) / 0.4, 0, 1);
       var tw2 = 230 * S, th = 50 * S;
+      if (L.narrow) y = y0 - (list.length - 1 - j) * (th + 8 * S);
       var x = L.narrow ? (v.w - tw2) / 2 : L.pad;
       var dx = (1 - inK) * -(tw2 + 40);
       ctx.save();
@@ -1209,7 +1211,7 @@
     add('updraft', 'updraft', p.updraft ? 1 : 0, '#ffc078', 'CHINOOK', true);
     add('stun', 'bolt', p.stun, '#ffe066', 'ZAPPED');
     if (p.frozen > 0) add('frozen', 'snow', p.frozen, '#a5d8ff', 'FROZEN');
-    else { delete hud.timerMax.frozen; add('cold', 'snow', p.cold > 0.04 ? p.cold : 0, '#74c0fc', 'COLD', true); }
+    else { delete hud.timerMax.frozen; add('cold', 'snow', p.cold > 0.04 && !(p.heat > 0.3) && !p.meteor ? p.cold : 0, '#74c0fc', 'COLD', true); }
     if (!items.length) return;
     var r = 22 * S, x = L.pad + r + 2, y = bottom - r - 14 * S;
     items.forEach(function (it) {
@@ -1248,7 +1250,7 @@
       var fw = 150 * S, fk = U.clamp(p.frozen / (hud.timerMax.frozen || 3.2), 0, 1);
       bar(ctx, px - fw / 2, fy0 + 30 * S, fw, 9 * S, fk, '#a5d8ff', 'rgba(10,22,50,0.7)');
     }
-    if (p.heat > 0.05 && !p.meteor) {
+    if (p.heat > 0.05 && !p.meteor && !(p.frozen > 0)) { // frozen: MASH only, no mixed hot/cold prompt
       var hy = next(56 * S), shake = p.heat * 3 * Math.sin(t * 50);
       icon(ctx, 'flame', px - 118 * S + shake, hy, 26 * S);
       text(ctx, 'OVERHEATING \u2014 FLAP!', px + shake, hy, 22 * S, '#ff922b', 'center', 900);

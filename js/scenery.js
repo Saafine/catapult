@@ -1010,7 +1010,7 @@
     var mtn = ss(70, 125, km);
     var defs = [
       { px: 0.22, py: 0.28, k: 0.78, off: -40, amp: lerp(110, 300, mtn), seed: 1.3, col: [226, 234, 246], sh: [178, 196, 224], tree: 0.35, tA: lerp(0.5, 0.3, mtn), hz: 0.2 },
-      { px: 0.42, py: 0.5, k: 0.9, off: -70, amp: lerp(70, 220, mtn), seed: 4.1, col: [238, 244, 252], sh: [190, 206, 230], tree: 0.6, tA: 0.2, hz: 0.1 }
+      { px: 0.42, py: 0.5, k: 0.9, off: -70, amp: lerp(70, 220, mtn), seed: 4.1, col: [238, 244, 252], sh: [190, 206, 230], tree: 0.6, tA: 0.42, hz: 0.38 }
     ];
     for (var d = 0; d < defs.length; d++) {
       var D = defs[d], L = layer(v, D.px, D.py, D.k, D.off);
@@ -1035,11 +1035,11 @@
         dens = lerp(dens, 0.9, mtn) * D.tree * 1.6;
         if (hv > dens) continue;
         var hy = hillH(lxj, D.amp, D.seed) - 4;
-        var X = L.X(lxj), Y = L.Y(hy), k = L.sc * (d ? 0.62 : 0.42) * (0.7 + hash(j, 920 + d) * 0.6);
+        var X = L.X(lxj), Y = L.Y(hy), k = L.sc * (d ? 0.5 : 0.42) * (0.7 + hash(j, 920 + d) * 0.6);  // near-hill props kept small + hazy so they read as distant, not the playable ground
         if (X < -60 || X > v.w + 60) continue;
         if (kmj > 0.5 && kmj < 11 && hash(j, 930) < 0.35) blit(ctx, C.house[(hash(j, 940) * 5) | 0], X, Y + 4 * L.sc, k * 0.5);
         else if (kmj < 55 && kmj > 0.5 && hash(j, 950) < 0.12) blit(ctx, C.barn, X, Y + 4 * L.sc, k * 0.45);
-        else blit(ctx, C.farPine, X, Y + 2, k * (d ? 1.8 : 1.4));
+        else blit(ctx, C.farPine, X, Y + 2, k * (d ? 1.5 : 1.4));
       }
       // atmospheric haze over the hill and its trees
       ctx.fillStyle = haze(D.tA * 0.35 + hiHaze * 0.25 + D.hz * 0.2);
@@ -1496,6 +1496,7 @@
         x.stroke();
       }
     }
+    drawRoofSign(x, roof, F.name);
     // far guard rail (behind the deck)
     x.strokeStyle = '#c8d0dc'; x.lineWidth = 3;
     offsetLine(x, 56, 2); x.stroke();
@@ -1531,6 +1532,44 @@
 
     C.factory = c;
     C.factoryS = S;
+  }
+  // lit FALKBUILT rooftop sign on a steel frame, standing on the roof under the in-run (local coords = (worldX, -worldY))
+  var RSIGN = { cx: -1060, w: 560, y0: 92, y1: 222 };   // y relative to the roof
+  function drawRoofSign(x, roof, name) {
+    var R = RSIGN, l = R.cx - R.w / 2, r = R.cx + R.w / 2, bot = -(roof + R.y0), top = -(roof + R.y1);
+    // legs + diagonal bracing down to the roof
+    x.strokeStyle = '#2b3342'; x.lineWidth = 10; x.lineCap = 'butt';
+    x.beginPath();
+    [l + 40, R.cx, r - 40].forEach(function (lx) { x.moveTo(lx, -roof - 2); x.lineTo(lx, bot); });
+    x.stroke();
+    x.strokeStyle = '#4b566a'; x.lineWidth = 4;
+    x.beginPath();
+    x.moveTo(l + 40, -roof - 2); x.lineTo(R.cx, bot); x.moveTo(R.cx, -roof - 2); x.lineTo(l + 40, bot);
+    x.moveTo(R.cx, -roof - 2); x.lineTo(r - 40, bot); x.moveTo(r - 40, -roof - 2); x.lineTo(R.cx, bot);
+    x.stroke();
+    // catwalk under the letters
+    x.fillStyle = '#20262f'; x.fillRect(l - 14, bot - 4, R.w + 28, 12);
+    x.strokeStyle = '#8796ad'; x.lineWidth = 2;
+    x.beginPath(); for (var k = l - 10; k <= r + 10; k += 20) { x.moveTo(k, bot - 4); x.lineTo(k, bot - 22); } x.moveTo(l - 12, bot - 22); x.lineTo(r + 12, bot - 22); x.stroke();
+    // backing panel
+    x.fillStyle = '#151a23'; rr(x, l, top, R.w, bot - top - 8, 12); x.fill();
+    x.strokeStyle = '#55627a'; x.lineWidth = 4; rr(x, l, top, R.w, bot - top - 8, 12); x.stroke();
+    // channel letters, fitted to the panel, with a baked glow
+    var fs = 96;
+    x.font = '900 ' + fs + 'px system-ui, "Segoe UI", Arial, sans-serif';
+    var tw = x.measureText(name).width;
+    if (tw > R.w - 70) { fs = Math.floor(fs * (R.w - 70) / tw); x.font = '900 ' + fs + 'px system-ui, "Segoe UI", Arial, sans-serif'; }
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    var ty = (top + bot - 8) / 2 + 4;
+    x.save(); x.shadowColor = 'rgba(255,214,120,0.95)'; x.shadowBlur = 30;
+    x.fillStyle = '#fff6dc'; x.fillText(name, R.cx, ty); x.fillText(name, R.cx, ty);
+    x.restore();
+    x.fillStyle = '#ffffff'; x.fillText(name, R.cx, ty);
+    // snow cap on the panel
+    x.fillStyle = '#ffffff';
+    x.beginPath(); x.moveTo(l - 4, top + 4);
+    for (k = l - 4; k < r + 4; k += 40) x.quadraticCurveTo(k + 20, top - 12 - ((k * 7) & 5), k + 40, top + 2);
+    x.lineTo(r + 4, top + 6); x.lineTo(l - 4, top + 6); x.fill();
   }
   function starPath(x, n, r1, r2) {
     x.beginPath();
@@ -1588,6 +1627,29 @@
     var gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
     gg.addColorStop(0, 'rgba(120,170,255,0.16)'); gg.addColorStop(1, 'rgba(120,170,255,0)');
     ctx.fillStyle = gg; ctx.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
+    // rooftop FALKBUILT sign: warm pulsing halo + chasing marquee bulbs round the panel
+    var RS = RSIGN, rsl = RS.cx - RS.w / 2, rsr = RS.cx + RS.w / 2, rsb = roof + RS.y0 + 8, rst = roof + RS.y1;
+    var rgx = v.sx(RS.cx), rgy = v.sy((rsb + rst) / 2), rgr = 380 * z;
+    if (rgx > -rgr && rgx < v.w + rgr && rgy > -rgr && rgy < v.h + rgr) {
+      var rg = ctx.createRadialGradient(rgx, rgy, 20 * z, rgx, rgy, rgr);
+      var pu = 0.85 + 0.15 * Math.sin(t * 2.2);
+      rg.addColorStop(0, 'rgba(255,200,110,' + (0.30 * pu).toFixed(3) + ')'); rg.addColorStop(0.45, 'rgba(255,170,80,' + (0.10 * pu).toFixed(3) + ')'); rg.addColorStop(1, 'rgba(255,150,60,0)');
+      ctx.fillStyle = rg; ctx.fillRect(rgx - rgr, rgy - rgr, rgr * 2, rgr * 2);
+      ctx.globalCompositeOperation = 'source-over';
+      var mb = Math.max(1.4, 5 * z), per = [], q;
+      for (q = rsl + 10; q <= rsr - 10; q += 28) { per.push([q, rst + 6]); }
+      for (q = rst - 22; q >= rsb + 14; q -= 28) { per.push([rsr + 6, q]); }
+      for (q = rsr - 10; q >= rsl + 10; q -= 28) { per.push([q, rsb - 6]); }
+      for (q = rsb + 14; q <= rst - 22; q += 28) { per.push([rsl - 6, q]); }
+      var chase = (t * 9) | 0;
+      for (q = 0; q < per.length; q++) {
+        var on = (q + chase) % 3 === 0;
+        ctx.globalAlpha = on ? 1 : 0.45;
+        ctx.fillStyle = on ? '#fff3c4' : '#ffb347';
+        ctx.beginPath(); ctx.arc(v.sx(per[q][0]), v.sy(per[q][1]), mb, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     ctx.globalCompositeOperation = 'source-over';
     // steam from the roof vent
     var vx = v.sx(F.x0 + 393), vy = v.sy(roof + 118);

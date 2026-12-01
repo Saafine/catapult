@@ -402,41 +402,73 @@
   };
 
   /* ------------------------------------------------------------ popups / banners */
+  // Popups: once a crash starts no new popups appear (o.force overrides) and live ones fade out fast (real time).
+  // o.key merges repeats into ONE popup that updates in place (e.g. 'gift': GIFT x25 -> GIFT x26 bumps the same label).
+  var SAFE = 64; // screen margin (CSS px) every popup / banner stays inside
+  var bannerRects = [];
   FX.popup = function (text, x, y, o) {
     o = o || {};
-    popups.push({ text: text, x: x, y: y, t: 0, dur: o.dur || 1.15, color: o.color || '#ffffff', size: o.size || 30, rot: R(-0.12, 0.12) });
-    if (popups.length > 12) popups.shift();
+    var pl = P();
+    if (pl && pl.crashed && !o.force) return null;
+    if (o.key) {
+      for (var i = popups.length - 1; i >= 0; i--) {
+        var q = popups[i];
+        if (q.key === o.key && !q.kill && q.t < q.dur * 0.82) {
+          q.text = text; q.color = o.color || q.color; q.size = o.size || q.size; q.dur = o.dur || q.dur;
+          q.tx = x; q.ty = y; q.t = Math.min(q.t, 0.22); q.rise *= 0.5; q.bump = 1;
+          return q;
+        }
+      }
+    }
+    var pu = { text: text, x: x, y: y, tx: x, ty: y, rise: 0, t: 0, dur: o.dur || 1.15, color: o.color || '#ffffff', size: o.size || 30, rot: R(-0.12, 0.12), key: o.key || null, bump: 0, kill: 0 };
+    popups.push(pu);
+    if (popups.length > 8) popups.shift();
+    return pu;
   };
+  function killPopups() { for (var i = 0; i < popups.length; i++) if (!popups[i].kill) popups[i].kill = 1; }
 
   var mctx = cv(4, 4).getContext('2d');
   FX.banner = function (text, o) {
     o = o || {};
     text = String(text);
-    var slot = o.slot || 'main';
+    var slot = o.slot || 'main', replacing = false;
+    // at most ONE main + ONE sub banner: a newcomer cross-fades the previous one of its slot out in ~0.15 s
+    // (no dimmed ghost left behind); a big main (size >= 86: SPLAT/KABOOM) also clears the sub slot.
     for (var i = banners.length - 1; i >= 0; i--) {
       var b = banners[i];
       if (b.slot !== slot) {
-        if (slot === 'main' && (o.size || 64) >= 86 && !b.fading) { b.fading = true; b.fadeStart = b.t; }
+        if (slot === 'main' && (o.size || 64) >= 86) { if (b.t < 0 || b._held) banners.splice(i, 1); else fadeOut(b); }
         continue;
       }
-      if (b.text === text) { banners.splice(i, 1); continue; }
-      if (!b.fading) { b.fading = true; b.fadeStart = b.t; }
+      if (b.t < 0 || b._held || b.text === text) { banners.splice(i, 1); continue; } // never shown yet / same text: just replace
+      if (!b.fading && b.t < b.dur - 0.1) replacing = true;
+      fadeOut(b);
     }
     var style = o.style || (slot === 'sub' ? 'drop' : 'pop');
     mctx.font = '900 100px ' + FONT;
     var bn = {
-      text: text, sub: o.sub || '', t: -(o.delay || 0), dur: o.dur || 1.6, color: o.color || '#ffffff', stroke: o.stroke || '#1b2a4a',
+      text: text, sub: o.sub || '', t: -Math.max(o.delay || 0, replacing ? 0.09 : 0), dur: o.dur || 1.6, color: o.color || '#ffffff', stroke: o.stroke || '#1b2a4a',
       size: o.size || 64, slot: slot, style: style, rays: !!o.rays, rayColor: o.rayColor || o.color || '#ffffff',
-      tilt: o.tilt != null ? o.tilt : R(-0.045, 0.045), px: 0, dpr: 0, letters: null, jit: [],
-      w100: mctx.measureText(text).width * 1.06 + 30,
-      stagger: o.stagger || (style === 'slam' ? 0.014 : style === 'drop' ? 0.02 : 0.022),
-      inDur: style === 'slam' ? 0.14 : style === 'drop' ? 0.42 : 0.3
+      tilt: o.tilt != null ? o.tilt : R(-0.045, 0.045), px: 0, dpr: 0, rows: 1, letters: null, jit: [],
+      w100: mctx.measureText(text).width * 1.06 + 30, w100b: 0, split: -1,
+      stagger: o.stagger || (style === 'slam' ? 0.012 : style === 'drop' ? 0.02 : 0.022),
+      inDur: style === 'slam' ? 0.12 : style === 'drop' ? 0.42 : 0.3
     };
+    // best 2-line split (narrow / portrait screens)
+    var best = 1e9;
+    for (i = 1; i < text.length - 1; i++) {
+      if (text[i] !== ' ') continue;
+      var wa = mctx.measureText(text.slice(0, i)).width, wb = mctx.measureText(text.slice(i + 1)).width, wm = Math.max(wa, wb);
+      if (wm < best) { best = wm; bn.split = i; }
+    }
+    if (bn.split > 0) bn.w100b = best * 1.06 + 30;
+    if (bn.sub) { mctx.font = '800 100px ' + FONT; bn.sw100 = mctx.measureText(bn.sub).width + 60; }
     for (i = 0; i < text.length; i++) bn.jit.push(R(-0.07, 0.07));
     banners.push(bn);
     if (banners.length > 6) banners.shift();
     return bn;
   };
+  function fadeOut(b, dur) { if (b.fading) return; b.fading = true; b.fadeStart = Math.max(0, b.t); b.fadeDur = dur || 0.15; }
 
   function bakeLetter(ch, px, dpr, st) {
     var font = '900 ' + px + 'px ' + FONT;
@@ -470,85 +502,120 @@
     return { c: c, cw: cw, chh: chh };
   }
   function bake(bn, px, dpr) {
-    if (bn.px === px && bn.dpr === dpr && bn.letters) return;
-    bn.px = px; bn.dpr = dpr;
+    var rows = bn._rows || 1;
+    if (bn.px === px && bn.dpr === dpr && bn.rows === rows && bn.letters) return;
+    bn.px = px; bn.dpr = dpr; bn.rows = rows;
     var st = { c0: mixHex(bn.color, '#ffffff', 0.6), c1: bn.color, c2: mixHex(bn.color, '#000000', 0.24), stroke: bn.stroke, shadow: 'rgba(8,14,34,0.45)' };
     bn.letters = [];
-    var track = px * 0.015, total = 0, i, L;
+    var track = px * 0.015, i, L, row = 0, rowW = [0, 0];
     for (i = 0; i < bn.text.length; i++) {
       var ch = bn.text[i];
+      if (rows === 2 && i === bn.split) { bn.letters.push({ space: true, skip: true, w: 0, row: 0, x: 0 }); row = 1; continue; }
       if (ch === ' ') L = { space: true, w: px * 0.28 };
       else L = bakeLetter(ch, px, dpr, st);
-      bn.letters.push(L); total += L.w + track;
+      L.row = row;
+      bn.letters.push(L); rowW[row] += L.w + track;
     }
-    total -= track;
-    var x = -total / 2;
-    for (i = 0; i < bn.letters.length; i++) { L = bn.letters[i]; L.x = x + L.w / 2; x += L.w + track; }
-    bn.width = total;
+    var xs = [-(rowW[0] - track) / 2, -(rowW[1] - track) / 2];
+    for (i = 0; i < bn.letters.length; i++) { L = bn.letters[i]; if (L.skip) continue; L.x = xs[L.row] + L.w / 2; xs[L.row] += L.w + track; }
+    bn.width = Math.max(rowW[0], rowW[1]) - track;
     bn.subC = bn.sub ? bakeText(bn.sub, Math.max(11, Math.round(px * 0.34)), dpr, '#ffffff', bn.stroke) : null;
   }
 
+  // Size so the banner (incl. slam overshoot and its sub line) fits inside the SAFE screen margin; on narrow
+  // screens a two-word banner wraps onto 2 rows rather than shrinking to an unreadable size.
   function bannerPx(bn, v) {
-    var base = bn.size * clamp(v.w / 1150, 0.5, 1.05);
-    return Math.round(Math.max(14, Math.min(base, 0.9 * v.w / (bn.w100 / 100), v.h * 0.15)));
+    var avail = Math.max(120, v.w - 2 * SAFE);
+    var cap = Math.min(bn.size * clamp(v.w / 1150, 0.5, 1.05), v.h * 0.15);
+    if (bn.sw100) cap = Math.min(cap, avail / (bn.sw100 / 100 * 0.34));
+    var one = Math.min(cap, avail / (bn.w100 / 100 * 1.12)), px = one, rows = 1;
+    if (bn.w100b && one < cap * 0.75) {
+      var two = Math.min(cap, avail / (bn.w100b / 100 * 1.12));
+      if (two > one * 1.2) { px = two; rows = 2; }
+    }
+    bn._rows = rows;
+    return Math.round(Math.max(12, px));
   }
+  function rowsH(bn, P) { return ((bn._rows || 1) - 1) * P * 0.51; }
+  function bAbove(bn, P) { return (bn.slot === 'sub' ? P * 0.52 : P * 0.62) + rowsH(bn, P); }
+  function bBelow(bn, P) { return (bn.slot === 'sub' ? (bn.sub ? P * 1.02 : P * 0.5) : (bn.sub ? P * 1.08 : P * 0.55)) + rowsH(bn, P); }
   var HUD_TOP = 112;
   function layoutBanners(v) {
-    var top = v.h > v.w ? 150 : HUD_TOP, mainTop = 1e9, i, bn;
-    // keep main banners off the dog: lift them above it, or dim them if there is no room (QA)
-    var dogY = (v.player && (v.state === 'flight' || v.state === 'end')) ? v.sy(v.player.y) : null, dogR = 75 * (v.z || 1) + 12;
+    var top = v.h > v.w ? 150 : HUD_TOP, mainTop = 1e9, i, bn, P, f, cyF, bA, bB;
+    bannerRects.length = 0;
+    // keep main banners off the dog (and the UFO towing it): lift them above, shrinking up to 30% if needed
+    var dogY = (v.player && (v.state === 'flight' || v.state === 'end')) ? v.sy(v.player.y) : null, dogR = 75 * (v.z || 1) * (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1) + 12;
+    var pw = v.world && v.world.player, ufoR = pw && pw.tow && pw.tow.kind === 'ufo' ? 330 * (v.z || 1) : 0;
     for (i = 0; i < banners.length; i++) {
-      bn = banners[i]; bn._px = bannerPx(bn, v); bn._dim = 1;
-      if (bn.slot !== 'sub') {
-        bn._cy = Math.max(v.h * 0.31, top + 90 + bn._px * 0.5);
-        if (dogY != null) {
-          var bAbove = bn._px * 0.62, bBelow = bn.sub ? bn._px * 1.08 : bn._px * 0.55;
-          var pw = v.world && v.world.player, upR = dogR + (pw && pw.tow && pw.tow.kind === 'ufo' ? 330 * (v.z || 1) : 0); // the UFO hovers above the dog
-          if (dogY > bn._cy - bAbove - dogR && dogY - upR < bn._cy + bBelow) {
-            var cyUp = dogY - upR - bBelow;
-            if (cyUp - bAbove >= top + 4) bn._cy = cyUp; else bn._dim = 0.42;
-          }
+      bn = banners[i]; bn._px = bannerPx(bn, v); bn._dim = 1; bn._fit = 1;
+      if (bn.slot === 'sub') continue;
+      P = bn._px;
+      var cy0 = Math.max(v.h * 0.31, top + 90 + P * 0.5), placed = dogY == null;
+      bn._cy = cy0;
+      for (var pass = 0; !placed && pass < (ufoR ? 2 : 1); pass++) {
+        var upR = dogR + (pass === 0 ? ufoR : 0);
+        for (f = 1; f > 0.6; f -= 0.15) {
+          bA = bAbove(bn, P * f); bB = bBelow(bn, P * f);
+          cyF = cy0;
+          if (dogY + dogR > cy0 - bA && dogY - upR < cy0 + bB) cyF = dogY - upR - bB;
+          if (cyF - bA >= top + 4) { bn._cy = cyF; bn._fit = f; placed = true; break; }
         }
-        if (bn.t >= 0 && !bn.fading) mainTop = Math.min(mainTop, bn._cy - bn._px * 0.62);
       }
+      if (!placed) { bn._fit = 0.7; bn._cy = top + 4 + bAbove(bn, P * 0.7); bn._dim = 0.75; } // dog sits very high: rare
+      if (bn.t >= 0 && !bn.fading) mainTop = Math.min(mainTop, bn._cy - bAbove(bn, P * bn._fit));
     }
     for (i = 0; i < banners.length; i++) {
       bn = banners[i];
       if (bn.slot !== 'sub') continue;
-      var px = bn._px, below = bn.sub ? px * 1.02 : px * 0.5, minCy = top + px * 0.52;
-      var cy = Math.max(v.h * 0.2, minCy);
-      if (cy + below > mainTop - 4) cy = mainTop - 4 - below;
-      if (cy < minCy) { cy = minCy; bn._dim = 0.3; }
+      P = bn._px; bA = bAbove(bn, P); bB = bBelow(bn, P);
+      var minCy = top + bA, cy = Math.max(v.h * 0.2, minCy);
+      if (cy + bB > mainTop - 6) cy = mainTop - 6 - bB;
+      if (cy < minCy) {
+        // no room above the main banner: wait for it (not shown yet) or get out of the way fast — never a dimmed ghost
+        cy = minCy;
+        if (bn.t < 0.1 && !bn.fading) bn._held = true; else { bn._held = false; fadeOut(bn); }
+      } else bn._held = false;
       bn._cy = cy;
+    }
+    for (i = 0; i < banners.length; i++) {
+      bn = banners[i];
+      if (bn.t < 0 || bn._held) continue;
+      P = bn._px * bn._fit;
+      var hw = ((bn._rows === 2 ? bn.w100b : bn.w100) / 100) * P * 0.5;
+      bannerRects.push({ x0: v.w / 2 - hw, x1: v.w / 2 + hw, y0: bn._cy - bAbove(bn, P), y1: bn._cy + bBelow(bn, P), main: bn.slot !== 'sub', text: bn.text, fading: !!bn.fading });
     }
   }
   function drawBanner(ctx, v, bn) {
-    if (bn.t < 0) return;
+    if (bn.t < 0 || bn._held) return;
     var px = bn._px || bannerPx(bn, v);
     bake(bn, px, Math.min(2.5, v.dpr || 1));
-    var t = bn.t;
-    var kOut = bn.fading ? clamp((t - bn.fadeStart) / 0.18, 0, 1) : clamp((t - (bn.dur - 0.3)) / 0.3, 0, 1);
-    var aOut = (1 - kOut) * (bn._dim == null ? 1 : bn._dim);
-    if (bn._dimS == null) bn._dimS = aOut;
+    if (bn._fitS == null) bn._fitS = bn._fit || 1;
+    bn._fitS += ((bn._fit || 1) - bn._fitS) * Math.min(1, frameDtB * 12);
+    var k = bn._fitS, P = px * k;
+    var t = bn.t, natural = !bn.fading;
+    // replaced / cleared banners just fade (0.15 s, no growth) so the newcomer never reads as double text
+    var kOut = bn.fading ? clamp((t - bn.fadeStart) / bn.fadeDur, 0, 1) : clamp((t - (bn.dur - 0.3)) / 0.3, 0, 1);
+    var aOut = (natural ? 1 - kOut : (1 - kOut) * (1 - kOut)) * (bn._dim == null ? 1 : bn._dim);
     var cx = v.w / 2, cy = bn._cy || v.h * 0.31;
     if (bn._cyS == null || Math.abs(bn._cyS - cy) > v.h * 0.3) bn._cyS = cy;
     bn._cyS += (cy - bn._cyS) * Math.min(1, frameDtB * 14);
     cy = bn._cyS;
-    cy -= kOut * px * 0.5;
-    // impact jitter for slams
+    cy -= kOut * P * (natural ? 0.4 : 0.15);
+    var rowOff = (bn.rows - 1) * 0.5, rowStep = P * 1.02;
+    // small impact jitter for slams
     var postSlam = t - bn.inDur - bn.letters.length * bn.stagger;
-    if (bn.style === 'slam' && postSlam > -0.05 && postSlam < 0.5) cx += Math.sin(t * 90) * px * 0.05 * Math.exp(-Math.max(0, postSlam) * 9);
+    if (bn.style === 'slam' && postSlam > -0.05 && postSlam < 0.4) cx += Math.sin(t * 70) * P * 0.022 * Math.exp(-Math.max(0, postSlam) * 10);
 
     // legibility shadow + rays behind
     var intro = clamp(t / 0.25, 0, 1);
-    var hw = bn.width / 2 + px;
+    var hw = bn.width * k / 2 + P;
     ctx.globalAlpha = 0.55 * intro * aOut;
-    setRT(ctx, cx, cy, 0, (hw * 2.2) / 64, (px * 2.4) / 64);
+    setRT(ctx, cx, cy, 0, (hw * 2.2) / 64, (P * 2.4 + (bn.rows - 1) * rowStep) / 64);
     ctx.drawImage(SPR.shadow, -32, -32);
     resetM(ctx);
     if (bn.rays) {
       ctx.globalCompositeOperation = 'lighter';
-      var rs = (px * 4.6 + bn.width * 0.35) / 256 * (0.7 + 0.3 * easeOutCubic(intro));
+      var rs = (P * 4.6 + bn.width * k * 0.35) / 256 * (0.7 + 0.3 * easeOutCubic(intro));
       ctx.globalAlpha = 0.2 * intro * aOut;
       setRT(ctx, cx, cy, t * 0.45, rs, rs);
       ctx.drawImage(tint(SPR.rays, bn.rayColor, 'ray'), -128, -128);
@@ -565,22 +632,23 @@
       if (u <= 0) continue;
       var sc = 1, rot = bn.jit[i] * 0.5 + bn.tilt, dy = 0, al = Math.min(1, u * 3.5);
       if (bn.style === 'slam') {
-        if (u < 1) { sc = lerp(3.2, 1, u * u); al = Math.min(1, u * 2.2); }
-        else { var ps = t - ti - bn.inDur; sc = 1 + 0.16 * Math.exp(-ps * 7) * Math.cos(ps * 34); }
-        rot = bn.jit[i] * 0.8 + bn.tilt;
+        // short, mostly-opaque slam (was 3.2x -> unreadable smear when letters overlapped)
+        if (u < 1) { var e = 1 - u; sc = 1 + 0.85 * e * e; al = Math.min(1, u * 5); }
+        else { var ps = t - ti - bn.inDur; sc = 1 + 0.1 * Math.exp(-ps * 8) * Math.cos(ps * 30); }
+        rot = bn.jit[i] * 0.6 + bn.tilt;
       } else if (bn.style === 'drop') {
-        dy = -(1 - bounceOut(u)) * px * 1.1;
-        sc = 1;
+        dy = -(1 - bounceOut(u)) * P * 1.1;
       } else {
         sc = backOut(u, 2.8);
         rot += (1 - u) * (i % 2 ? 0.35 : -0.35);
-        dy = (1 - easeOutCubic(u)) * px * 0.55;
+        dy = (1 - easeOutCubic(u)) * P * 0.55;
       }
-      if (u >= 1) dy += Math.sin(t * 5.2 + i * 0.55) * px * 0.035;
-      sc *= 1 + 0.28 * kOut;
-      var lx = L.x * ct, ly = L.x * stl + dy;
+      if (u >= 1) dy += Math.sin(t * 5.2 + i * 0.55) * P * 0.035;
+      if (natural) sc *= 1 + 0.15 * kOut;
+      var ry = (L.row - rowOff) * rowStep, lx0 = L.x * k;
+      var lx = lx0 * ct - ry * stl, ly = lx0 * stl + ry * ct + dy;
       ctx.globalAlpha = al * aOut;
-      setRT(ctx, cx + lx, cy + ly, rot, sc / bn.dpr, sc / bn.dpr);
+      setRT(ctx, cx + lx, cy + ly, rot, sc * k / bn.dpr, sc * k / bn.dpr);
       ctx.drawImage(L.c, -L.cw / 2 * bn.dpr, -L.cy * bn.dpr);
     }
     resetM(ctx);
@@ -589,8 +657,9 @@
       if (su > 0) {
         var sub = bn.subC;
         ctx.globalAlpha = su * aOut;
-        var sy = cy + px * (bn.slot === 'sub' ? 0.7 : 0.78) + (1 - easeOutCubic(su)) * px * 0.4;
-        setRT(ctx, cx, sy, bn.tilt * 0.5, 1 / bn.dpr, 1 / bn.dpr);
+        var subP = Math.max(11, Math.round(px * 0.34)) * k; // small banners: keep the min-size sub line clear of the letters
+        var sy = cy + Math.max(P * (bn.slot === 'sub' ? 0.7 : 0.78), P * 0.58 + subP * 0.62) + (bn.rows - 1) * P * 0.51 + (1 - easeOutCubic(su)) * P * 0.4;
+        setRT(ctx, cx, sy, bn.tilt * 0.5, k / bn.dpr, k / bn.dpr);
         ctx.drawImage(sub.c, -sub.cw / 2 * bn.dpr, -sub.chh / 2 * bn.dpr);
         resetM(ctx);
       }
@@ -620,6 +689,14 @@
     var f = shakeT * 22;
     return { x: 30 * sc * s * noise(f, 1) + kick.x, y: 26 * sc * s * noise(f * 1.07, 2) + kick.y, a: 0.035 * s * noise(f * 0.8, 3) };
   };
+  // debug: last drawn screen rects of visible banners/popups (QA: overlap + safe-margin checks)
+  FX.layoutInfo = function () {
+    return {
+      safe: SAFE,
+      banners: bannerRects.map(function (r) { return { text: r.text, main: r.main, fading: r.fading, x0: Math.round(r.x0), x1: Math.round(r.x1), y0: Math.round(r.y0), y1: Math.round(r.y1) }; }),
+      popups: popups.filter(function (p) { return p._sx != null && p._a > 0.05; }).map(function (p) { return { text: p.text, x0: Math.round(p._sx - p._hw), x1: Math.round(p._sx + p._hw), y0: Math.round(p._sy - p._hh), y1: Math.round(p._sy + p._hh), a: +p._a.toFixed(2) }; })
+    };
+  };
   FX.stats = function () { return { parts: parts.length, sparts: sparts.length, banners: banners.length, popups: popups.length, trauma: trauma, hit: hit, slow: slowScale(), emitters: emitters.length }; };
 
   FX.init = function () { initSprites(); };
@@ -644,9 +721,12 @@
     var barTarget = slow.dur > 0 && slow.scale < 0.5 ? 1 : 0;
     bars = U.approach(bars, barTarget, barTarget ? 9 : 4, dt);
     for (var i = banners.length - 1; i >= 0; i--) {
-      var b = banners[i]; b.t += dt;
-      if (b.t > b.dur || (b.fading && b.t - b.fadeStart > 0.18)) banners.splice(i, 1);
+      var b = banners[i];
+      if (b._held) { b._heldT = (b._heldT || 0) + dt; if (b._heldT > 3.5) banners.splice(i, 1); continue; } // a sub banner waiting for the main one to clear
+      b.t += dt;
+      if (b.t > b.dur || (b.fading && b.t - b.fadeStart > b.fadeDur)) banners.splice(i, 1);
     }
+    for (i = popups.length - 1; i >= 0; i--) { var pq = popups[i]; if (pq.kill) { pq.kill -= dt / 0.15; if (pq.kill <= 0) popups.splice(i, 1); } }
     for (i = lens.length - 1; i >= 0; i--) { var l = lens[i]; l.t += dt; l.y += l.vy * dt * U.smoothstep(0.4, 1.5, l.t); if (l.t > l.dur) lens.splice(i, 1); }
     if (toastO) { toastO.t += dt; if (toastO.t > 1.6) toastO = null; }
     cueRing += dt;
@@ -676,7 +756,13 @@
   FX.update = function (dt, w) {
     initSprites();
     stepParts(parts, dt, false);
-    for (var i = popups.length - 1; i >= 0; i--) { var pu = popups[i]; pu.t += dt; pu.y += 110 * dt * (1 - pu.t / pu.dur); if (pu.t > pu.dur) popups.splice(i, 1); }
+    for (var i = popups.length - 1; i >= 0; i--) {
+      var pu = popups[i], pk2 = Math.min(1, dt * 14);
+      pu.t += dt; pu.rise += 110 * dt * (1 - pu.t / pu.dur);
+      pu.x += (pu.tx - pu.x) * pk2; pu.y += (pu.ty - pu.y) * pk2;
+      if (pu.bump > 0) pu.bump = Math.max(0, pu.bump - dt * 6);
+      if (pu.t > pu.dur) popups.splice(i, 1);
+    }
     for (i = bolts.length - 1; i >= 0; i--) {
       var bo = bolts[i]; bo.t -= dt;
       if (!bo.re && bo.t < bo.max * 0.55) { bo.re = true; buildBolt(bo); }
@@ -724,7 +810,7 @@
       if (rate('slideMist', 8, dt)) part('spr', pl.x - 40, 20, pl.vx * 0.4, R(40, 120), R(0.6, 1.0), 40, 120, { spr: SPR.smoke, a0: 0.6, drag: 2.5, layer: 'back' });
     }
     // ---- heat (meteor warning) and fireball
-    if (pl.meteor || pl.heat > 0.05) {
+    if (pl.meteor || (pl.heat > 0.05 && !(pl.frozen > 0))) {
       var hk = pl.meteor ? 1 : pl.heat;
       n = rate('fire', pl.meteor ? 260 : 90 * hk, dt);
       for (i = 0; i < n; i++) {
@@ -761,7 +847,7 @@
       if (rate('iceGlint', 5, dt)) FX.burst('glint', pl.x, pl.y, { n: 1, color: '#d0f4ff', r: 70, vx: pl.vx * 0.9, vy: pl.vy * 0.9 });
       n = rate('iceMist', 10, dt);
       for (i = 0; i < n; i++) part('spr', pl.x + R(-60, 60), pl.y - 50, pl.vx * 0.7, pl.vy * 0.7 - R(40, 120), R(0.5, 0.9), 30, 80, { spr: tint(SPR.smoke, '#e8f7ff', 'smk'), a0: 0.45, drag: 2, layer: 'back' });
-    } else if (pl.cold > 0.15) {
+    } else if (pl.cold > 0.15 && !(pl.heat > 0.3) && !pl.meteor) {
       n = rate('cold', 30 * pl.cold, dt);
       for (i = 0; i < n; i++) part('spr', pl.x + R(-60, 60), pl.y + R(-45, 45), pl.vx * 0.85 + R(-50, 50), pl.vy * 0.85 + R(-50, 50), R(0.4, 0.9), R(8, 16), 3, { spr: SPR.flake, rotate: true, vr: R(-3, 3), drag: 2, a0: 0.9 });
     }
@@ -873,7 +959,7 @@
     if (!p) return;
     var x = v.sx(v.player.x), y = v.sy(v.player.y), z = v.z;
     var st = v.state;
-    if ((st === 'flight' || st === 'end') && (p.meteor || p.heat > 0.15) && !p.crashed) {
+    if ((st === 'flight' || st === 'end') && (p.meteor || (p.heat > 0.15 && !(p.frozen > 0))) && !p.crashed) {
       var hk = p.meteor ? 1 : p.heat;
       ctx.globalCompositeOperation = 'lighter';
       var fl = 0.85 + Math.random() * 0.15, gs = (p.meteor ? 300 : 170 * hk) * z * fl;
@@ -949,11 +1035,25 @@
       for (i = 0; i < popups.length; i++) {
         var pu = popups[i], pk = pu.t / pu.dur;
         var sc = pk < 0.18 ? backOut(pk / 0.18, 3) : 1 + Math.sin(pu.t * 9) * 0.02;
-        var a = pk > 0.7 ? 1 - (pk - 0.7) / 0.3 : 1;
+        if (pu.bump > 0) sc *= 1 + 0.22 * Math.sin(pu.bump * Math.PI);
+        var a = (pk > 0.7 ? 1 - (pk - 0.7) / 0.3 : 1) * (pu.kill ? Math.max(0, pu.kill) : 1);
         var size = Math.round(pu.size * zs);
-        ctx.globalAlpha = Math.max(0, a);
-        setRT(ctx, v.sx(pu.x), v.sy(pu.y) - 50 * zs, pu.rot * (1 - Math.min(1, pk * 3)) + pu.rot * 0.3, sc, sc);
         ctx.font = '900 ' + size + 'px ' + FONT;
+        // keep the whole label inside the SAFE screen margin (shrink if it can't fit) and out of the banners
+        var hwp = (ctx.measureText(pu.text).width + Math.max(4, size * 0.2)) / 2, hhp = size * 0.62;
+        var fitS = Math.min(1, (v.w - 2 * SAFE) / (2 * hwp * 1.1)), smax = Math.max(sc, 1.1) * fitS;
+        sc *= fitS;
+        var sxp = v.sx(pu.x), syp = v.sy(pu.y + pu.rise) - 50 * zs;
+        sxp = clamp(sxp, SAFE + hwp * smax, v.w - SAFE - hwp * smax);
+        for (var bi = 0; bi < bannerRects.length; bi++) {
+          var br = bannerRects[bi];
+          if (br.fading || sxp + hwp * smax < br.x0 || sxp - hwp * smax > br.x1) continue;
+          if (syp + hhp * smax > br.y0 && syp - hhp * smax < br.y1) syp = br.y1 + hhp * smax + 6;
+        }
+        syp = clamp(syp, SAFE + hhp * smax, v.h - Math.max(SAFE, v.h > v.w ? 200 : 110) - hhp * smax); // bottom HUD band
+        pu._sx = sxp; pu._sy = syp; pu._hw = hwp * smax; pu._hh = hhp * smax; pu._a = a;
+        ctx.globalAlpha = Math.max(0, a);
+        setRT(ctx, sxp, syp, pu.rot * (1 - Math.min(1, pk * 3)) + pu.rot * 0.3, sc, sc);
         ctx.lineWidth = Math.max(4, size * 0.2); ctx.strokeStyle = 'rgba(14,22,48,0.9)';
         ctx.strokeText(pu.text, 0, size * 0.06); ctx.strokeText(pu.text, 0, 0);
         ctx.fillStyle = pu.color; ctx.fillText(pu.text, 0, 0);
@@ -1107,8 +1207,8 @@
     }
 
     if (p) {
-      // heat / meteor vignette
-      if (p.heat > 0.08 || p.meteor) {
+      // heat / meteor vignette (never together with frost: frozen hides heat, heat > 0.3 hides frost)
+      if (p.meteor || (p.heat > 0.08 && !(p.frozen > 0))) {
         var h = p.meteor ? 1 : p.heat, pulse = 0.85 + 0.15 * Math.sin(realT * (p.meteor ? 18 : 9));
         var g2 = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.32, v.w / 2, v.h / 2, Math.max(v.w, v.h) * 0.72);
         g2.addColorStop(0, 'rgba(255,90,20,0)'); g2.addColorStop(0.7, 'rgba(255,110,30,' + (0.22 * h * pulse) + ')'); g2.addColorStop(1, 'rgba(255,60,10,' + (0.55 * h * pulse) + ')');
@@ -1116,7 +1216,7 @@
         if (p.meteor && st === 'flight' && Math.random() < 0.7) spart('streak', R(0, v.w), v.h + 10, R(-80, 80), -R(300, 700), R(0.6, 1.2), R(2, 4), 1, { col: pick(['#ffd166', '#ff9f1c', '#ff6b35']), add: true, drag: 0.3, len: 0.03 });
       }
       // frost
-      var cold = Math.max(p.cold || 0, p.frozen > 0 ? 1 : 0);
+      var cold = p.meteor ? 0 : p.frozen > 0 ? 1 : (p.cold || 0) * (1 - U.smoothstep(0.2, 0.3, p.heat || 0));
       if (cold > 0.04 && (st === 'flight' || st === 'end')) {
         var fk = v.w + 'x' + v.h;
         if (frostKey !== fk) { frostC = buildFrost(Math.round(v.w), Math.round(v.h)); frostKey = fk; }
@@ -1311,7 +1411,8 @@
         FX.burst('confetti', e.x, e.y, { n: 20, speed: 520, vx: pvx });
         FX.burst('sparkle', e.x, e.y, { n: 12, speed: 420, vx: pvx, vy: pvy });
         FX.burst('ring', e.x, e.y, { size: 150, color: 'rgba(255,214,10,0.95)', flat: 1, lw: 8, life: 0.4, add: true, vx: pvx });
-        FX.popup(e.golden ? 'GOLDEN +' + (e.value || 5) + '!' : e.combo >= 3 ? 'COMBO x' + e.combo + '!' : e.count > 1 ? 'GIFT x' + e.count + '!' : '+1 GIFT', e.x, e.y, { color: '#ffd60a', size: 26 + Math.min(14, (e.count || 1) * 1.5) });
+        // one gift counter that updates in place (no stack of GIFT x25 / GIFT x26 popups)
+        FX.popup(e.golden ? 'GOLDEN +' + (e.value || 5) + '!' : e.combo >= 3 ? 'COMBO x' + e.combo + '!' : e.count > 1 ? 'GIFT x' + e.count + '!' : '+1 GIFT', e.x, e.y, { color: '#ffd60a', size: 26 + Math.min(14, (e.count || 1) * 1.5), key: 'gift' });
         FX.kick(0, -3);
         break;
       case 'rocket':
@@ -1409,6 +1510,7 @@
   });
   E.on('boostEnd', function (e) { var p = P(); if (p) FX.burst('puff', p.x - 50, p.y, { n: 6, speed: 180, color: '#d9dde6', vx: p.vx * 0.3 }); });
   E.on('meteorWarn', function (e) {
+    var pm = P(); if (pm && pm.frozen > 0) return; // frozen: no mixed hot/cold signals
     FX.popup('TOO HOT! FLAP!', e.x, e.y + 110, { color: '#ffa94d', size: 32, dur: 1.5 });
     FX.flash('#ff8a3c', 0.15);
   });
@@ -1419,6 +1521,7 @@
     FX.burst('ring', e.x, e.y, { size: 320, color: 'rgba(255,170,80,0.95)', flat: 1, lw: 14, add: true });
   });
   E.on('crash', function (e) {
+    killPopups(); // gift counters etc. get out of the way of SPLAT / KABOOM
     if (e.kind === 'splat') {
       FX.hitstop(0.12);
       FX.slowmo(0.2, 1.8);

@@ -551,11 +551,13 @@
   function drawHalo(ctx, P, hx, hy) {
     ctx.save();
     ctx.translate(hx, hy);
-    ctx.globalCompositeOperation = 'lighter';
-    var g = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
-    g.addColorStop(0, 'rgba(255,230,140,0.6)'); g.addColorStop(1, 'rgba(255,230,140,0)');
-    ctx.fillStyle = g; ctx.fillRect(-26, -26, 52, 52);
-    ctx.globalCompositeOperation = 'source-over';
+    if (!P.noGlow) {   // (skipped in the rim-silhouette pass, where the additive glow would print as a dark disc)
+      ctx.globalCompositeOperation = 'lighter';
+      var g = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
+      g.addColorStop(0, 'rgba(255,230,140,0.6)'); g.addColorStop(1, 'rgba(255,230,140,0)');
+      ctx.fillStyle = g; ctx.fillRect(-26, -26, 52, 52);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.ellipse(0, 0, 15, 5, -0.15, 0, TAU); ctx.stroke();
     ctx.strokeStyle = '#fff6c9'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -740,6 +742,24 @@
     ctx.rotate(-angle);
   }
 
+  /* ---------------------------------------------------------- hero readability at altitude */
+  // When the flight camera zooms out, draw the dog (and its state visuals) bigger so it never drops below
+  // ~HERO_MIN_Z × base zoom on screen (≈ 70 px nose-to-tail at 720p). 1 at normal zooms.
+  var HERO_MIN_Z = 0.82;
+  Dogs.heroScale = function (view) {
+    var G = DL.Game, st = view && view.state;
+    if (!view || !(st === 'flight' || st === 'end') || !G || !G.baseZoom) return 1;
+    return Math.max(1, Math.min(1.8, HERO_MIN_Z * G.baseZoom() / (view.z || 1)));
+  };
+  // contrast need: 0 low in the sky, → 1 over the bright cloud deck and in space
+  function contrastNeed(y) { var a = (y - 1700) / 1100; a = a < 0 ? 0 : a > 1 ? 1 : a; return a * a * (3 - 2 * a); }
+  var sil = null;
+  function silCanvas(n) {
+    if (!sil) { sil = document.createElement('canvas'); sil.ctx = sil.getContext('2d'); }
+    if (sil.width < n || sil.height < n) { sil.width = sil.height = Math.max(n, sil.width); }
+    return sil;
+  }
+
   Dogs.drawSled = function (ctx, view, sled) {
     begin(ctx, view, view.sled.x, view.sled.y, sled.angle);
     drawSledShape(ctx);
@@ -841,14 +861,33 @@
     }
 
     // ---- draw
+    var hk = Dogs.heroScale(view), zk = view.z * hk;
+    var shiver = cold > 0.4 && !frozen ? Math.sin(t * 60) * 1.5 * cold : 0;
+    var stompRot = p.stomping ? 0.35 + Math.sin(t * 30) * 0.06 : 0;
+    function xf(c) {
+      c.scale(zk, zk);
+      if (squash > 0.01) c.scale(1 + squash * 0.25, 1 - squash * 0.25);
+      if (shiver) c.translate(shiver, 0);
+      c.rotate(-angle);
+      if (stompRot) c.rotate(stompRot);
+    }
+    var SX = view.sx(x), SY = view.sy(y + lift);
+    // contrast rim + glow over the cloud deck / in space (dark ink over bright clouds, pale glow against space)
+    var need = (view.state === 'flight' || view.state === 'end') && !p.meteor ? contrastNeed(y) : 0;
+    if (need > 0.02) drawRim(ctx, view, dog, P, xf, SX, SY, zk, need);
     ctx.save();
-    ctx.translate(view.sx(x), view.sy(y + lift));
-    ctx.scale(view.z, view.z);
-    if (squash > 0.01) ctx.scale(1 + squash * 0.25, 1 - squash * 0.25);
-    if (cold > 0.4 && !frozen) ctx.translate(Math.sin(t * 60) * 1.5 * cold, 0);
-    ctx.rotate(-angle);
-    if (p.stomping) ctx.rotate(0.35 + Math.sin(t * 30) * 0.06);
-    if (p.meteor) drawFireShell(ctx, t, speed);
+    ctx.translate(SX, SY);
+    xf(ctx);
+    if (p.meteor) {
+      // smoky dark backing so the additive fireball doesn't wash out to white over the cloud deck
+      var nm = contrastNeed(y) * (1 - (DL.Scenery && DL.Scenery.spaceFactor ? DL.Scenery.spaceFactor(y) : 0));
+      if (nm > 0.02) {
+        var mg = ctx.createRadialGradient(-10, 0, 20, -10, 0, 135);
+        mg.addColorStop(0, 'rgba(70,20,8,' + (0.6 * nm).toFixed(3) + ')'); mg.addColorStop(0.6, 'rgba(60,24,14,' + (0.3 * nm).toFixed(3) + ')'); mg.addColorStop(1, 'rgba(50,30,30,0)');
+        ctx.fillStyle = mg; ctx.fillRect(-145, -135, 270, 270);
+      }
+      drawFireShell(ctx, t, speed);
+    }
     ctx.save();
     ctx.scale(DS, DS);
     Dogs.drawDog(ctx, dog, P);
@@ -858,6 +897,42 @@
     if (p.mode === 'crater') drawSmoke(ctx, t);
     ctx.restore();
   };
+
+  // silhouette of the dog rendered offscreen, then stamped round the dog as a thin rim + soft glow
+  function drawRim(ctx, view, dog, P, xf, SX, SY, zk, need) {
+    var dpr = view.dpr || 1, R = Math.ceil(170 * zk * DS) + 10, n = Math.ceil(2 * R * dpr);
+    if (n < 8 || n > 2048) return;
+    var c = silCanvas(n), cc = c.ctx;
+    cc.setTransform(1, 0, 0, 1, 0, 0); cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1;
+    cc.clearRect(0, 0, n + 2, n + 2);
+    cc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cc.translate(R, R); xf(cc); cc.scale(DS, DS);
+    var Ps = {}; for (var k in P) Ps[k] = P[k];
+    Ps.heat = 0; Ps.tint = null; Ps.noGlow = true;
+    Dogs.drawDog(cc, dog, Ps);
+    var sp = DL.Scenery && DL.Scenery.spaceFactor ? DL.Scenery.spaceFactor(view.player.y) : 0;
+    var r = Math.round(lerp(14, 225, sp)), g = Math.round(lerp(26, 240, sp)), b = Math.round(lerp(60, 255, sp));
+    cc.setTransform(1, 0, 0, 1, 0, 0);
+    cc.globalCompositeOperation = 'source-in';
+    cc.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')'; cc.fillRect(0, 0, n, n);
+    cc.globalCompositeOperation = 'source-over';
+    ctx.save();
+    var X = SX - R, Y = SY - R, W = 2 * R;
+    // soft glow (one blurred stamp)
+    ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',' + (lerp(0.55, 0.9, sp) * need).toFixed(3) + ')';
+    ctx.shadowBlur = lerp(10, 18, sp) * dpr;
+    ctx.globalAlpha = 0.35 * need;
+    ctx.drawImage(c, 0, 0, n, n, X, Y, W, W);
+    ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0;
+    // crisp rim: 8 offset stamps
+    ctx.globalAlpha = lerp(0.78, 0.85, sp) * need;
+    var o = Math.max(1.5, Math.min(2.6, 2.4 * zk / 0.6));
+    for (var i = 0; i < 8; i++) {
+      var a = i * Math.PI / 4;
+      ctx.drawImage(c, 0, 0, n, n, X + Math.cos(a) * o, Y + Math.sin(a) * o, W, W);
+    }
+    ctx.restore();
+  }
 
   function drawFireShell(ctx, t, speed) {
     // flame tongues trailing behind (local -x) + bright core
@@ -905,6 +980,9 @@
     g.addColorStop(0, 'rgba(210,242,255,0.62)'); g.addColorStop(0.5, 'rgba(150,210,245,0.42)'); g.addColorStop(1, 'rgba(110,175,230,0.62)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.fill();
+    // dark contour so the block still reads against pale sky / the cloud deck
+    ctx.strokeStyle = 'rgba(22,52,104,0.7)'; ctx.lineWidth = 10; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(x0, y0 + h); ctx.lineTo(x0, y0); ctx.lineTo(x0 + d, y0 - d); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w + d, y0 + h - d); ctx.lineTo(x0 + w, y0 + h); ctx.closePath(); ctx.stroke();
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.moveTo(x0, y0); ctx.lineTo(x0 + d, y0 - d); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w + d, y0 + h - d); ctx.lineTo(x0 + w, y0 + h); ctx.moveTo(x0 + w, y0); ctx.lineTo(x0 + w + d, y0 - d); ctx.stroke();
     ctx.strokeStyle = 'rgba(60,120,180,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.stroke();

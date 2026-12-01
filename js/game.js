@@ -491,19 +491,29 @@
       return;
     }
     var kind = 'normal';
+    var SC = DL.Objects && DL.Objects.TUNE && DL.Objects.TUNE.chain;
     if (p.stomping) {
       kind = 'stomp';
-      p.vy = CFG.STOMP_BOUNCE_VY * dog.stomp + 0.1 * p.vx;
-      p.vx = p.vx * CFG.STOMP_BOUNCE_VX_MULT;
+      // stomp chains: consecutive stomp landings build a speed multiplier (Objects.TUNE.chain),
+      // relative to the speed the chain started with (bounded: no runaway compounding)
+      var ch = p.chain = (p.chain || 0) + 1;
+      var cm = SC ? 1 + Math.min(SC.max, (ch - 1) * SC.step) : 1;
+      if (ch === 1) p.chainVx = p.vx;
+      p.chainMult = cm;
+      if (ch > (w.stats.chain || 0)) w.stats.chain = ch;
+      p.vy = (CFG.STOMP_BOUNCE_VY * dog.stomp + 0.1 * p.vx) * (SC ? 1 + Math.min(SC.vyMax, (ch - 1) * SC.vyStep) : 1);
+      p.vx = Math.max(p.vx * CFG.STOMP_BOUNCE_VX_MULT, (p.chainVx || p.vx) * CFG.STOMP_BOUNCE_VX_MULT * cm);
       p.stomping = false;
-      E.emit('stompLand', { x: p.x, y: 0, vy: p.vy, impact: impact });
+      E.emit('stompLand', { x: p.x, y: 0, vy: p.vy, impact: impact, chain: ch, mult: cm });
     } else if (p.frozen > 0) {
+      p.chain = 0; p.chainMult = 1;
       kind = 'ice';
       p.vy = impact * 0.38;
       p.vx *= 0.93;
       p.frozen -= 1.0;
       if (p.frozen <= 0) thaw(true);
     } else {
+      p.chain = 0; p.chainMult = 1;
       p.vy = impact * CFG.BOUNCE_REST * dog.bounce;
       p.vx *= CFG.BOUNCE_FRICTION;
     }
@@ -551,10 +561,23 @@
   /* ------------------------------------------------------------ camera */
   // portrait phones: frame ~820 u across instead of 1250 so the dog stays readable (UI/Meta edit)
   function baseZoom() { var S = DL.screen; return Math.min(S.h / 1000, S.w / (S.h > S.w * 1.2 ? 820 : 1250)); }
+  G.baseZoom = baseZoom;
+  G.MIN_FLIGHT_ZOOM = 0.58;   // × base; was 0.48 (hero got lost at altitude). Dogs.draw also up-scales the hero below ~0.82×.
+
+  // gauge / ramp: keep the Falkbuilt roof line (+ the lit rooftop sign) in shot while the sled is on the in-run
+  function rooftopFrame(tzWant, tyWant, p, zb) {
+    var S = DL.screen, roof = Ramp.factory.roofY;
+    var topNeed = p.y + 240, botNeed = roof - 80;         // headroom for the dog + HUD; a strip of facade under the roof
+    var tz = Math.max(zb * 0.8, Math.min(tzWant, S.h / (topNeed - botNeed)));
+    var visH = S.h / tz;
+    var ty = Math.min(tyWant, botNeed + visH * 0.5);      // lower the camera until the roof is on screen
+    ty = Math.max(ty, topNeed - visH * 0.5);              // ...but never lose the dog
+    return [tz, ty];
+  }
 
   function updateCamera(dt, snap) {
     var w = G.world, c = w.cam, p = w.player, S = DL.screen;
-    var zb = baseZoom(), tx, ty, tz, rate = 6, zrate = 2.5;
+    var zb = baseZoom(), tx, ty, tz, rate = 6, zrate = 2.5, fr;
     var st = G.state;
     if (st === 'title' || st === 'select' || st === 'boot') {
       tz = zb * 0.62;
@@ -562,25 +585,54 @@
       ty = S.h / tz * 0.5 - S.h / tz * 0.1;
       rate = 1.5; zrate = 1;
     } else if (st === 'gauge') {
-      tz = zb * 1.05;
-      tx = p.x + Math.min(260, S.w / tz * 0.14); ty = p.y - 80; // narrower lead on portrait phones so the dog isn't cut off
+      fr = rooftopFrame(zb * 1.05, p.y - 80, p, zb); tz = fr[0]; ty = fr[1];
+      tx = p.x + Math.min(260, S.w / tz * 0.14); // narrower lead on portrait phones so the dog isn't cut off
+      if (!c.intro) {
+        // establishing shot: open wide on the factory (facade sign, roof, tower) and ease up into the gauge framing
+        c.intro = true;
+        if (!snap) {
+          var ez = zb * 0.62, evH = S.h / ez;
+          c.x = c.px = Ramp.factory.x0 * 0.5 + 60; c.zoom = c.pzoom = ez;
+          c.y = c.py = Math.max(evH * 0.5 - 60, p.y + 200 - evH * 0.5);
+        }
+      }
+      if (G.stateT < 1.6) { rate = 2.2; zrate = 1.8; }
     } else if (st === 'ramp') {
       tz = zb * U.lerp(1.05, 0.85, U.clamp(w.ramp.s / Ramp.length, 0, 1));
       tx = p.x + 300; ty = Math.max(p.y - 40, S.h / tz * 0.36);
+      fr = rooftopFrame(tz, ty, p, zb); tz = fr[0]; ty = fr[1];
       rate = 7;
     } else {
       var speed = Math.hypot(p.vx, p.vy);
       var altF = 1 / (1 + Math.max(0, p.y - 300) / 5000);
       var spF = 1 / (1 + speed / 7000);
-      tz = zb * U.clamp(altF * spF * 1.2, 0.48, 1.1);
+      tz = zb * U.clamp(altF * spF * 1.2, G.MIN_FLIGHT_ZOOM, 1.1);
+      if (st === 'flight') {
+        // ground hold: through the low cruise band, zoom out just enough to keep both the dog
+        // (<= 33% from the top) and the real ground (10% from the bottom) in frame, so trampolines,
+        // reindeer and holes don't slide off-screen while a look-alike backdrop fills the bottom.
+        // Dogs.heroScale keeps the hero's on-screen size; above HOLD_Y the zoom eases back to normal.
+        var holdLo = zb * 0.45, holdY = S.h * 0.57 / holdLo;
+        var fit = S.h * 0.57 / Math.max(1, p.y);
+        tz = Math.min(tz, fit >= holdLo ? fit : U.lerp(holdLo, tz, U.smoothstep(holdY, holdY * 1.8, p.y)));
+      }
       if (st === 'end' && w.result && w.result.ending !== 'landed') tz = zb * 1.25;
       if (st === 'results' && w.result) tz = zb * 1.0;
       var visW = S.w / tz, visH = S.h / tz;
       tx = p.x + visW * (0.1 + 0.12 * U.clamp(p.vx / 3000, 0, 1));
       if (st !== 'flight') tx = p.x + visW * 0.08;
       var groundCam = visH * 0.5 - visH * 0.16;
-      ty = Math.max(groundCam, p.y);
-      rate = 9; zrate = st === 'end' ? 3 : 1.6;
+      if (st === 'flight' && !snap) {
+        // vertical deadzone: the dog may roam from 8% below to 17% above centre before the camera
+        // follows, so flap bobbing doesn't scroll the real ground (and its trampolines, reindeer and
+        // holes) in and out of frame
+        var lead = U.clamp(p.vy, 0, 2500) * 0.18; // look ahead on fast climbs so the hero never hides under the HUD
+        ty = U.clamp(c.y, p.y + lead - visH * 0.17, p.y + visH * 0.08);
+        // ...and never lift the ground out of frame while the dog still fits under the top 33%
+        ty = Math.min(ty, Math.max(visH * 0.4, p.y + lead - visH * 0.17));
+      } else ty = p.y;
+      ty = Math.max(groundCam, ty);
+      rate = 9; zrate = st === 'end' ? 3 : 2.2;
     }
     if (snap) { c.x = tx; c.y = ty; c.zoom = tz; return; }
     c.zoom = U.approach(c.zoom, tz, zrate, dt);
