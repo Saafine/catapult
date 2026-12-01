@@ -1,0 +1,726 @@
+/* =====================================================================
+ * game.js  (owner: Core/Architect)
+ * Ramp geometry (DL.Ramp), world model, state machine, physics,
+ * camera, render pipeline. Specialist modules hook in via DL.events
+ * and the module draw/update APIs documented in CONTRACT.md.
+ * ===================================================================== */
+(function () {
+  'use strict';
+  var DL = window.DL, CFG = DL.CFG, U = DL.U, E = DL.events, Input = DL.Input;
+
+  /* ================================================================ RAMP */
+  // Ski-jump in-run built on the Falkbuilt factory roof. Cubic Bezier from
+  // the start tower down to the lip at x = 0 (the roof's west edge).
+  var Ramp = (DL.Ramp = (function () {
+    var P = [[-1400, 1200], [-900, 820], [-350, 380], [0, 560]];
+    var N = 300, pts = [], len = 0, prev = null;
+    for (var i = 0; i <= N; i++) {
+      var t = i / N, mt = 1 - t;
+      var x = mt * mt * mt * P[0][0] + 3 * mt * mt * t * P[1][0] + 3 * mt * t * t * P[2][0] + t * t * t * P[3][0];
+      var y = mt * mt * mt * P[0][1] + 3 * mt * mt * t * P[1][1] + 3 * mt * t * t * P[2][1] + t * t * t * P[3][1];
+      var dx = 3 * mt * mt * (P[1][0] - P[0][0]) + 6 * mt * t * (P[2][0] - P[1][0]) + 3 * t * t * (P[3][0] - P[2][0]);
+      var dy = 3 * mt * mt * (P[1][1] - P[0][1]) + 6 * mt * t * (P[2][1] - P[1][1]) + 3 * t * t * (P[3][1] - P[2][1]);
+      if (prev) len += Math.hypot(x - prev.x, y - prev.y);
+      prev = { x: x, y: y, angle: Math.atan2(dy, dx), s: len };
+      pts.push(prev);
+    }
+    function at(s) {
+      s = U.clamp(s, 0, len);
+      var lo = 0, hi = pts.length - 1;
+      while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (pts[mid].s < s) lo = mid; else hi = mid; }
+      var a = pts[lo], b = pts[hi], k = b.s > a.s ? (s - a.s) / (b.s - a.s) : 0;
+      return { x: U.lerp(a.x, b.x, k), y: U.lerp(a.y, b.y, k), angle: U.lerp(a.angle, b.angle, k), s: s };
+    }
+    var lowest = pts.reduce(function (m, p) { return p.y < m.y ? p : m; }, pts[0]);
+    return {
+      control: P,
+      pts: pts,            // [{x,y,angle,s}] dense polyline along the deck surface
+      length: len,
+      at: at,              // at(s) -> {x,y,angle,s}
+      start: pts[0],
+      lip: pts[pts.length - 1],
+      lowest: lowest,
+      // building footprint (world units); roof surface at roofY. Lip sits above the west roof edge.
+      factory: { x0: -2000, x1: 40, roofY: 420, name: 'FALKBUILT' },
+      towerX: P[0][0],
+      DECK_OFFSET: 26      // sled runner height above the deck centre line
+    };
+  })());
+
+  /* ================================================================ GAME */
+  var G = (DL.Game = {
+    state: 'boot',
+    world: null,
+    paused: false,
+    debugTimeScale: 1,
+    cueSlow: 1,
+    hooks: { preStep: [], postStep: [] },
+    view: null
+  });
+
+  function gravityScale(y) {
+    // thinner air & weaker gravity way up high so space feels floaty
+    return 1 - 0.5 * U.smoothstep(CFG.SPACE_Y * 0.55, CFG.SPACE_Y * 1.5, y);
+  }
+  G.gravityScale = gravityScale;
+
+  function newPlayer() {
+    var a = Ramp.start;
+    return {
+      x: a.x, y: a.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, px: a.x, py: a.y, angle: a.angle, pangle: a.angle,
+      mode: 'sled',        // sled | fly | slide | splat | crater | stopped
+      onGround: false, stamina: CFG.STAMINA_MAX, flapCd: 0, flapT: 99, stomping: false,
+      fallT: 0, heat: 0, meteor: false,
+      cold: 0, frozen: 0, wings: 0, stun: 0, boost: null, tow: null, updraft: 0,
+      tumble: 0, spin: 0, squash: 0, inStompZone: false, crashed: false, t: 0
+    };
+  }
+
+  function newWorld(dogId, opts) {
+    opts = opts || {};
+    var seed = opts.seed != null ? opts.seed >>> 0 : ((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+    var dog = DL.Dogs.get(dogId);
+    var w = {
+      seed: seed,
+      rng: DL.RNG(seed),
+      time: 0, runTime: 0,
+      dogId: dog.id, dog: dog,
+      player: newPlayer(),
+      sled: { x: Ramp.start.x, y: Ramp.start.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, angle: Ramp.start.angle, spin: 0, free: false, px: 0, py: 0 },
+      cam: { x: -700, y: 700, zoom: 0.8, px: -700, py: 700, pzoom: 0.8 },
+      gauge: { t: 0, value: 0, locked: false, lockT: 0, sweet: false, power: 0 },
+      ramp: { phase: 'idle', s: 0, v: 0, pushT: 0, cue: false, cueT: 0, jumped: false, ttl: 99, quality: null },
+      stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, stomps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
+      flags: { milestones: {}, signposts: {}, ufoUsed: false, inSpace: false, meteorWarned: false },
+      result: null, endTimer: 0,
+      debugJump: null, autopilot: false
+    };
+    w.sled.px = w.sled.x; w.sled.py = w.sled.y;
+    return w;
+  }
+  G.newWorld = newWorld;
+
+  /* ------------------------------------------------------------ states */
+  function setState(s, data) {
+    var from = G.state;
+    G.state = s;
+    G.stateT = 0;
+    Input.clear();
+    E.emit('state', { from: from, to: s, data: data });
+  }
+  G.setState = setState;
+
+  G.toTitle = function () {
+    G.paused = false;
+    G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
+    setState('title');
+  };
+  G.toSelect = function () {
+    G.paused = false;
+    if (!G.world || G.state !== 'title') G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
+    setState('select');
+  };
+  /** Start a new run with the given dog: goes to the power gauge. */
+  G.startRun = function (dogId, opts) {
+    G.paused = false;
+    G.cueSlow = 1;
+    opts = opts || {};
+    if (opts.seed == null && DL.debug && DL.debug.seed != null) opts.seed = DL.debug.seed;
+    G.world = newWorld(dogId || (G.world && G.world.dogId) || DL.Dogs.list[0].id, opts);
+    if (DL.Objects && DL.Objects.reset) DL.Objects.reset(G.world);
+    if (DL.FX && DL.FX.reset) DL.FX.reset();
+    E.emit('runStart', { dogId: G.world.dogId, seed: G.world.seed });
+    setState('gauge');
+    E.emit('gaugeStart', {});
+  };
+  G.playAgain = function () { G.startRun(G.world ? G.world.dogId : null); };
+
+  G.setPaused = function (on) {
+    if (!(G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight' || G.state === 'end')) on = false;
+    if (G.paused === on) return;
+    G.paused = on;
+    Input.clear();
+    E.emit('pause', { paused: on });
+  };
+  G.togglePause = function () { G.setPaused(!G.paused); };
+  G.autoPause = function () { if (G.state === 'flight' || G.state === 'ramp') G.setPaused(true); };
+  G.quitToTitle = function () { G.paused = false; E.emit('pause', { paused: false }); G.toTitle(); };
+
+  E.on('input', function (e) {
+    if (e.button === 'pause') G.togglePause();
+  });
+
+  /* ------------------------------------------------------------ gauge */
+  function stepGauge(dt) {
+    var g = G.world.gauge;
+    if (!g.locked) {
+      g.t += dt;
+      g.value = (1 - Math.cos(g.t * CFG.GAUGE_SPEED * Math.PI)) / 2;
+      if (Input.consume('action')) lockGauge(g.value);
+    } else {
+      g.lockT += dt;
+      if (g.lockT > 0.55) {
+        setState('ramp');
+        startRide();
+      }
+    }
+  }
+  function lockGauge(value) {
+    var w = G.world, g = w.gauge;
+    g.locked = true; g.lockT = 0; g.value = value;
+    g.sweet = value >= CFG.SWEET_MIN && value <= CFG.SWEET_MAX;
+    g.power = value;
+    w.stats.sweet = g.sweet; w.stats.power = value;
+    E.emit('gaugeLock', { power: value, sweet: g.sweet });
+  }
+  G.lockGauge = lockGauge;
+
+  /* ------------------------------------------------------------ ramp */
+  function startRide() {
+    var w = G.world, g = w.gauge, r = w.ramp;
+    var push = U.lerp(CFG.PUSH_MIN, CFG.PUSH_MAX, g.power) * (g.sweet ? CFG.SWEET_BONUS : 1) * w.dog.stats.ramp;
+    r.phase = 'ride'; r.v = push; r.s = 0;
+    w.player.mode = 'sled';
+    try { DL.Storage.incTodayFlights(w.dogId); } catch (e) { console.error(e); }
+    E.emit('launch', { power: g.power, sweet: g.sweet, speed: push, dogId: w.dogId });
+  }
+
+  function placeOnRamp(s) {
+    var w = G.world, a = Ramp.at(s), p = w.player, sl = w.sled;
+    var nx = -Math.sin(a.angle), ny = Math.cos(a.angle);
+    sl.x = a.x + nx * Ramp.DECK_OFFSET; sl.y = a.y + ny * Ramp.DECK_OFFSET; sl.angle = a.angle;
+    p.x = sl.x; p.y = sl.y; p.angle = a.angle;
+    return a;
+  }
+
+  function stepRamp(dt) {
+    var w = G.world, r = w.ramp, p = w.player, L = Ramp.length;
+    var a = Ramp.at(r.s);
+    r.v += (-CFG.GRAVITY * Math.sin(a.angle) - CFG.RAMP_FRICTION * r.v) * dt;
+    r.v = Math.max(r.v, 120);
+    r.s += r.v * dt;
+    r.ttl = (L - r.s) / r.v;
+    p.vx = Math.cos(a.angle) * r.v; p.vy = Math.sin(a.angle) * r.v;
+    if (!r.cue && r.ttl < CFG.JUMP_CUE_TIME) {
+      r.cue = true;
+      E.emit('jumpCue', { ttl: r.ttl, x: p.x, y: p.y });
+    }
+    if (r.cue) r.cueT += dt;
+    var pressed = Input.consume('action');
+    if (w.debugJump && r.cue && !r.jumped) {
+      var q = w.debugJump;
+      if ((q === 'perfect' && r.ttl < CFG.JUMP_PERFECT_TIME * 0.6) ||
+          (q === 'good' && r.ttl < CFG.JUMP_GOOD_TIME * 0.7) ||
+          (q === 'early' && r.ttl < CFG.JUMP_CUE_TIME * 0.95)) pressed = true;
+      if (q === 'missed') pressed = false;
+    }
+    if (pressed && r.cue && !r.jumped) {
+      var quality = r.ttl <= CFG.JUMP_PERFECT_TIME ? 'perfect' : r.ttl <= CFG.JUMP_GOOD_TIME ? 'good' : 'early';
+      placeOnRamp(r.s);
+      doJump(quality, a);
+      return;
+    }
+    if (r.s >= L) {
+      placeOnRamp(L);
+      doMissed();
+      return;
+    }
+    placeOnRamp(r.s);
+    G.cueSlow = r.cue ? CFG.CUE_SLOWMO : 1;
+  }
+
+  function takeoffCommon(quality) {
+    var w = G.world, p = w.player, sl = w.sled;
+    G.cueSlow = 1;
+    w.ramp.jumped = true; w.ramp.quality = quality;
+    w.stats.jumpQuality = quality;
+    p.mode = 'fly';
+    sl.free = true;
+    setState('flight');
+  }
+
+  function doJump(quality, a) {
+    var w = G.world, p = w.player, r = w.ramp, dog = w.dog.stats, sl = w.sled;
+    var speed = r.v * CFG.JUMP_MULT[quality];
+    var nx = -Math.sin(a.angle), ny = Math.cos(a.angle);
+    var kick = CFG.JUMP_KICK[quality] * dog.jump;
+    p.vx = Math.cos(a.angle) * speed + nx * kick;
+    p.vy = Math.sin(a.angle) * speed + ny * kick;
+    p.y += 10;
+    sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
+    takeoffCommon(quality);
+    E.emit('jump', { quality: quality, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
+    if (quality === 'perfect') E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
+    E.emit('takeoff', { quality: quality, x: p.x, y: p.y, vx: p.vx, vy: p.vy });
+  }
+
+  function doMissed() {
+    var w = G.world, p = w.player, r = w.ramp, sl = w.sled;
+    var speed = r.v * CFG.JUMP_MULT.missed;
+    p.vx = speed; p.vy = 40;
+    p.tumble = 1.25; p.spin = 7;
+    sl.vx = speed * 0.95; sl.vy = 20; sl.spin = 4;
+    takeoffCommon('missed');
+    E.emit('missedJump', { x: p.x, y: p.y, speed: speed });
+    E.emit('takeoff', { quality: 'missed', x: p.x, y: p.y, vx: p.vx, vy: p.vy });
+  }
+
+  /* ------------------------------------------------------------ flight */
+  function flap() {
+    var w = G.world, p = w.player, dog = w.dog.stats;
+    if (p.flapCd > 0 || p.stun > 0 || p.tumble > 0) return;
+    var cost = p.wings > 0 ? 0 : CFG.FLAP_COST * dog.flapCost;
+    if (p.stamina < cost) { E.emit('flapFail', { x: p.x, y: p.y }); p.flapCd = 0.25; return; }
+    p.stamina -= cost;
+    p.vy = Math.max(p.vy, 0) * 0.35 + CFG.FLAP_VY * dog.flap * (p.wings > 0 ? 1.15 : 1);
+    p.vx += CFG.FLAP_VX;
+    p.flapCd = CFG.FLAP_COOLDOWN;
+    p.flapT = 0;
+    p.fallT = 0;
+    p.onGround = false;
+    p.stomping = false;
+    w.stats.flaps++;
+    E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: p.wings > 0 });
+  }
+  G.flap = flap;
+
+  function stomp() {
+    var w = G.world, p = w.player;
+    if (p.stomping || p.stun > 0 || p.tumble > 0) return false;
+    if (p.stamina < CFG.STOMP_COST) { E.emit('flapFail', { x: p.x, y: p.y }); return false; }
+    p.stamina -= CFG.STOMP_COST;
+    p.stomping = true;
+    p.vy = Math.min(p.vy, CFG.STOMP_VY);
+    w.stats.stomps++;
+    E.emit('stomp', { x: p.x, y: p.y });
+    return true;
+  }
+  G.stomp = stomp;
+
+  function crash(kind) {
+    var w = G.world, p = w.player;
+    if (p.crashed) return;
+    p.crashed = true;
+    p.mode = kind === 'kaboom' ? 'crater' : 'splat';
+    var vx = p.vx, vy = p.vy;
+    p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
+    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null;
+    if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
+    E.emit('crash', { kind: kind, x: p.x, y: 0, vx: vx, vy: vy });
+    endRun(kind);
+  }
+  G.crash = crash;
+
+  function endRun(ending) {
+    var w = G.world, p = w.player;
+    if (G.state === 'end' || G.state === 'results') return;
+    w.result = {
+      ending: ending,                    // 'landed' | 'splat' | 'kaboom' | 'timeout'
+      dist: Math.max(0, p.x),
+      dogId: w.dogId, dogName: w.dog.name,
+      maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
+      presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps, stomps: w.stats.stomps,
+      jumpQuality: w.stats.jumpQuality, sweet: w.stats.sweet, runTime: w.runTime,
+      milestones: Object.keys(w.flags.milestones)
+    };
+    w.endTimer = CFG.END_DELAY;
+    setState('end');
+    E.emit('runEnd', w.result);
+  }
+  G.endRun = endRun;
+
+  function finishResults() {
+    var w = G.world, r = w.result;
+    var rec = { rank: 0, isBest: false, prevBest: 0 };
+    try {
+      rec = DL.Storage.addScore({
+        dist: r.dist, dogId: r.dogId, dogName: r.dogName, alt: r.maxAlt,
+        presents: r.presents, ending: r.ending
+      });
+    } catch (e) { console.error(e); }
+    r.rank = rec.rank; r.isBest = rec.isBest; r.prevBest = rec.prevBest;
+    r.best = DL.Storage.getBest();
+    r.next = DL.Storage.nextTarget(r.dist);
+    r.todayFlights = DL.Storage.getTodayFlights(r.dogId);
+    setState('results', r);
+    E.emit('results', r);
+  }
+
+  function stepFlight(dt) {
+    var w = G.world, p = w.player, dog = w.dog.stats, st = w.stats;
+    w.runTime += dt; p.t += dt;
+    p.flapCd -= dt; p.flapT += dt;
+    p.stun = Math.max(0, p.stun - dt);
+    p.wings = Math.max(0, p.wings - dt);
+    p.squash = Math.max(0, p.squash - dt * 4);
+    if (p.tumble > 0) { p.tumble -= dt; p.spin *= Math.exp(-1.2 * dt); }
+    if (p.frozen > 0) { p.frozen -= dt; if (p.frozen <= 0) thaw(true); }
+
+    // ---- input
+    var act = Input.consume('action'), dn = Input.consume('down');
+    p.inStompZone = !p.onGround && p.y < CFG.STOMP_ZONE && p.vy < -250 && !p.meteor && !p.frozen && !p.tow;
+    if (!p.meteor && !p.tow) {
+      if (p.frozen > 0) {
+        if (act || dn) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); }
+      } else if (dn && !p.onGround) {
+        stomp();
+      } else if (act) {
+        if (p.inStompZone) stomp(); else flap();
+      }
+    }
+
+    // ---- forces
+    if (p.tow) {
+      var tw = p.tow;
+      tw.t -= dt;
+      p.vx = U.approach(p.vx, tw.vx, 3, dt);
+      p.vy = U.approach(p.vy, tw.vy + (tw.ty != null ? (tw.ty - p.y) * 1.5 : 0), 3, dt);
+      p.fallT = 0;
+      if (tw.t <= 0) {
+        p.vy += tw.releaseVy || 0;
+        p.vx += tw.releaseVx || 0;
+        E.emit('tow', { kind: tw.kind, phase: 'end', x: p.x, y: p.y });
+        p.tow = null;
+      }
+    } else if (p.meteor) {
+      p.vy = Math.max(p.vy - 1600 * dt, -3400);
+      p.vx *= Math.exp(-0.05 * dt);
+    } else {
+      var g = CFG.GRAVITY * gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
+      if (!p.onGround) p.vy -= g * dt;
+      if (p.boost) {
+        p.vx += p.boost.ax * dt; p.vy += p.boost.ay * dt;
+        p.boost.t -= dt; p.fallT = 0;
+        if (p.boost.t <= 0) { E.emit('boostEnd', { kind: p.boost.kind }); p.boost = null; }
+      }
+      var air = 1 - 0.7 * U.smoothstep(CFG.SPACE_Y * 0.7, CFG.SPACE_Y, p.y);
+      var sp = Math.hypot(p.vx, p.vy);
+      var drag = (CFG.AIR_DRAG_LIN + CFG.AIR_DRAG_QUAD * sp) * dog.drag * air;
+      p.vx -= p.vx * drag * dt;
+      if (p.vy > 0) p.vy -= p.vy * drag * dt;
+      else if (!p.stomping) p.vy += p.vy * p.vy * CFG.VERT_DRAG_QUAD * air * dt;
+    }
+
+    // world objects (pickups, hazards, zones). May modify p.* directly.
+    if (DL.Objects && DL.Objects.update) DL.Objects.update(dt, w);
+    if (p.crashed) return;
+
+    // ---- integrate
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    // ---- meteor check
+    if (!p.meteor && !p.tow && !p.boost && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
+    else if (!p.meteor) p.fallT = Math.max(0, p.fallT - dt * 3);
+    p.heat = p.meteor ? 1 : U.clamp((p.fallT - CFG.METEOR_WARN_TIME) / (CFG.METEOR_TIME - CFG.METEOR_WARN_TIME), 0, 1);
+    if (!p.meteor && p.fallT > CFG.METEOR_WARN_TIME && !w.flags.meteorWarned) {
+      w.flags.meteorWarned = true;
+      E.emit('meteorWarn', { x: p.x, y: p.y });
+    }
+    if (p.fallT < 0.2) w.flags.meteorWarned = false;
+    if (!p.meteor && p.fallT > CFG.METEOR_TIME && p.y > CFG.METEOR_MIN_ALT) {
+      p.meteor = true; p.frozen = 0; p.cold = 0; p.wings = 0; p.stomping = false;
+      E.emit('meteor', { x: p.x, y: p.y, vx: p.vx, vy: p.vy });
+    }
+
+    // ---- ground
+    if (p.y <= 0) groundContact(dt);
+    if (p.crashed || G.state !== 'flight') return;
+
+    // ---- sliding
+    if (p.onGround) {
+      p.y = 0; p.vy = 0; p.mode = 'slide';
+      p.vx -= CFG.SLIDE_DECEL * (p.frozen > 0 ? 0.4 : 1) * dt;
+      if (p.vx < CFG.STOP_SPEED) {
+        p.vx = 0; p.mode = 'stopped';
+        E.emit('stop', { x: p.x });
+        endRun('landed');
+        return;
+      }
+    } else {
+      p.mode = 'fly';
+      st.airTime += dt;
+    }
+
+    // ---- angle (visual): along velocity, with tumble spin
+    var target = Math.atan2(p.vy, Math.max(1, p.vx));
+    if (p.onGround) target = 0;
+    if (p.tumble > 0) p.angle += p.spin * dt;
+    else p.angle = U.angLerp(p.angle, target, 1 - Math.exp(-8 * dt));
+
+    // ---- stats, milestones, space, signposts
+    var speed = Math.hypot(p.vx, p.vy);
+    if (p.y > st.maxAlt) st.maxAlt = p.y;
+    if (speed > st.maxSpeed) st.maxSpeed = speed;
+    p.stamina = Math.min(CFG.STAMINA_MAX * dog.stamina, p.stamina + CFG.STAMINA_REGEN * dt);
+    for (var i = 0; i < CFG.MILESTONES.length; i++) {
+      var m = CFG.MILESTONES[i];
+      if (!w.flags.milestones[m.id] && p.y >= m.y) {
+        w.flags.milestones[m.id] = true;
+        E.emit('milestone', { id: m.id, label: m.label, alt: m.y, x: p.x, y: p.y });
+      }
+    }
+    var inSpace = p.y >= CFG.SPACE_Y;
+    if (inSpace !== w.flags.inSpace) { w.flags.inSpace = inSpace; E.emit('space', { entered: inSpace, x: p.x, y: p.y }); }
+    for (var j = 0; j < CFG.SIGNPOSTS.length; j++) {
+      var sp2 = CFG.SIGNPOSTS[j];
+      if (!w.flags.signposts[sp2.name] && p.x >= U.fromKm(sp2.km)) {
+        w.flags.signposts[sp2.name] = true;
+        E.emit('signpost', { name: sp2.name, km: sp2.km, x: p.x });
+      }
+    }
+    if (w.runTime > CFG.MAX_RUN_TIME) endRun('timeout');
+  }
+
+  function groundContact(dt) {
+    var w = G.world, p = w.player, dog = w.dog.stats;
+    var hit = DL.Objects && DL.Objects.groundContact ? DL.Objects.groundContact(w, p.x) : null;
+    if (p.meteor) { p.y = 0; crash('kaboom'); return; }
+    if (hit && hit.type === 'hole') { crash('splat'); return; }
+    if (p.onGround && p.vy <= 0 && !(hit && hit.type === 'trampoline')) { p.y = 0; p.vy = 0; return; }
+    var impact = Math.max(0, -p.vy);
+    p.y = 0;
+    if (hit && hit.type === 'trampoline') {
+      p.vy = Math.max(1700, impact * 1.08) * dog.bounce;
+      p.vx = Math.max(p.vx * 1.05, 600);
+      p.onGround = false; p.stomping = false; p.squash = 1;
+      if (p.frozen > 0) thaw(true);
+      w.stats.bounces++;
+      E.emit('trampoline', { x: p.x, y: 0, vy: p.vy, obj: hit.obj });
+      E.emit('bounce', { x: p.x, y: 0, vx: p.vx, vy: impact, strength: 1, kind: 'trampoline' });
+      return;
+    }
+    var kind = 'normal';
+    if (p.stomping) {
+      kind = 'stomp';
+      p.vy = CFG.STOMP_BOUNCE_VY * dog.stomp + 0.1 * p.vx;
+      p.vx = p.vx * CFG.STOMP_BOUNCE_VX_MULT;
+      p.stomping = false;
+      E.emit('stompLand', { x: p.x, y: 0, vy: p.vy, impact: impact });
+    } else if (p.frozen > 0) {
+      kind = 'ice';
+      p.vy = impact * 0.38;
+      p.vx *= 0.93;
+      p.frozen -= 1.0;
+      if (p.frozen <= 0) thaw(true);
+    } else {
+      p.vy = impact * CFG.BOUNCE_REST * dog.bounce;
+      p.vx *= CFG.BOUNCE_FRICTION;
+    }
+    p.squash = U.clamp(impact / 1400, 0.2, 1);
+    if (p.vy < CFG.SLIDE_MIN_VY && kind !== 'stomp') {
+      p.vy = 0;
+      if (!p.onGround) { p.onGround = true; E.emit('land', { x: p.x, y: 0, vx: p.vx }); }
+    } else {
+      p.onGround = false;
+    }
+    w.stats.bounces++;
+    E.emit('bounce', { x: p.x, y: 0, vx: p.vx, vy: impact, strength: U.clamp(impact / 1600, 0, 1), kind: kind });
+  }
+
+  function thaw(shatter) {
+    var p = G.world.player;
+    p.frozen = 0; p.cold = 0;
+    E.emit('thaw', { x: p.x, y: p.y, shatter: !!shatter });
+  }
+  G.thaw = thaw;
+
+  /** Freeze the dog into an ice block (called by Objects when cold reaches 1). */
+  G.freeze = function (dur) {
+    var p = G.world.player;
+    if (p.frozen > 0 || p.meteor) return;
+    p.frozen = dur || 3.2; p.cold = 1; p.stomping = false;
+    E.emit('freeze', { x: p.x, y: p.y });
+  };
+
+  function stepSled(dt) {
+    var sl = G.world.sled;
+    if (!sl.free) return;
+    sl.vy -= CFG.GRAVITY * dt;
+    sl.x += sl.vx * dt; sl.y += sl.vy * dt;
+    sl.angle += sl.spin * dt;
+    // sled lands on the roof if still above it, otherwise on the snow
+    var floor = (sl.x < Ramp.factory.x1 && sl.x > Ramp.factory.x0) ? Ramp.factory.roofY : 0;
+    if (sl.y < floor + 10) {
+      sl.y = floor + 10;
+      if (sl.vy < -200) { sl.vy = -sl.vy * 0.3; sl.spin *= -0.5; } else { sl.vy = 0; sl.spin *= 0.9; }
+      sl.vx *= 0.9;
+    }
+  }
+
+  /* ------------------------------------------------------------ camera */
+  // portrait phones: frame ~820 u across instead of 1250 so the dog stays readable (UI/Meta edit)
+  function baseZoom() { var S = DL.screen; return Math.min(S.h / 1000, S.w / (S.h > S.w * 1.2 ? 820 : 1250)); }
+
+  function updateCamera(dt, snap) {
+    var w = G.world, c = w.cam, p = w.player, S = DL.screen;
+    var zb = baseZoom(), tx, ty, tz, rate = 6, zrate = 2.5;
+    var st = G.state;
+    if (st === 'title' || st === 'select' || st === 'boot') {
+      tz = zb * 0.62;
+      tx = -500 + Math.sin(w.time * 0.07) * 160;
+      ty = S.h / tz * 0.5 - S.h / tz * 0.1;
+      rate = 1.5; zrate = 1;
+    } else if (st === 'gauge') {
+      tz = zb * 1.05;
+      tx = p.x + Math.min(260, S.w / tz * 0.14); ty = p.y - 80; // narrower lead on portrait phones so the dog isn't cut off
+    } else if (st === 'ramp') {
+      tz = zb * U.lerp(1.05, 0.85, U.clamp(w.ramp.s / Ramp.length, 0, 1));
+      tx = p.x + 300; ty = Math.max(p.y - 40, S.h / tz * 0.36);
+      rate = 7;
+    } else {
+      var speed = Math.hypot(p.vx, p.vy);
+      var altF = 1 / (1 + Math.max(0, p.y - 300) / 5000);
+      var spF = 1 / (1 + speed / 7000);
+      tz = zb * U.clamp(altF * spF * 1.2, 0.48, 1.1);
+      if (st === 'end' && w.result && w.result.ending !== 'landed') tz = zb * 1.25;
+      if (st === 'results' && w.result) tz = zb * 1.0;
+      var visW = S.w / tz, visH = S.h / tz;
+      tx = p.x + visW * (0.1 + 0.12 * U.clamp(p.vx / 3000, 0, 1));
+      if (st !== 'flight') tx = p.x + visW * 0.08;
+      var groundCam = visH * 0.5 - visH * 0.16;
+      ty = Math.max(groundCam, p.y);
+      rate = 9; zrate = st === 'end' ? 3 : 1.6;
+    }
+    if (snap) { c.x = tx; c.y = ty; c.zoom = tz; return; }
+    c.zoom = U.approach(c.zoom, tz, zrate, dt);
+    c.x = U.approach(c.x, tx, rate, dt);
+    c.y = U.approach(c.y, ty, rate * 0.75, dt);
+  }
+  G.updateCamera = updateCamera;
+
+  /* ------------------------------------------------------------ step */
+  function step(dt) {
+    var w = G.world;
+    if (!w) return;
+    var p = w.player, c = w.cam;
+    // snapshot for interpolation
+    p.px = p.x; p.py = p.y; p.pangle = p.angle;
+    c.px = c.x; c.py = c.y; c.pzoom = c.zoom;
+    w.sled.px = w.sled.x; w.sled.py = w.sled.y;
+    w.time += dt;
+    G.stateT = (G.stateT || 0) + dt;
+
+    for (var i = 0; i < G.hooks.preStep.length; i++) G.hooks.preStep[i](dt, w);
+
+    switch (G.state) {
+      case 'title': case 'select': case 'results': case 'boot':
+        Input.consume('action'); Input.consume('down');
+        break;
+      case 'gauge': stepGauge(dt); break;
+      case 'ramp': stepRamp(dt); break;
+      case 'flight': stepFlight(dt); break;
+      case 'end':
+        Input.consume('action'); Input.consume('down');
+        if (DL.Objects && DL.Objects.update) DL.Objects.update(dt, w);
+        break;
+    }
+    stepSled(dt);
+    updateCamera(dt);
+    if (DL.FX && DL.FX.update) DL.FX.update(dt, w);
+    for (var j = 0; j < G.hooks.postStep.length; j++) G.hooks.postStep[j](dt, w);
+  }
+  G.step = step;
+
+  function timeScale() {
+    if (G.paused) return 0;
+    var fx = DL.FX && DL.FX.timeScale ? DL.FX.timeScale() : 1;
+    return G.debugTimeScale * fx * G.cueSlow;
+  }
+  G.timeScale = timeScale;
+
+  /* ------------------------------------------------------------ render */
+  function makeView(alpha) {
+    var S = DL.screen, w = G.world, c = w.cam;
+    var cx = U.lerp(c.px, c.x, alpha), cy = U.lerp(c.py, c.y, alpha), z = U.lerp(c.pzoom, c.zoom, alpha);
+    var sh = DL.FX && DL.FX.shakeOffset ? DL.FX.shakeOffset() : { x: 0, y: 0, a: 0 };
+    var hw = S.w / 2, hh = S.h / 2;
+    var v = G.view || (G.view = {});
+    v.w = S.w; v.h = S.h; v.dpr = S.dpr;
+    v.x = cx; v.y = cy; v.z = z;
+    v.shakeX = sh.x; v.shakeY = sh.y; v.shakeA = sh.a || 0;
+    v.left = cx - hw / z; v.right = cx + hw / z; v.top = cy + hh / z; v.bottom = cy - hh / z;
+    v.t = w.time; v.alpha = alpha; v.world = w; v.state = G.state;
+    v.sx = function (x) { return hw + (x - cx) * z + sh.x; };
+    v.sy = function (y) { return hh - (y - cy) * z + sh.y; };
+    v.wx = function (sx) { return cx + (sx - hw - sh.x) / z; };
+    v.wy = function (sy) { return cy - (sy - hh - sh.y) / z; };
+    // interpolated player/sled (draw these, not raw state)
+    var p = w.player;
+    v.player = v.player || {};
+    v.player.x = U.lerp(p.px, p.x, alpha); v.player.y = U.lerp(p.py, p.y, alpha);
+    v.player.angle = U.angLerp(p.pangle, p.angle, alpha);
+    v.sled = v.sled || {};
+    v.sled.x = U.lerp(w.sled.px, w.sled.x, alpha); v.sled.y = U.lerp(w.sled.py, w.sled.y, alpha);
+    return v;
+  }
+  G.makeView = makeView;
+
+  function safe(fn, label) {
+    try { fn(); } catch (e) {
+      G.renderErrors = (G.renderErrors || 0) + 1;
+      if (G.renderErrors < 20) console.error('[render:' + label + ']', e);
+    }
+  }
+
+  function render(alpha, realDt) {
+    var S = DL.screen, ctx = S.ctx, w = G.world;
+    if (!w) return;
+    realUpdate(realDt);
+    var v = makeView(alpha);
+    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (v.shakeA) { ctx.translate(S.w / 2, S.h / 2); ctx.rotate(v.shakeA); ctx.translate(-S.w / 2, -S.h / 2); }
+    var Sc = DL.Scenery, O = DL.Objects, D = DL.Dogs, FX = DL.FX, UI = DL.UI;
+    safe(function () { Sc.drawSky(ctx, v); }, 'sky');
+    safe(function () { Sc.drawBackground(ctx, v); }, 'background');
+    safe(function () { Sc.drawGround(ctx, v); }, 'ground');
+    safe(function () { O.draw(ctx, v, 'back'); }, 'objects-back');
+    safe(function () { Sc.drawFactory(ctx, v); }, 'factory');
+    safe(function () { FX.draw(ctx, v, 'back'); }, 'fx-back');
+    safe(function () { if (w.sled.free) D.drawSled(ctx, v, w.sled); }, 'sled');
+    safe(function () { D.draw(ctx, v, w.player, w); }, 'dog');
+    safe(function () { O.draw(ctx, v, 'front'); }, 'objects-front');
+    safe(function () { FX.draw(ctx, v, 'front'); }, 'fx-front');
+    safe(function () { Sc.drawForeground(ctx, v); }, 'foreground');
+    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    safe(function () { FX.drawScreen(ctx, v); }, 'fx-screen');
+    safe(function () { UI.drawHUD(ctx, v, w, G); }, 'hud');
+  }
+
+  G.realUpdateNow = function () { if (G.state === 'end' && G.world.endTimer <= 0) finishResults(); };
+
+  // real-time (unscaled) bookkeeping: end-of-run delay, UI animation
+  function realUpdate(realDt) {
+    var w = G.world;
+    if (G.paused) return;
+    if (G.state === 'end') {
+      w.endTimer -= realDt * Math.max(1, G.debugTimeScale);
+      if (w.endTimer <= 0) finishResults();
+    }
+    if (DL.UI && DL.UI.update) DL.UI.update(realDt, w, G);
+    if (DL.FX && DL.FX.realUpdate) DL.FX.realUpdate(realDt);
+  }
+
+  /* ------------------------------------------------------------ boot */
+  G.init = function () {
+    var canvas = document.getElementById('game');
+    DL.initCanvas(canvas);
+    DL.bindPointer(canvas);
+    G.world = newWorld(DL.Dogs.list[0].id, {});
+    if (DL.Objects && DL.Objects.reset) DL.Objects.reset(G.world);
+    if (DL.Audio && DL.Audio.init) DL.Audio.init();
+    if (DL.FX && DL.FX.init) DL.FX.init();
+    if (DL.Scenery && DL.Scenery.init) DL.Scenery.init();
+    if (DL.Dogs && DL.Dogs.init) DL.Dogs.init();
+    if (DL.UI && DL.UI.init) DL.UI.init(G);
+    updateCamera(0, true);
+    setState('title');
+    DL.Loop.start({ step: step, render: render, timeScale: timeScale });
+    E.emit('ready', {});
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', G.init);
+  else setTimeout(G.init, 0);
+})();

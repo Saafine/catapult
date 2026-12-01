@@ -1,0 +1,155 @@
+# Woof West — Architecture Contract
+
+Winter dog-launch game set in Calgary. Vanilla JS + Canvas 2D, classic `<script>` tags (works on `file://`),
+no build, no network assets, all art procedural, all audio WebAudio-synthesized. Global namespace `window.DL`.
+
+## Files & ownership
+
+| File | Owner | Purpose |
+|---|---|---|
+| `index.html` | Core | canvas `#game` + DOM overlay `#ui`; script load order |
+| `js/core.js` | Core | `DL.CFG` tuning, `DL.U` utils, `DL.RNG`, `DL.events`, `DL.Input`, `DL.Loop`, canvas/HiDPI, `DL.makeCanvas` |
+| `js/game.js` | Core | `DL.Ramp` geometry, `DL.Game` state machine, physics, camera, render pipeline |
+| `js/debug.js` | Core | `DL.debug` test API + autopilot + headless `simulate` |
+| `tools/play.mjs` | Core | Playwright harness |
+| `js/scenery.js` | Art | sky/space, parallax + haze, Calgary skyline (Tower, downtown, Saddledome), Rockies, factory + ramp art, snow, signposts |
+| `js/dogs.js` | Art | dog roster (data + stat multipliers) and dog/sled/cape/wings/ice-block drawing, select portraits |
+| `js/objects.js` | Gameplay | every pickup/hazard/zone: spawn, behaviour, effects, ground queries, drawing |
+| `js/fx.js` | FX/Audio | particles, banners, popups, shake, slow-mo, flashes, frost/heat overlays, speed lines |
+| `js/audio.js` | FX/Audio | synth SFX, loops, music |
+| `js/ui.js`, `js/storage.js`, `css/style.css` | UI/Meta | DOM screens, canvas HUD, localStorage |
+
+Load order: core, storage, audio, fx, dogs, scenery, objects, ui, game, debug. `DL.Game.init()` runs on DOMContentLoaded.
+Touching a file you don't own: small surgical `Edit`s only, re-read first, update this doc if an API changes.
+
+## Coordinates, units, time
+
+* World units **u**: 1 u = 1 CSS px at zoom 1. **y is UP**, ground surface is `y = 0`. **x grows west** (screen right) toward the Rockies.
+* Displayed distance: `km = x / 1200` (`DL.CFG.UNITS_PER_M = 1.2`). Use `DL.U.toKm / toM / fromKm / fmtKm / fmtAlt / fmtSpeed`.
+* The ramp lip is at `x = 0` (distance 0). The factory spans `x ∈ [-2000, 40]`, roof at `y = 420`. Ramp: cubic Bezier from the start tower `(-1400, 1200)` to the lip `(0, 560)`, `DL.Ramp.pts` gives a dense polyline `{x,y,angle,s}`.
+* Altitudes: cloud deck `CFG.CLOUD_Y = 3000`, space `CFG.SPACE_Y = 9600` (8 km, stylized). Milestones are in `CFG.MILESTONES`: HIGH FLYER 1 km, ABOVE THE CLOUDS 3 km, SPACE 8 km, ORBIT 14 km.
+* Signposts: `CFG.SIGNPOSTS` `[{km, name}]` (Calgary, COP, Bearspaw, Cochrane 35, Ghost Lake, Exshaw, Canmore 100, Banff 125, Lake Louise 182, Field, Golden, Revelstoke, Vancouver).
+* Simulation: fixed step `CFG.STEP = 1/120 s`. The render is interpolated with `alpha`. Effective time scale = `debugTimeScale * FX.timeScale() (slow-mo) * Game.cueSlow (jump-cue slow-mo)`, and 0 while paused.
+* Gameplay randomness: **only** `world.rng` or a `DL.RNG(seed)`. Cosmetic randomness: `DL.frand` / `Math.random`.
+
+## Game states (`DL.Game.state`)
+
+`title → select → gauge → ramp → flight → end → results`, plus `G.paused`, an overlay flag that is valid in gauge/ramp/flight/end.
+
+* **gauge**: the needle `gauge.value = (1-cos(t*GAUGE_SPEED*π))/2`. SPACE/tap locks it, and the sweet spot is `[SWEET_MIN, SWEET_MAX]` (×1.12 push). The `lockT` wind-up lasts 0.55 s before the ride starts.
+* **ramp**: the sled rides `DL.Ramp`. When the time to the lip `ttl < JUMP_CUE_TIME`, the cue is shown, the `jumpCue` event fires, and slow-mo ×0.45 starts. A press counts as perfect if `ttl ≤ 0.11`, good if `≤ 0.40`, and early otherwise. With no press, the dog falls off the lip (missed: ×0.55 speed, tumble).
+* **flight**: SPACE/tap/↑ flaps (costs stamina). When descending below `STOMP_ZONE` (300 u), SPACE becomes STOMP. ↓/S always stomps. A stomp slams down and then gives a big bounce. Ground contact behaves as follows:
+  * a hole gives SPLAT
+  * a trampoline gives a super bounce
+  * a meteor impact gives KABOOM + crater
+  * a stomp gives a stomp bounce
+  * an ice block bounces and loses frozen time
+  * otherwise the dog bounces (restitution 0.52, friction 0.84), slides once `vy < SLIDE_MIN_VY`, and stops below `STOP_SPEED`, which gives `landed`.
+* Meteor: free fall with `vy < METEOR_FALL_VY` and no flap/boost/tow accumulates `p.fallT`. `p.heat` (0..1) warns from `METEOR_WARN_TIME`. When `fallT > METEOR_TIME`, `p.meteor = true` (fireball, no control) until impact.
+* **end**: the run is over (`world.result` is set). After `CFG.END_DELAY` real seconds, results are saved to storage and the `results` event fires.
+
+Public Game API: `G.toTitle() toSelect() startRun(dogId, {seed}) playAgain() setPaused(b) togglePause() quitToTitle() lockGauge(v) flap() stomp() crash('splat'|'kaboom') endRun(ending) freeze(dur) thaw(shatter) gravityScale(y) updateCamera(dt, snap) step(dt) makeView(alpha)`, plus `G.hooks.preStep/postStep` (arrays of `fn(dt, world)`).
+
+## World & player model (`DL.Game.world`)
+
+```
+world = { seed, rng, time, runTime, dogId, dog, player, sled, cam{x,y,zoom}, gauge{value,locked,sweet,power},
+          ramp{s,v,ttl,cue,jumped,quality}, stats{maxAlt,maxSpeed,airTime,bounces,presents,flaps,stomps,jumpQuality,boosts,sweet,power},
+          flags{milestones{}, signposts{}, ufoUsed, inSpace}, objects[], result, noSpawn }
+player = { x,y,vx,vy, angle, mode:'sled'|'fly'|'slide'|'splat'|'crater'|'stopped', onGround, stamina, flapCd, flapT (s since flap),
+           stomping, inStompZone, fallT, heat 0..1, meteor, cold 0..1, frozen (s left), wings (s left), stun (s), tumble (s), spin,
+           boost {kind,t,ax,ay} | null, tow {kind:'ufo'|'sleigh', t, vx, vy, ty?, releaseVx, releaseVy, obj} | null, updraft 0/1, squash 0..1, crashed }
+world.result = { ending:'landed'|'splat'|'kaboom'|'timeout', dist, dogId, dogName, maxAlt, maxSpeed, airTime, presents, bounces, flaps, stomps,
+                 jumpQuality, sweet, runTime, milestones[], +after save: rank, isBest, prevBest, best, next{dist,rank}|null, todayFlights }
+```
+
+Objects affect the player by mutating these fields: `boost`, `tow`, `wings`, `stun`, `cold`, `vx/vy`, `stamina`. They call `G.freeze()` / `G.thaw()`. Game physics respects them: tow overrides velocity, boost accelerates, wings make gravity ×0.38 and flaps free, frozen means no flap (mash to shorten), ×1.3 gravity, and ice bounces.
+
+Dog stats (`dog.stats`, multipliers with 1 = baseline): `ramp jump flap flapCost stamina bounce drag weight stomp freezeRes`. `dog.ratings` holds 1..5 values for the UI.
+
+## Camera & view
+
+`world.cam {x,y,zoom}` is the world point at the screen centre. Render functions receive a **view**:
+
+```
+view = { w, h, dpr, x, y, z, left, right, top, bottom, t, alpha, world, state, shakeX, shakeY, shakeA,
+         sx(wx)->screenX, sy(wy)->screenY, wx(sx), wy(sy), player{x,y,angle} (interpolated), sled{x,y} }
+```
+
+The ctx is in CSS-pixel space (dpr is already applied). To draw a world sprite: `ctx.translate(view.sx(x), view.sy(y)); ctx.scale(view.z, view.z);` then draw in local coordinates where **y points down** (so world-up is −y and the world angle is `ctx.rotate(-angle)`). Base zoom is `min(h/1000, w/1250)` (`w/820` on portrait screens where `h > 1.2w`). Flight zoom-out depends on altitude and speed, clamped to `[0.48, 1.1] × base`.
+
+Render order (game.js): `Scenery.drawSky → drawBackground → drawGround → Objects.draw('back') → Scenery.drawFactory → FX.draw('back') → Dogs.drawSled (loose) → Dogs.draw → Objects.draw('front') → FX.draw('front') → Scenery.drawForeground → FX.drawScreen → UI.drawHUD`. Each call is try/caught, and errors are counted in `G.renderErrors`.
+
+## Module APIs
+
+* **Scenery**: `init() drawSky(ctx,v) drawBackground(ctx,v) drawGround(ctx,v) drawFactory(ctx,v) drawForeground(ctx,v) spaceFactor(y) mapleLeaf(ctx,color)` (leaf path ~44u wide, centred at origin). Mountains are vector + hashed (infinite); skyline, props, clouds, signs, Earth and the factory/ramp are cached offscreen canvases built in `init()`. Ground props skip holes/craters/trampolines in `world.objects`.
+* **Dogs**: `list get(id) init() draw(ctx,v,player,world) drawSled(ctx,v,sled) drawPortrait(canvas,id,{t,flap,mode}) drawDog(ctx,dog,pose) shade(hex,amt)`. Roster: maple (Husky), biscuit (Corgi), dash (Dachshund), bruno (Saint Bernard), pixel (Pomeranian); `dog.look` drives the rig, `dog.cape/scarf/color` are accent colours. The sled's runner bottom is 12u below the player point (DECK_OFFSET 26 puts it on the deck snow at +14). `Dogs.draw` derives the pose from player fields (meteor, tow, stomping, tumble, wings, cold/frozen, stun, heat, mode).
+* **Objects**: `TYPES reset(world) update(dt,world) groundContact(world,x)->{type:'hole'|'trampoline',obj}|null addCrater(world,x) spawn(world,type,x,y,opts) draw(ctx,v,'back'|'front')`
+  Types: `present rocket wings reindeer trampoline chinook sleigh storm wind hole crater ufo`. Variants: `present {golden:true}` (worth 5 gifts, more stamina), `rocket {variant:'rocket'|'firework'}` (firework = more vertical, sets `p.boost.kind='firework'` and pops firework shells), `reindeer {variant:'ground'|'flying'}`. All strengths and rates live in `DL.Objects.TUNE`.
+  Generation: ground cells (one per `CHUNK = 2400 u` of x) hold ground set-pieces (holes, elf trampolines, reindeer, Chinook columns, hole+trampoline "gauntlets" after 25 km) plus the low sky (y < `BAND = 2400`). Sky cells `(chunk, band b>=1)` cover `y ∈ [b*BAND, (b+1)*BAND)` and are generated lazily (flight state only) within ±5200 u of the player; content per band: clouds band = more storms/sleighs/winds, high band = storms/winds/golden gifts, space (≥ SPACE_Y) = sparse golden gifts. Every cell is seeded from `(world.seed, chunk, band)`; a sky cell generated while on screen skips objects inside the view (no pop-in). The UFO spawns once when `p.y > 0.97*SPACE_Y`.
+  Objects draw their own art (sprite-cached) and a small cosmetic particle layer (gift sparkles, firework shells, Chinook leaves, wing feathers). A splatted hole (`obj.splat`) draws its front lip over the dog; craters draw a front rim. While `p.boost` is a rocket/firework, a rocket is drawn strapped to the dog (back layer). Interactions: a storm zap shatters an ice block (thaws) but still slows/stuns; Chinook melts `p.cold`; a reindeer kick shortens a freeze; wings/sleigh/UFO thaw; a sliding dog can still be kicked by a ground reindeer or launched by a trampoline.
+* **FX**: `init reset update(dt,world) realUpdate(realDt) draw(ctx,v,layer) drawScreen(ctx,v) burst(kind,x,y,o) banner(text,{color,stroke,sub,dur,size,slot:'main'|'sub',style:'pop'|'slam'|'drop',rays,rayColor,delay}) popup(text,x,y,o) shake(0..1) kick(dx,dy) hitstop(sec) slowmo(scale,dur) flash(color,a,decay) toast(text) timeScale() shakeOffset() stats()`. `timeScale()` = hit-stop (×0.04 while active) × slow-mo. Burst kinds: snow puff sparkle glint confetti fire embers smoke ice flakes spark water debris ring stars feathers firework wisps. Main banners sit at ~31% of screen height (in flight they lift above the dog — and above the UFO while towed — or dim to 42% when there is no room) and sub banners just below the HUD; the layout pushes/dims sub banners so they never overlap a main one, and a main banner of size ≥ 86 clears the sub slot. FX also draws depth-layered ambient snow (screen space, reacts to camera motion), motion trails, speed lines, frost/heat vignettes, a cinematic letterbox during heavy slow-mo, lens splats (SPLAT) and screen fireworks on results.
+* **Audio**: `init unlock play(name,opts) loop(name,on) music(on) setMuted/toggleMute/isMuted setVolume(0..1)/getVolume names()` (+ debug `_measure(names,secs)` offline level check, `_state()`). `unlock` runs on the first key/pointer press. M toggles mute, `-`/`=` change volume (persisted in settings as `muted`, `volume`; emits `mute`/`volume`). Continuous loops (sled, air rush, fire, thrust, UFO beam, arctic howl, chinook) and the adaptive music (layers per state: menu/run/flight/space/end/results) are driven by a 50 ms poll of `DL.Game` state, so no module needs to call Audio directly.
+* **UI**: `init(game) show('title'|'select'|'results'|'scores'|'hud', data) update(realDt,world,game) drawHUD(ctx,v,world,game) drawKeyCap(ctx,x,y,label,scale,pressed)` `drawIcon(ctx,name,x,y,size)` (gift alt speed rocket wings sleigh ufo bolt snow flame updraft star medal flag trophy target) `fmtSpeed(u)` (stylised km/h = u/s × 0.075; use this for any displayed speed, not `U.fmtSpeed`) `isTouch()` (last input was touch → show TAP prompts instead of SPACE). DOM: `#ui > .ui-layer` (screens), `.ui-overlay` (pause), `.chrome` (mute + pause buttons; top-right on menus, bottom-right during the HUD). Menus are keyboard-navigable via `input` events (←/→ move, SPACE/Enter activate); results keep hotkeys SPACE=fly again, ←=change dog, →=top 10 (ignored for the first 0.75 s so a flap mashed at touchdown can't skip the card). Near-dog HUD prompts (MASH/OVERHEAT/STOMP/tow) are drawn **below** the dog so FX banners (above) never collide.
+* **Storage**: `getScores() addScore(entry)->{rank,isBest,prevBest,scores} getBest() getDogBest(dogId) nextTarget(dist) clearScores() renameScore(ts,name) lastEntryTs getTodayFlights(dogId?) getTodayTotal() incTodayFlights(dogId) getSettings() setSettings() getPlayerName() setPlayerName(n) getLastDog() setLastDog(id)`. Score entries also carry `name` (pilot name, defaults to the saved one; editable on the results card) and a unique `ts`. Keys: `woofwest.scores.v1` (top 10), `woofwest.flights.v1` (`{YYYY-MM-DD: {dogId: n}}`, local date), `woofwest.settings.v1`.
+* **Input**: logical buttons are `action` (Space/↑/W/tap), `down` (↓/S), `pause` (Esc/P), `left`, `right`, `confirm` (Enter), `mute` (M). Sim code uses `Input.consume(b)`, an edge-triggered read. Every press also emits the `input` event `{button}`, which menus and pause use. `Input.press(b)` makes a synthetic press. `Input.clear()` runs on every state change.
+
+## Events (`DL.events.on(name, fn)` / `emit(name, payload)`)
+
+| Event | Payload |
+|---|---|
+| `ready`, `state` | `{from,to,data}` |
+| `input` | `{button}` |
+| `pause` | `{paused}` |
+| `uiScreen` | `{screen}` |
+| `mute` | `{muted}` |
+| `volume` | `{volume}` (0..1) |
+| `runStart` | `{dogId,seed}` |
+| `gaugeStart` | |
+| `gaugeLock` | `{power,sweet}` |
+| `launch` | `{power,sweet,speed,dogId}` (the ride starts, today's flight is counted) |
+| `jumpCue` | `{ttl,x,y}` |
+| `jump` | `{quality:'perfect'|'good'|'early',x,y,speed,vx,vy}` |
+| `perfectJump` | `{x,y,speed}` |
+| `missedJump` | `{x,y,speed}` |
+| `takeoff` | `{quality,x,y,vx,vy}` (quality includes `'missed'`) |
+| `flap` | `{x,y,stamina,wings}` |
+| `flapFail` | `{x,y}` |
+| `stomp` | `{x,y}` |
+| `stompLand` | `{x,y,vy,impact}` |
+| `bounce` | `{x,y,vx,vy(impact),strength 0..1,kind:'normal'|'stomp'|'ice'|'trampoline'}` |
+| `land` | `{x,y,vx}` (sliding starts) |
+| `stop` | `{x}` |
+| `trampoline` | `{x,y,vy,obj}` |
+| `pickup` | `{type:'present'|'rocket'|'wings'|'reindeer'|'sleigh',x,y,obj,count?}`; present adds `combo` (chain within 1.4 s), `golden`, `value` (gifts added), `santa:true` when Santa tosses gifts on sleigh release; rocket adds `kind:'rocket'|'firework'`; reindeer adds `kind:'ground'|'flying'`, `super` (stomped into it) |
+| `kick` | `{x,y}` |
+| `zap` | `{x,y,cloudX,cloudY}` |
+| `freeze` | `{x,y}` |
+| `thaw` | `{x,y,shatter}` |
+| `iceStruggle` | `{x,y}` |
+| `updraft` | `{phase:'enter'|'exit',x,y}` |
+| `wind` | `{phase,x,y}` |
+| `tow` | `{kind:'ufo'|'sleigh',phase:'start'|'end',x,y}` |
+| `ufo` | `{x,y}` |
+| `boostEnd` | `{kind}` |
+| `meteorWarn` | `{x,y}` |
+| `meteor` | `{x,y,vx,vy}` |
+| `crash` | `{kind:'splat'|'kaboom',x,y,vx,vy}` |
+| `milestone` | `{id,label,alt,x,y}` |
+| `space` | `{entered,x,y}` |
+| `signpost` | `{name,km,x}` |
+| `runEnd` | `world.result` |
+| `results` | `result` (with rank/isBest/next) |
+| `resize` | `{w,h,dpr}` |
+
+## Tuning
+
+All core physics and timing constants are in `DL.CFG` (`js/core.js`). Object strengths (rocket `ay`, tow speeds, Chinook lift, wind freeze rate, present stamina) are in `DL.Objects.TUNE`; spawn chances are in `genGround`/`genSky` in `js/objects.js`. Current balance, from 150 autopilot runs: median about 34 km in about 42 s, range 7–280 km (75th percentile ~55 km), about 13–16 % reach SPACE and get a UFO tow, about 15–20 % splat, ~1 % kaboom. 30-run samples vary a lot (space 3–18 %). With no input, a run is about 7 km in 7.5 s. Presents: ~22 collected per run at +4 stamina each (+1 at combo ≥ 5). Re-check after any tuning change with `node tools/play.mjs balance --verbose`.
+
+## Testing
+
+`node tools/play.mjs [scenario ...|all] [--dpr=2] [--mobile] [--headed] [--verbose]` runs system Chrome (`channel:'chrome'`) on file:// and saves screenshots to `tools/shots/<scenario>.png`. It exits 1 on any console error, page error, render error or failed check. Scenarios: `title select gauge ramp cue missed flight objects pickups freeze chinook sleigh storm space ufo orbit meteor hole stomp signpost results scoreboard storage pause loop touch balance full perf`. `pickups` checks every pickup/interactable event (present, golden present, rocket, firework, wings + low gravity, ground and flying reindeer, elf trampoline, Chinook, Santa's sleigh + gift toss); `storage` checks today's flights per dog, top-10 cap/sort/persistence and reload; `loop` checks repeated runs, pause → restart/quit, frozen sim while paused and the results-card input guard; `touch` plays a run on a touch phone (tap menus, tap to push/jump/flap); `hole`/`stomp` also assert crash slow-mo and camera shake. The `full` scenario plays a real keyboard-only run through to results. Extra QA scripts: `tools/qa_play.mjs [runs]` (consecutive real keyboard runs, storage + frame timing), `tools/qa_balance.mjs [n]` (autopilot distribution per dog), `tools/qa_perf.mjs [w h dpr]` (per-module draw cost), `tools/qa_resize.mjs`, `tools/qa_long.mjs`.
+
+Headless Chrome renders with SwiftShader (software), so HiDPI fill-rate is ~3x slower than on a real GPU. `DL.Loop` has **adaptive resolution**: after ~2 s below 42 fps (ignoring a steady 30 Hz) it scales `DL.screen.dprScale` by 0.72 and resizes the canvas, never below 1x. Always run the harness and **look at the PNGs**.
+
+`DL.debug` (always present; `?debug=1` adds an overlay): `teleport` marks signposts behind the target as passed (no stale banners). `setSeed startRun({dog,power,jumpQuality,seed,autopilot}) skipTo(state,{dog,power,jumpQuality,t}) fastForward(s) teleport({x,y,vx,vy}) spawn(type,x,y,opts) clearObjects() setPlayer({...}) setTimeScale autopilot(on) getSnapshot() forceEnd(kind) finishNow() simulate(n,{seed,dog,policy}) clearStorage() eventLog`.

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1a33">
+<title>Woof West: The Great Calgary Dog Launch</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" aria-label="Woof West game canvas"></canvas>
+    <div id="ui" aria-live="polite"></div>
+  </div>
+  <!-- Load order matters: core first, game last, debug after game. Classic scripts (file:// friendly). -->
+  <script src="js/core.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/fx.js"></script>
+  <script src="js/dogs.js"></script>
+  <script src="js/scenery.js"></script>
+  <script src="js/objects.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/debug.js"></script>
+</body>
+</html>

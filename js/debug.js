@@ -1,0 +1,233 @@
+/* =====================================================================
+ * debug.js  (owner: Core/Architect)
+ * window.DL.debug — automation/test hooks. Always installed (harmless).
+ * ?debug=1 additionally shows an on-screen overlay with the snapshot.
+ *
+ *   setSeed(n|null)              fixed seed for subsequent runs
+ *   startRun({dog, power, jumpQuality, seed, autopilot})
+ *                                power 0..1 locks the gauge immediately;
+ *                                jumpQuality 'perfect'|'good'|'early'|'missed' auto-jumps
+ *   skipTo(state, opts)          'title'|'select'|'gauge'|'ramp'|'cue'|'flight'|'results'|'scores'
+ *   fastForward(seconds)         run the simulation synchronously (no rendering)
+ *   teleport({x, y, vx, vy})     moves the player (switches to flight if needed)
+ *   spawn(type, x, y, opts)      DL.Objects.spawn on the current world
+ *   clearObjects(keepSpawning)   wipe world objects + disable procedural spawning (isolated tests)
+ *   setPlayer({...})             assign arbitrary player fields (stamina, wings, cold...)
+ *   setTimeScale(s)              simulation speed multiplier (1 = normal)
+ *   autopilot(on)                sensible automatic gauge/jump/flap/stomp inputs
+ *   getSnapshot()                plain-object summary for assertions
+ *   forceEnd(kind)               'landed' | 'splat' | 'kaboom'
+ *   finishNow()                  skip the end-of-run delay -> results
+ *   simulate(n, opts)            run n full autopilot runs headlessly, returns stats
+ *   clearStorage()
+ *   eventLog                     [{name, t}] of emitted events (cap 3000)
+ * ===================================================================== */
+(function () {
+  'use strict';
+  var DL = window.DL, CFG = DL.CFG, U = DL.U, G = DL.Game, E = DL.events, Input = DL.Input;
+  var D = (DL.debug = DL.debug || {});
+  D.logEvents = true;
+  D.eventLog = [];
+  D.errors = [];
+  D.seed = null;
+  var auto = false;
+
+  // cap the event log
+  E.on('state', function () { if (D.eventLog.length > 3000) D.eventLog.splice(0, 1000); });
+  window.addEventListener('error', function (e) { D.errors.push(String(e.message)); });
+
+  D.setSeed = function (s) { D.seed = s == null ? null : s >>> 0; return D.seed; };
+
+  D.startRun = function (o) {
+    o = o || {};
+    var seed = o.seed != null ? o.seed : D.seed;
+    G.startRun(o.dog || 'maple', seed != null ? { seed: seed } : {});
+    var w = G.world;
+    if (o.jumpQuality) w.debugJump = o.jumpQuality;
+    if (o.autopilot != null) D.autopilot(o.autopilot);
+    if (o.power != null) {
+      G.lockGauge(o.power);
+      w.gauge.lockT = 10; // skip the wind-up
+    }
+    return D.getSnapshot();
+  };
+
+  D.fastForward = function (seconds, until) {
+    var n = Math.round(seconds / CFG.STEP);
+    for (var i = 0; i < n; i++) {
+      G.step(CFG.STEP);
+      if (until && until(G)) break;
+    }
+    return D.getSnapshot();
+  };
+
+  D.skipTo = function (state, o) {
+    o = o || {};
+    switch (state) {
+      case 'title': G.toTitle(); break;
+      case 'select': G.toSelect(); break;
+      case 'gauge': D.startRun({ dog: o.dog }); break;
+      case 'ramp':
+        D.startRun({ dog: o.dog, power: o.power != null ? o.power : 0.86 });
+        D.fastForward(0.05);
+        break;
+      case 'cue':
+        D.startRun({ dog: o.dog, power: o.power != null ? o.power : 0.86 });
+        D.fastForward(10, function () { return G.world.ramp.cue; });
+        break;
+      case 'flight':
+        D.startRun({ dog: o.dog, power: o.power != null ? o.power : 0.86, jumpQuality: o.jumpQuality || 'perfect' });
+        D.fastForward(15, function () { return G.state === 'flight'; });
+        if (o.t) D.fastForward(o.t);
+        break;
+      case 'results':
+        if (G.state !== 'flight' && G.state !== 'end') D.skipTo('flight', o);
+        if (G.state === 'flight') G.endRun(o.ending || 'landed');
+        D.finishNow();
+        break;
+      case 'scores':
+        DL.UI.show('scores', { from: 'title' });
+        break;
+    }
+    return D.getSnapshot();
+  };
+
+  D.finishNow = function () {
+    if (G.state === 'end') { G.world.endTimer = 0; G.realUpdateNow && G.realUpdateNow(); }
+    return D.getSnapshot();
+  };
+
+  D.teleport = function (o) {
+    var w = G.world, p = w.player;
+    if (G.state !== 'flight') {
+      if (G.state !== 'gauge' && G.state !== 'ramp') G.startRun(w.dogId, D.seed != null ? { seed: D.seed } : {});
+      w = G.world; p = w.player;
+      w.sled.free = true;
+      p.mode = 'fly';
+      G.setState('flight');
+    }
+    if (o.x != null) p.x = p.px = o.x;
+    if (o.y != null) p.y = p.py = o.y;
+    if (o.vx != null) p.vx = o.vx;
+    if (o.vy != null) p.vy = o.vy;
+    p.onGround = false;
+    // signposts already behind the teleport target count as passed (no stale banners in test shots)
+    CFG.SIGNPOSTS.forEach(function (s) { if (U.fromKm(s.km) < p.x) w.flags.signposts[s.name] = true; });
+    G.updateCamera(0, true);
+    w.cam.px = w.cam.x; w.cam.py = w.cam.y; w.cam.pzoom = w.cam.zoom;
+    return D.getSnapshot();
+  };
+
+  D.setPlayer = function (o) { var p = G.world.player; for (var k in o) p[k] = o[k]; return D.getSnapshot(); };
+  D.spawn = function (type, x, y, opts) { var ob = DL.Objects.spawn(G.world, type, x, y, opts); return { id: ob.id, type: ob.type, x: ob.x, y: ob.y }; };
+  /** Remove all world objects (except craters) and stop procedural spawning for this run (isolated tests). */
+  D.clearObjects = function (keepSpawning) {
+    var w = G.world;
+    DL.Objects.update(0, w); // make sure chunks up to the look-ahead exist, then wipe them
+    w.objects = (w.objects || []).filter(function (o) { return o.type === 'crater'; });
+    w.noSpawn = !keepSpawning;
+    return D.getSnapshot();
+  };
+  D.setTimeScale = function (s) { G.debugTimeScale = s; return s; };
+  D.forceEnd = function (kind) {
+    if (G.state !== 'flight') return D.getSnapshot();
+    if (kind === 'splat' || kind === 'kaboom') G.crash(kind); else G.endRun(kind || 'landed');
+    return D.getSnapshot();
+  };
+  D.clearStorage = function () { try { localStorage.clear(); } catch (e) {} };
+
+  /* ------------------------------------------------------------ autopilot */
+  D.autopilot = function (on) { auto = !!on; return auto; };
+  function holeAhead(w, p, range) {
+    var list = w.objects || [];
+    for (var i = 0; i < list.length; i++) { var o = list[i]; if (o.type === 'hole' && o.x > p.x && o.x - p.x < range) return o; }
+    return null;
+  }
+  function autoStep(dt, w) {
+    if (!auto || G.paused) return;
+    var p = w.player;
+    if (G.state === 'gauge' && !w.gauge.locked) {
+      var mid = (CFG.SWEET_MIN + CFG.SWEET_MAX) / 2;
+      if (Math.abs(w.gauge.value - mid) < 0.03) Input.press('action');
+    } else if (G.state === 'ramp') {
+      if (w.ramp.cue && !w.ramp.jumped && w.ramp.ttl < CFG.JUMP_PERFECT_TIME * 0.6) Input.press('action');
+    } else if (G.state === 'flight') {
+      if (p.frozen > 0) { if (Math.random() < 0.1) Input.press('action'); return; }
+      if (p.flapCd > 0 || p.tow || p.meteor) return;
+      // predicted landing x (ballistic)
+      var t = p.vy < 0 ? (p.y / -p.vy) : 99;
+      var landX = p.x + p.vx * Math.min(t, 3);
+      var hole = holeAhead(w, p, 2500);
+      var holeRisk = hole && Math.abs(hole.x - landX) < hole.w / 2 + 150;
+      if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }
+      if (p.inStompZone) {
+        if (holeRisk && p.stamina > CFG.FLAP_COST) { D._flapNext = true; }
+        else if (p.stamina > CFG.STOMP_COST + 12) { Input.press('action'); return; }
+      }
+      if (holeRisk && p.stamina > CFG.FLAP_COST && p.vy < 0 && p.y < 600 && !p.inStompZone) { Input.press('action'); return; }
+      if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
+      else if (p.onGround && p.stamina > 30) Input.press('action');
+    }
+  }
+  G.hooks.preStep.push(autoStep);
+
+  /* ------------------------------------------------------------ snapshot */
+  D.getSnapshot = function () {
+    var w = G.world, p = w.player;
+    var counts = {};
+    (w.objects || []).forEach(function (o) { counts[o.type] = (counts[o.type] || 0) + 1; });
+    return {
+      state: G.state, paused: G.paused, seed: w.seed, dog: w.dogId,
+      x: p.x, y: p.y, vx: p.vx, vy: p.vy, speed: Math.hypot(p.vx, p.vy),
+      dist: Math.max(0, p.x), distKm: U.toKm(Math.max(0, p.x)), alt: p.y, altM: U.toM(p.y),
+      mode: p.mode, stamina: p.stamina,
+      flags: {
+        meteor: p.meteor, heat: p.heat, frozen: p.frozen, cold: p.cold, wings: p.wings, stun: p.stun,
+        tow: p.tow ? p.tow.kind : null, boost: p.boost ? p.boost.kind : null, stomping: p.stomping,
+        onGround: p.onGround, inStompZone: p.inStompZone, inSpace: w.flags.inSpace, ufoUsed: w.flags.ufoUsed,
+        milestones: Object.keys(w.flags.milestones), signposts: Object.keys(w.flags.signposts)
+      },
+      gauge: { value: w.gauge.value, locked: w.gauge.locked, sweet: w.gauge.sweet },
+      ramp: { s: w.ramp.s, v: w.ramp.v, ttl: w.ramp.ttl, cue: w.ramp.cue, jumped: w.ramp.jumped, quality: w.ramp.quality },
+      stats: JSON.parse(JSON.stringify(w.stats)),
+      runTime: w.runTime,
+      result: w.result ? JSON.parse(JSON.stringify(w.result)) : null,
+      objects: counts,
+      fps: DL.Loop.fps, timeScale: G.timeScale(),
+      errors: D.errors.slice(), renderErrors: G.renderErrors || 0
+    };
+  };
+
+  /* ------------------------------------------------------------ simulate */
+  // Headless balance testing: n autopilot runs (or o.policy: 'none' for no input).
+  D.simulate = function (n, o) {
+    o = o || {};
+    var out = [], prevAuto = auto;
+    for (var i = 0; i < n; i++) {
+      var seed = (o.seed || 1000) + i * 7919;
+      D.startRun({ dog: o.dog || DL.Dogs.list[i % DL.Dogs.list.length].id, seed: seed, power: o.power != null ? o.power : 0.86, jumpQuality: o.jumpQuality || 'perfect' });
+      auto = o.policy !== 'none';
+      var steps = 0;
+      while ((G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight') && steps < 120 * 300) { G.step(CFG.STEP); steps++; }
+      var w = G.world, r = w.result || {};
+      out.push({ seed: seed, dog: w.dogId, ending: r.ending, km: +U.toKm(r.dist || 0).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed });
+    }
+    auto = prevAuto;
+    G.toTitle();
+    return out;
+  };
+
+  /* ------------------------------------------------------------ overlay */
+  if (/[?&]debug=1/.test(location.search)) {
+    var box = document.createElement('pre');
+    box.style.cssText = 'position:fixed;left:6px;bottom:6px;margin:0;padding:6px 8px;background:rgba(0,0,0,0.6);color:#9f9;font:11px/1.3 monospace;z-index:99;pointer-events:none;max-width:46vw;white-space:pre-wrap';
+    document.body.appendChild(box);
+    setInterval(function () {
+      var s = D.getSnapshot();
+      box.textContent = 'state ' + s.state + ' fps ' + s.fps.toFixed(0) + ' ts ' + s.timeScale.toFixed(2) + '\n' +
+        'x ' + s.x.toFixed(0) + ' y ' + s.y.toFixed(0) + ' vx ' + s.vx.toFixed(0) + ' vy ' + s.vy.toFixed(0) + '\n' +
+        'mode ' + s.mode + ' stam ' + s.stamina.toFixed(0) + ' heat ' + s.flags.heat.toFixed(2) + ' cold ' + s.flags.cold.toFixed(2) + '\n' +
+        'objs ' + JSON.stringify(s.objects);
+    }, 200);
+  }
+})();

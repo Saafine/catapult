@@ -1,0 +1,280 @@
+/* =====================================================================
+ * core.js  (owner: Core/Architect)
+ * Namespace, tuning constants (DL.CFG), math utils, seeded RNG,
+ * event bus, input, fixed-timestep main loop.
+ * ===================================================================== */
+(function () {
+  'use strict';
+  var DL = (window.DL = window.DL || {});
+  DL.VERSION = '0.2.0';
+
+  /* ------------------------------------------------------------------
+   * TUNING CONSTANTS. World units ("u"): 1 u == 1 CSS pixel at zoom 1.
+   * World y is UP (ground surface at y = 0). x grows to the WEST
+   * (screen right) toward the Rockies. Displayed metres = u / UNITS_PER_M.
+   * ------------------------------------------------------------------ */
+  DL.CFG = {
+    STEP: 1 / 120,               // fixed simulation step (s)
+    MAX_STEPS_PER_FRAME: 64,
+    UNITS_PER_M: 1.2,            // 1200 u == 1 displayed km
+
+    GRAVITY: 900,                // u/s^2
+    AIR_DRAG_LIN: 0.010,         // 1/s, horizontal linear drag
+    AIR_DRAG_QUAD: 0.000022,     // quadratic drag coefficient (per u)
+    VERT_DRAG_QUAD: 0.00016,     // extra quadratic drag on falling (terminal ~2400 u/s)
+
+    // power gauge
+    GAUGE_SPEED: 1.9,            // oscillation rad/s multiplier
+    SWEET_MIN: 0.80, SWEET_MAX: 0.92,
+    PUSH_MIN: 250, PUSH_MAX: 1150, SWEET_BONUS: 1.12,
+
+    // ramp / jump
+    RAMP_FRICTION: 0.035,
+    JUMP_CUE_TIME: 0.85,         // s (game time) before the lip the cue appears
+    JUMP_PERFECT_TIME: 0.11,     // s before lip counts as PERFECT
+    JUMP_GOOD_TIME: 0.40,        // s before lip counts as GOOD (else EARLY)
+    CUE_SLOWMO: 0.45,            // dramatic slow-mo while the cue is visible
+    JUMP_MULT: { perfect: 1.22, good: 1.06, early: 0.94, missed: 0.55 },
+    JUMP_KICK: { perfect: 780, good: 480, early: 260, missed: 0 },
+
+    // flight
+    STAMINA_MAX: 100,
+    FLAP_COST: 11,
+    FLAP_VY: 640,                // vy set (at least) to this on flap
+    FLAP_VX: 15,
+    FLAP_COOLDOWN: 0.16,
+    STAMINA_REGEN: 0.5,          // per second while airborne
+    STOMP_ZONE: 300,             // altitude below which SPACE becomes STOMP when descending
+    STOMP_VY: -1700,
+    STOMP_COST: 12,
+    STOMP_BOUNCE_VY: 1050,
+    STOMP_BOUNCE_VX_MULT: 0.96,
+
+    // ground
+    BOUNCE_REST: 0.52,
+    BOUNCE_FRICTION: 0.84,
+    SLIDE_MIN_VY: 240,           // below this bounce vy we start sliding
+    SLIDE_DECEL: 420,
+    STOP_SPEED: 70,
+
+    // meteor
+    METEOR_FALL_VY: -1050,       // falling faster than this accumulates free-fall time
+    METEOR_TIME: 2.3,            // s of uninterrupted free fall -> fireball
+    METEOR_WARN_TIME: 1.1,
+    METEOR_MIN_ALT: 900,
+
+    // altitude
+    SPACE_Y: 9600,               // 8 km "space" (stylised)
+    MILESTONES: [
+      { id: 'highflyer', label: 'HIGH FLYER', y: 1200 },
+      { id: 'clouds', label: 'ABOVE THE CLOUDS', y: 3600 },
+      { id: 'space', label: 'SPACE', y: 9600 },
+      { id: 'orbit', label: 'ORBIT', y: 16800 }
+    ],
+    CLOUD_Y: 3000,               // cloud deck altitude for scenery
+
+    // results timing
+    END_DELAY: 1.7,              // real seconds between run end and results card
+    MAX_RUN_TIME: 240,
+
+    // signposts (km from the Falkbuilt factory, Calgary)
+    SIGNPOSTS: [
+      { km: 0.6, name: 'Calgary' },
+      { km: 12, name: 'Canada Olympic Park' },
+      { km: 22, name: 'Bearspaw' },
+      { km: 35, name: 'Cochrane' },
+      { km: 58, name: 'Ghost Lake' },
+      { km: 80, name: 'Exshaw' },
+      { km: 100, name: 'Canmore' },
+      { km: 125, name: 'Banff' },
+      { km: 182, name: 'Lake Louise' },
+      { km: 210, name: 'Field, BC' },
+      { km: 262, name: 'Golden' },
+      { km: 410, name: 'Revelstoke' },
+      { km: 970, name: 'Vancouver' }
+    ]
+  };
+
+  /* ------------------------------------------------------------------ utils */
+  var U = (DL.U = {
+    clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; },
+    lerp: function (a, b, t) { return a + (b - a) * t; },
+    invLerp: function (a, b, v) { return (v - a) / (b - a); },
+    smoothstep: function (a, b, v) { var t = U.clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); },
+    approach: function (v, target, rate, dt) { return target + (v - target) * Math.exp(-rate * dt); },
+    angLerp: function (a, b, t) { var d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; return a + d * t; },
+    dist2: function (ax, ay, bx, by) { var dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; },
+    easeOutBack: function (t) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
+    easeOutCubic: function (t) { return 1 - Math.pow(1 - t, 3); },
+    easeInOut: function (t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; },
+    toKm: function (u) { return u / DL.CFG.UNITS_PER_M / 1000; },
+    toM: function (u) { return u / DL.CFG.UNITS_PER_M; },
+    fromKm: function (km) { return km * 1000 * DL.CFG.UNITS_PER_M; },
+    fmtKm: function (u) { var km = U.toKm(Math.max(0, u)); return (km < 100 ? km.toFixed(2) : km.toFixed(1)) + ' km'; },
+    fmtAlt: function (u) { var m = U.toM(Math.max(0, u)); return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m'; },
+    fmtSpeed: function (uPerS) { return Math.round(U.toM(uPerS) * 3.6) + ' km/h'; },
+    todayKey: function (d) {
+      d = d || new Date();
+      var m = d.getMonth() + 1, day = d.getDate();
+      return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+    },
+    hash: function (str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  });
+
+  /* ------------------------------------------------------------- seeded rng */
+  // mulberry32. DL.RNG(seed) -> rng with .next() .range(a,b) .int(a,b) .pick(arr) .chance(p)
+  DL.RNG = function (seed) {
+    var s = (seed >>> 0) || 1;
+    var r = {
+      seed: s,
+      next: function () {
+        s = (s + 0x6D2B79F5) >>> 0;
+        var t = s;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      },
+      range: function (a, b) { return a + (b - a) * r.next(); },
+      int: function (a, b) { return Math.floor(a + (b - a + 1) * r.next()); },
+      pick: function (arr) { return arr[Math.floor(r.next() * arr.length)]; },
+      chance: function (p) { return r.next() < p; }
+    };
+    return r;
+  };
+  // cosmetic (non-simulation) randomness, e.g. particles. Never use for gameplay.
+  DL.frand = function (a, b) { return a + (b - a) * Math.random(); };
+
+  /* -------------------------------------------------------------- event bus */
+  var handlers = {};
+  DL.events = {
+    on: function (name, fn) { (handlers[name] = handlers[name] || []).push(fn); return fn; },
+    off: function (name, fn) { var l = handlers[name]; if (!l) return; var i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    once: function (name, fn) { var w = function (p) { DL.events.off(name, w); fn(p); }; return DL.events.on(name, w); },
+    emit: function (name, payload) {
+      var l = handlers[name];
+      if (DL.debug && DL.debug.logEvents) DL.debug.eventLog.push({ name: name, t: performance.now() });
+      if (!l) return;
+      l = l.slice();
+      for (var i = 0; i < l.length; i++) {
+        try { l[i](payload || {}); } catch (e) { console.error('[DL.events] handler for "' + name + '" threw:', e); }
+      }
+    }
+  };
+
+  /* ------------------------------------------------------------------ input */
+  // Logical buttons: 'action' (Space / ArrowUp / W / tap), 'down' (ArrowDown / S),
+  // 'pause' (Esc / P), 'left'/'right' (menus), 'confirm' (Enter), 'mute' (M).
+  var KEYMAP = {
+    Space: 'action', ArrowUp: 'action', KeyW: 'action',
+    ArrowDown: 'down', KeyS: 'down',
+    Escape: 'pause', KeyP: 'pause',
+    ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+    Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute'
+  };
+  var down = {}, pending = {};
+  var Input = (DL.Input = {
+    isDown: function (b) { return !!down[b]; },
+    // edge-triggered, consumed by the simulation
+    consume: function (b) { if (pending[b]) { pending[b] = 0; return true; } return false; },
+    peek: function (b) { return !!pending[b]; },
+    press: function (b) { pending[b] = 1; DL.events.emit('input', { button: b }); }, // synthetic (debug/autopilot/UI)
+    clear: function () { pending = {}; },
+    pointerActive: false
+  });
+  window.addEventListener('keydown', function (e) {
+    var b = KEYMAP[e.code];
+    if (!b) return;
+    if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
+    if (e.repeat) return;
+    down[b] = true;
+    Input.press(b);
+    if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
+  }, { passive: false });
+  window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; });
+  window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
+  DL.bindPointer = function (el) {
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      down.action = true;
+      Input.pointerActive = true;
+      Input.press('action');
+      if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
+    }, { passive: false });
+    var up = function () { down.action = false; };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  };
+
+  /* -------------------------------------------------------- canvas & viewport */
+  DL.screen = { w: 960, h: 540, dpr: 1, canvas: null, ctx: null, dprScale: 1 };
+  DL.initCanvas = function (canvas) {
+    var S = DL.screen;
+    S.canvas = canvas;
+    S.ctx = canvas.getContext('2d', { alpha: false });
+    function resize() {
+      S.dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2.5) * S.dprScale);
+      S.w = Math.max(320, window.innerWidth);
+      S.h = Math.max(240, window.innerHeight);
+      canvas.width = Math.round(S.w * S.dpr);
+      canvas.height = Math.round(S.h * S.dpr);
+      canvas.style.width = S.w + 'px';
+      canvas.style.height = S.h + 'px';
+      DL.events.emit('resize', { w: S.w, h: S.h, dpr: S.dpr });
+    }
+    window.addEventListener('resize', resize);
+    S.resize = resize;
+    resize();
+    return S;
+  };
+
+  // Offscreen canvas helper for sprite caching (HiDPI aware).
+  DL.makeCanvas = function (w, h, scale) {
+    scale = scale || 1;
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(w * scale));
+    c.height = Math.max(1, Math.ceil(h * scale));
+    var x = c.getContext('2d');
+    x.scale(scale, scale);
+    return { canvas: c, ctx: x, w: w, h: h, scale: scale };
+  };
+
+  /* ------------------------------------------------------------- main loop */
+  // DL.Loop.start({ step(dt), render(alpha, realDt), timeScale() })
+  DL.Loop = {
+    running: false,
+    fps: 60,
+    simTime: 0,
+    start: function (opts) {
+      var acc = 0, last = performance.now(), STEP = DL.CFG.STEP, fpsAcc = 0, fpsN = 0, lowFps = 0;
+      DL.Loop.running = true;
+      function frame(now) {
+        if (!DL.Loop.running) return;
+        var real = Math.min(0.1, Math.max(0, (now - last) / 1000));
+        last = now;
+        fpsAcc += real; fpsN++;
+        if (fpsAcc > 0.5) {
+          DL.Loop.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
+          // adaptive resolution: a slow (e.g. software-rendered) HiDPI canvas steps its backing
+          // store down toward 1x instead of running at 20 fps. Needs ~2 s of sustained low fps.
+          var S = DL.screen;
+          var f = DL.Loop.fps, capped30 = f > 28.5 && f < 31.5; // a steady 30 is a throttled display, not overload
+          if (f < 42 && !capped30 && S.dpr > 1.01 && !document.hidden) lowFps++; else lowFps = 0;
+          if (lowFps >= 4) { lowFps = 0; S.dprScale *= 0.72; if (S.resize) S.resize(); }
+        }
+        var ts = opts.timeScale ? opts.timeScale() : 1;
+        acc += real * ts;
+        var n = 0;
+        while (acc >= STEP && n < DL.CFG.MAX_STEPS_PER_FRAME) {
+          try { opts.step(STEP); } catch (e) { console.error('[DL.Loop] step error', e); DL.Loop.lastError = e; }
+          DL.Loop.simTime += STEP;
+          acc -= STEP; n++;
+        }
+        if (n >= DL.CFG.MAX_STEPS_PER_FRAME) acc = 0;
+        try { opts.render(acc / STEP, real); } catch (e2) { console.error('[DL.Loop] render error', e2); DL.Loop.lastError = e2; }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+  };
+})();

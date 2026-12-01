@@ -1,0 +1,1665 @@
+/* =====================================================================
+ * scenery.js  (owner: Art)
+ * Everything in the world that is not the dog, a gameplay object or FX:
+ *   - sky (winter afternoon -> stratosphere -> space), sun, moon, aurora,
+ *     starfield + Milky Way, Earth limb with atmosphere at extreme altitude
+ *   - layered parallax with atmospheric haze that follows the sky colour:
+ *     main Rockies range, front ranges (grow as you fly west, Three Sisters
+ *     at Canmore, Mt Rundle at Banff), Calgary skyline (Saddledome, Calgary
+ *     Tower, downtown core, Bow River), foothills, forest band
+ *   - cloud sea when above the deck, world-space clouds you fly through
+ *   - snowy ground with the Trans-Canada highway, biome props (houses with
+ *     Christmas lights, ranches, forests, cabins), km posts, road signs
+ *   - Falkbuilt factory + steel ski-jump in-run on the roof (cached)
+ *   - foreground snowfall + vignette
+ *
+ * API (called by game.js render, ctx in CSS-pixel space):
+ *   DL.Scenery.init()
+ *   DL.Scenery.drawSky(ctx, view)
+ *   DL.Scenery.drawBackground(ctx, view)
+ *   DL.Scenery.drawGround(ctx, view)
+ *   DL.Scenery.drawFactory(ctx, view)
+ *   DL.Scenery.drawForeground(ctx, view)
+ *   DL.Scenery.spaceFactor(y) -> 0..1 (how "space" the sky is at altitude y)
+ * Heavy static art is cached to offscreen canvases (sprites); mountains are
+ * vector (crisp at every scale, infinite and non-repeating via hashing).
+ * ===================================================================== */
+(function () {
+  'use strict';
+  var DL = window.DL, U = DL.U, CFG = DL.CFG;
+  var Sc = (DL.Scenery = {});
+  var TAU = Math.PI * 2, KM = 1200;
+  var ss = U.smoothstep, lerp = U.lerp, clamp = U.clamp;
+
+  /* ================================================================ helpers */
+  function hash(i, s) {
+    var h = Math.imul(i | 0, 374761393) ^ Math.imul((s | 0) + 1013, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+  function rgb(c, a) {
+    return a == null ? 'rgb(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ')'
+      : 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + (+a).toFixed(3) + ')';
+  }
+  function mixc(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function sprite(w, h, ax, ay, scale, fn) {
+    var c = DL.makeCanvas(w, h, scale);
+    c.ctx.translate(ax, ay);
+    fn(c.ctx, c);
+    c.ax = ax; c.ay = ay;
+    return c;
+  }
+  // draw a cached sprite so that its anchor lands on screen (sx, sy), k = units -> px
+  function blit(ctx, s, sx, sy, k, flip) {
+    if (flip) {
+      ctx.save(); ctx.translate(sx, sy); ctx.scale(-1, 1);
+      ctx.drawImage(s.canvas, -s.ax * k, -s.ay * k, s.w * k, s.h * k);
+      ctx.restore();
+    } else ctx.drawImage(s.canvas, sx - s.ax * k, sy - s.ay * k, s.w * k, s.h * k);
+  }
+  function rr(x, px, py, w, h, r) {
+    x.beginPath();
+    x.moveTo(px + r, py); x.arcTo(px + w, py, px + w, py + h, r); x.arcTo(px + w, py + h, px, py + h, r);
+    x.arcTo(px, py + h, px, py, r); x.arcTo(px, py, px + w, py, r); x.closePath();
+  }
+  var BULBS = ['#ff4d4d', '#ffd34d', '#4dff88', '#4db8ff', '#ff7ae0'];
+
+  Sc.spaceFactor = function (y) { return ss(CFG.CLOUD_Y * 1.2, CFG.SPACE_Y, y); };
+
+  /* ================================================================ state */
+  var C = {};                  // cached canvases
+  var ready = false;
+  var SKY = { top: [62, 118, 190], mid: [140, 184, 228], hor: [250, 214, 182], sp: 0 };
+
+  Sc.init = function () {
+    if (ready) return;
+    ready = true;
+    buildStars(); buildEarth(); buildMoon(); buildClouds();
+    buildTrees(); buildProps(); buildSkyline(); buildCloudRow();
+    try { buildFactory(); } catch (e) { console.error('[scenery] factory cache', e); C.factory = null; }
+  };
+
+  /* ================================================================ SKY */
+  // altitude -> [top, mid, horizon]
+  var PAL = [
+    [0, [58, 112, 188], [136, 182, 228], [252, 216, 186]],
+    [1800, [44, 98, 182], [112, 166, 226], [218, 228, 242]],
+    [CFG.CLOUD_Y * 1.3, [26, 62, 146], [70, 124, 204], [170, 202, 238]],
+    [CFG.SPACE_Y * 0.72, [9, 18, 60], [22, 46, 116], [72, 120, 204]],
+    [CFG.SPACE_Y, [2, 3, 12], [5, 9, 28], [16, 30, 70]]
+  ];
+  function skyAt(y) {
+    if (y <= PAL[0][0]) return PAL[0];
+    for (var i = 0; i < PAL.length - 1; i++) {
+      var a = PAL[i], b = PAL[i + 1];
+      if (y < b[0]) {
+        var t = ss(a[0], b[0], y);
+        return [0, mixc(a[1], b[1], t), mixc(a[2], b[2], t), mixc(a[3], b[3], t)];
+      }
+    }
+    return PAL[PAL.length - 1];
+  }
+  function haze(a) { return rgb(SKY.hor, a); }
+
+  Sc.drawSky = function (ctx, v) {
+    if (!ready) Sc.init();
+    var alt = Math.max(0, v.y), sp = Sc.spaceFactor(alt), pal = skyAt(alt);
+    SKY.top = pal[1]; SKY.mid = pal[2]; SKY.hor = pal[3]; SKY.sp = sp;
+    var g = ctx.createLinearGradient(0, 0, 0, v.h);
+    g.addColorStop(0, rgb(pal[1])); g.addColorStop(0.5, rgb(pal[2])); g.addColorStop(0.82, rgb(pal[3])); g.addColorStop(1, rgb(pal[3]));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, v.w, v.h);
+
+    // starfield + Milky Way
+    var sa = ss(0.12, 0.8, sp);
+    if (sa > 0.01) drawStars(ctx, v, sa);
+    // aurora in the dark upper atmosphere
+    var au = ss(CFG.CLOUD_Y * 1.1, CFG.SPACE_Y * 0.75, alt) * (1 - ss(CFG.SPACE_Y * 1.15, CFG.SPACE_Y * 1.7, alt));
+    if (au > 0.02) drawAurora(ctx, v, au);
+    // moon
+    var mk = Math.min(v.w, v.h) / 720;
+    var mx = v.w * 0.16, my = v.h * (0.2 - 0.06 * sp);
+    ctx.globalAlpha = lerp(0.55, 1, sp);
+    var ms = mk * lerp(0.55, 0.8, sp);
+    ctx.drawImage(C.moon.canvas, mx - 60 * ms, my - 60 * ms, 120 * ms, 120 * ms);
+    ctx.globalAlpha = 1;
+    // sun: low winter sun to the west
+    drawSun(ctx, v, sp, alt);
+    // far wispy clouds over the horizon
+    if (sp < 0.9) drawSkyClouds(ctx, v, 1 - sp);
+    // Earth's curvature at extreme altitude
+    if (sp > 0.25) drawEarth(ctx, v, sp, alt);
+  };
+
+  function drawSun(ctx, v, sp, alt) {
+    var k = Math.min(v.w, v.h) / 720;
+    var sx = v.w * 0.8, sy = v.h * (0.3 - 0.08 * ss(0, CFG.SPACE_Y, alt));
+    var R = Math.max(v.w, v.h) * lerp(0.55, 0.3, sp);
+    var g = ctx.createRadialGradient(sx, sy, 0, sx, sy, R);
+    if (sp < 0.6) {
+      g.addColorStop(0, 'rgba(255,246,220,' + (0.75 - sp * 0.4) + ')');
+      g.addColorStop(0.08, 'rgba(255,222,160,' + (0.45 - sp * 0.2) + ')');
+      g.addColorStop(0.35, 'rgba(255,196,140,' + (0.16 * (1 - sp)) + ')');
+      g.addColorStop(1, 'rgba(255,190,140,0)');
+    } else {
+      g.addColorStop(0, 'rgba(255,255,255,0.9)');
+      g.addColorStop(0.05, 'rgba(255,250,235,0.35)');
+      g.addColorStop(0.25, 'rgba(200,220,255,0.06)');
+      g.addColorStop(1, 'rgba(200,220,255,0)');
+    }
+    ctx.fillStyle = g; ctx.fillRect(sx - R, sy - R, R * 2, R * 2);
+    ctx.fillStyle = sp < 0.6 ? '#fff6dc' : '#ffffff';
+    ctx.beginPath(); ctx.arc(sx, sy, 20 * k * lerp(1, 0.7, sp), 0, TAU); ctx.fill();
+    if (sp > 0.45) {
+      // starburst in vacuum
+      ctx.save(); ctx.translate(sx, sy); ctx.globalAlpha = ss(0.45, 1, sp) * 0.7;
+      ctx.fillStyle = '#ffffff';
+      for (var i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 4);
+        var L = (i % 2 ? 70 : 130) * k;
+        ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(0, -1.6 * k); ctx.lineTo(L, 0); ctx.lineTo(0, 1.6 * k); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function buildStars() {
+    var W = 1024, H = 1024, c = DL.makeCanvas(W, H, 1), x = c.ctx, r = DL.RNG(4711);
+    // Milky Way: soft band (seamless horizontally)
+    for (var i = 0; i < 90; i++) {
+      var px = r.range(0, W), py = H * 0.42 + Math.sin(px / W * TAU) * 90 + r.range(-70, 70), rad = r.range(40, 120);
+      for (var o = -1; o <= 1; o++) {
+        var gg = x.createRadialGradient(px + o * W, py, 0, px + o * W, py, rad);
+        var col = r.chance(0.5) ? '150,130,220' : '120,170,255';
+        gg.addColorStop(0, 'rgba(' + col + ',0.07)'); gg.addColorStop(1, 'rgba(' + col + ',0)');
+        x.fillStyle = gg; x.fillRect(px + o * W - rad, py - rad, rad * 2, rad * 2);
+      }
+    }
+    for (i = 0; i < 2600; i++) {
+      px = r.range(0, W); py = H * 0.42 + Math.sin(px / W * TAU) * 90 + (r.next() + r.next() + r.next() - 1.5) * 110;
+      x.fillStyle = 'rgba(235,240,255,' + r.range(0.15, 0.6).toFixed(2) + ')';
+      x.fillRect(px, py, 1, 1);
+    }
+    // dark dust lane
+    x.strokeStyle = 'rgba(4,6,20,0.25)'; x.lineWidth = 16;
+    x.beginPath();
+    for (px = 0; px <= W; px += 16) { py = H * 0.43 + Math.sin(px / W * TAU) * 90 + Math.sin(px * 0.03) * 10; if (px === 0) x.moveTo(px, py); else x.lineTo(px, py); }
+    x.stroke();
+    // stars
+    for (i = 0; i < 900; i++) {
+      var s = Math.pow(r.next(), 3) * 2.2 + 0.5;
+      x.fillStyle = r.pick(['#ffffff', '#dfe9ff', '#fff3d6', '#cfe0ff', '#ffe0e0']);
+      x.globalAlpha = r.range(0.4, 1);
+      x.beginPath(); x.arc(r.range(0, W), r.range(0, H), s * 0.6, 0, TAU); x.fill();
+    }
+    x.globalAlpha = 1;
+    C.stars = c;
+    var tw = [];
+    for (i = 0; i < 46; i++) tw.push({ x: r.next(), y: r.next() * 0.8, s: r.range(1.2, 2.6), p: r.range(0, TAU), f: r.range(1.5, 4) });
+    C.twinkle = tw;
+  }
+  function drawStars(ctx, v, a) {
+    var T = C.stars.canvas, W = 1024;
+    var ox = -((v.x * 0.0025) % W + W) % W, oy = ((v.y * 0.01 - 200) % W + W) % W - W;
+    ctx.globalAlpha = a;
+    for (var y = oy; y < v.h; y += W) for (var x = ox; x < v.w; x += W) ctx.drawImage(T, x, y);
+    // twinkling bright stars
+    ctx.fillStyle = '#ffffff';
+    for (var i = 0; i < C.twinkle.length; i++) {
+      var s = C.twinkle[i], tw = 0.5 + 0.5 * Math.sin(v.t * s.f + s.p);
+      var px = ((s.x * v.w * 1.3 - v.x * 0.004) % (v.w * 1.3) + v.w * 1.3) % (v.w * 1.3) - v.w * 0.15, py = s.y * v.h;
+      ctx.globalAlpha = a * (0.35 + 0.65 * tw);
+      var L = s.s * (1.5 + tw * 2.5);
+      ctx.fillRect(px - L, py - 0.6, L * 2, 1.2); ctx.fillRect(px - 0.6, py - L, 1.2, L * 2);
+      ctx.beginPath(); ctx.arc(px, py, s.s * 0.7, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawAurora(ctx, v, a) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    var t = v.t, baseY = v.h * 0.46;
+    for (var k = 0; k < 3; k++) {
+      var hgt = v.h * (0.32 + k * 0.06), off = k * 1.7, step = v.w / 40;
+      var g = ctx.createLinearGradient(0, baseY - hgt, 0, baseY + 30);
+      g.addColorStop(0, 'rgba(180,90,255,0)');
+      g.addColorStop(0.45, 'rgba(110,120,255,' + (0.10 * a) + ')');
+      g.addColorStop(0.85, 'rgba(70,255,170,' + (0.34 * a) + ')');
+      g.addColorStop(1, 'rgba(70,255,170,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      var px0 = -v.x * 0.003 * (k + 1);
+      for (var i = 0; i <= 40; i++) {
+        var x = i * step, ph = (x + px0) * 0.006 + off;
+        var yb = baseY + Math.sin(ph + t * 0.35) * 40 + Math.sin(ph * 2.3 - t * 0.5) * 18 - k * 30;
+        if (i === 0) ctx.moveTo(x, yb); else ctx.lineTo(x, yb);
+      }
+      for (i = 40; i >= 0; i--) {
+        x = i * step; ph = (x + px0) * 0.006 + off;
+        var yt = baseY - hgt * (0.75 + 0.25 * Math.sin(ph * 1.7 + t * 0.3)) + Math.sin(ph + t * 0.35) * 40 - k * 30;
+        ctx.lineTo(x, yt);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    // vertical rays
+    ctx.fillStyle = 'rgba(120,255,190,' + (0.05 * a) + ')';
+    for (var j = 0; j < 36; j++) {
+      var rx = ((hash(j, 5) * v.w * 1.2 - v.x * 0.004 + Math.sin(t * 0.3 + j) * 20) % (v.w * 1.2) + v.w * 1.2) % (v.w * 1.2) - v.w * 0.1;
+      ctx.fillRect(rx, baseY - v.h * 0.36, 2 + hash(j, 6) * 5, v.h * 0.36);
+    }
+    ctx.restore();
+  }
+
+  function buildMoon() {
+    C.moon = sprite(120, 120, 60, 60, 1, function (x) {
+      var g = x.createRadialGradient(-14, -14, 4, 0, 0, 44);
+      g.addColorStop(0, '#fbfbf6'); g.addColorStop(0.7, '#dcdcd2'); g.addColorStop(1, '#b8bab4');
+      x.fillStyle = g; x.beginPath(); x.arc(0, 0, 42, 0, TAU); x.fill();
+      var r = DL.RNG(31);
+      for (var i = 0; i < 12; i++) {
+        var a = r.range(0, TAU), d = r.range(0, 32), cr = r.range(2, 8);
+        x.fillStyle = 'rgba(140,140,135,0.35)';
+        x.beginPath(); x.arc(Math.cos(a) * d, Math.sin(a) * d, cr, 0, TAU); x.fill();
+      }
+      x.fillStyle = 'rgba(150,150,145,0.25)';
+      x.beginPath(); x.ellipse(8, 6, 16, 10, 0.4, 0, TAU); x.fill();
+    });
+  }
+
+  /* ---------------------------------------------------------- Earth */
+  function buildEarth() {
+    var W = 1600, H = 360, c = DL.makeCanvas(W, H, 1), x = c.ctx, r = DL.RNG(77);
+    var g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#4f6f9a'); g.addColorStop(1, '#3b5677');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    function blob(px, py, rx, ry, col) {
+      for (var o = -1; o <= 1; o++) { x.fillStyle = col; x.beginPath(); x.ellipse(px + o * W, py, rx, ry, 0, 0, TAU); x.fill(); }
+    }
+    // land masses: forest, prairie (snowy), mountains (white)
+    for (var i = 0; i < 260; i++) blob(r.range(0, W), r.range(0, H), r.range(20, 120), r.range(6, 40), r.pick(['rgba(70,96,84,0.55)', 'rgba(120,118,98,0.45)', 'rgba(220,228,238,0.55)', 'rgba(90,110,96,0.5)']));
+    // snow-capped range streaks
+    for (i = 0; i < 120; i++) blob(r.range(0, W), r.range(H * 0.2, H), r.range(30, 90), r.range(2, 6), 'rgba(245,248,255,0.6)');
+    // lakes
+    for (i = 0; i < 20; i++) blob(r.range(0, W), r.range(0, H), r.range(6, 22), r.range(2, 7), 'rgba(40,80,140,0.8)');
+    // cloud systems
+    for (i = 0; i < 180; i++) {
+      var px = r.range(0, W), py = r.range(0, H), rad = r.range(12, 70);
+      for (var o = -1; o <= 1; o++) {
+        var cg = x.createRadialGradient(px + o * W, py, 0, px + o * W, py, rad);
+        cg.addColorStop(0, 'rgba(255,255,255,0.85)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = cg; x.beginPath(); x.ellipse(px + o * W, py, rad * 2.2, rad * 0.7, 0, 0, TAU); x.fill();
+      }
+    }
+    // spiral storm
+    x.strokeStyle = 'rgba(255,255,255,0.5)'; x.lineWidth = 6;
+    for (var k = 0; k < 3; k++) { x.beginPath(); for (var a = 0; a < 9; a += 0.2) { var rr2 = 4 + a * 7; x.lineTo(1100 + Math.cos(a + k * 2.1) * rr2 * 1.8, 150 + Math.sin(a + k * 2.1) * rr2 * 0.6); } x.stroke(); }
+    C.earth = c;
+  }
+  function drawEarth(ctx, v, sp, alt) {
+    var e = ss(0.25, 0.85, sp), orbit = ss(CFG.SPACE_Y, CFG.SPACE_Y * 1.9, alt);
+    var R = v.w * lerp(3.4, 1.25, orbit) + v.h * 0.5;
+    var capTop = v.h * lerp(1.04, 0.74, e) - v.h * 0.1 * orbit;
+    var cx = v.w * 0.5, cy = capTop + R;
+    ctx.save();
+    ctx.globalAlpha = e;
+    // atmosphere glow outside the limb
+    var ag = ctx.createRadialGradient(cx, cy, R - 2, cx, cy, R + v.h * 0.12);
+    ag.addColorStop(0, 'rgba(150,215,255,0.95)'); ag.addColorStop(0.08, 'rgba(90,170,255,0.55)');
+    ag.addColorStop(0.35, 'rgba(50,100,230,0.18)'); ag.addColorStop(1, 'rgba(30,60,200,0)');
+    ctx.fillStyle = ag; ctx.fillRect(0, capTop - v.h * 0.13, v.w, v.h - capTop + v.h * 0.13);
+    // planet disc with texture
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
+    var T = C.earth, th = Math.max(40, v.h - capTop + 4), tw = T.w * (th / T.h) * 1.6;
+    var ox = -(((v.x * 0.004 + v.t * 2) * (tw / T.w)) % tw + tw) % tw;
+    for (var x = ox; x < v.w; x += tw) ctx.drawImage(T.canvas, x, capTop - 2, tw, th);
+    // limb haze (inside the edge) and night-side shading
+    var lg = ctx.createRadialGradient(cx, cy, R - Math.max(30, th * 0.9), cx, cy, R);
+    lg.addColorStop(0, 'rgba(120,180,255,0)'); lg.addColorStop(0.7, 'rgba(140,200,255,0.25)'); lg.addColorStop(1, 'rgba(190,230,255,0.9)');
+    ctx.fillStyle = lg; ctx.fillRect(0, capTop - 2, v.w, th + 4);
+    var ng = ctx.createLinearGradient(0, 0, v.w, 0);
+    ng.addColorStop(0, 'rgba(4,8,24,0.55)'); ng.addColorStop(0.45, 'rgba(4,8,24,0)'); ng.addColorStop(1, 'rgba(255,220,180,0.08)');
+    ctx.fillStyle = ng; ctx.fillRect(0, capTop - 2, v.w, th + 4);
+    ctx.restore();
+    // bright rim line
+    ctx.save(); ctx.globalAlpha = e;
+    ctx.strokeStyle = 'rgba(210,240,255,0.9)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2 - 0.9, -Math.PI / 2 + 0.9); ctx.stroke();
+    ctx.restore();
+  }
+
+  /* ---------------------------------------------------------- clouds */
+  function makeCloud(seed, W, H) {
+    var c = DL.makeCanvas(W, H, 1), x = c.ctx, r = DL.RNG(seed), puffs = [];
+    var n = 16 + (seed % 6);
+    for (var i = 0; i < n; i++) {
+      var t = r.next(), env = Math.sin(t * Math.PI);
+      var rad = H * (0.16 + 0.22 * env * r.range(0.6, 1.1));
+      puffs.push([W * (0.12 + t * 0.76), H * 0.74 - rad * 0.55 - env * H * 0.12 * r.range(0.3, 1), rad]);
+    }
+    x.save();
+    x.beginPath(); x.rect(0, 0, W, H * 0.8); x.clip();
+    x.fillStyle = '#c3d2e6';
+    for (i = 0; i < n; i++) { x.beginPath(); x.arc(puffs[i][0], puffs[i][1], puffs[i][2], 0, TAU); x.fill(); }
+    for (i = 0; i < n; i++) {
+      var p = puffs[i], g = x.createRadialGradient(p[0] + p[2] * 0.25, p[1] - p[2] * 0.4, p[2] * 0.1, p[0], p[1], p[2] * 1.05);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.55, 'rgba(250,252,255,0.9)'); g.addColorStop(1, 'rgba(236,242,252,0)');
+      x.fillStyle = g; x.beginPath(); x.arc(p[0], p[1] - p[2] * 0.08, p[2], 0, TAU); x.fill();
+    }
+    // warm rim light from the low sun
+    x.globalCompositeOperation = 'source-atop';
+    var rg = x.createLinearGradient(W, 0, W * 0.5, H);
+    rg.addColorStop(0, 'rgba(255,214,170,0.35)'); rg.addColorStop(1, 'rgba(255,214,170,0)');
+    x.fillStyle = rg; x.fillRect(0, 0, W, H);
+    var sg = x.createLinearGradient(0, H * 0.45, 0, H * 0.8);
+    sg.addColorStop(0, 'rgba(150,170,205,0)'); sg.addColorStop(1, 'rgba(150,170,205,0.55)');
+    x.fillStyle = sg; x.fillRect(0, 0, W, H);
+    x.restore();
+    return c;
+  }
+  function buildClouds() {
+    C.clouds = [makeCloud(3, 560, 240), makeCloud(8, 640, 220), makeCloud(13, 480, 230), makeCloud(21, 700, 260)];
+  }
+  function buildCloudRow() {
+    // tileable strip of cloud tops for the cloud sea
+    var W = 1024, H = 200, c = DL.makeCanvas(W, H, 1), x = c.ctx, r = DL.RNG(5150);
+    var puffs = [];
+    for (var i = 0; i < 26; i++) puffs.push([i * W / 26 + r.range(-10, 10), H * 0.55 + r.range(-20, 20), r.range(40, 80)]);
+    function pass(fill) {
+      for (var o = -1; o <= 1; o++) for (var j = 0; j < puffs.length; j++) {
+        var p = puffs[j];
+        if (fill) x.fillStyle = fill(p[0] + o * W, p[1], p[2]);
+        x.beginPath(); x.arc(p[0] + o * W, p[1], p[2], 0, TAU); x.fill();
+      }
+    }
+    x.fillStyle = '#d4e0f0'; pass();
+    x.fillRect(0, H * 0.55, W, H * 0.45);
+    pass(function (px, py, rad) {
+      var g = x.createRadialGradient(px + rad * 0.3, py - rad * 0.45, rad * 0.1, px, py, rad);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); return g;
+    });
+    C.cloudRow = c;
+  }
+  function drawSkyClouds(ctx, v, a) {
+    var L = layer(v, 0.012, 0.04, 0.5, 40);
+    var span = 3600;
+    var i0 = Math.floor((L.lx0 - 700) / span * 3), i1 = Math.ceil((L.lx1 + 200) / span * 3);
+    ctx.globalAlpha = 0.5 * a;
+    for (var i = i0; i <= i1; i++) {
+      var lx = i * span / 3 + hash(i, 61) * 600 + v.t * 4, ly = 520 + hash(i, 62) * 380;
+      var cl = C.clouds[(hash(i, 63) * 4) | 0], k = L.sc * (0.7 + hash(i, 64) * 0.6);
+      ctx.drawImage(cl.canvas, L.X(lx), L.Y(ly), cl.w * k * 1.4, cl.h * k * 0.6);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ================================================================ PARALLAX */
+  // A parallax layer: px horizontal factor, py vertical factor, k size; off raises the horizon (layer units)
+  function layer(v, px, py, k, off) {
+    var sc = k * Math.sqrt(v.z * v.h / 1000);
+    var base = v.h * 0.5 + v.y * v.z * py + v.shakeY * py - (off || 0) * sc;
+    var cx = v.x * px - v.shakeX * px / sc;
+    return {
+      sc: sc, base: base, cx: cx,
+      lx0: cx - v.w * 0.5 / sc, lx1: cx + v.w * 0.5 / sc,
+      X: function (lx) { return v.w * 0.5 + (lx - cx) * sc; },
+      Y: function (ly) { return base - ly * sc; }
+    };
+  }
+  function scaleLayer(L, v, g) {
+    var sc = L.sc * g, cx = L.cx, base = L.base;
+    L.sc = sc; L.lx0 = cx - v.w * 0.5 / sc; L.lx1 = cx + v.w * 0.5 / sc;
+    L.X = function (lx) { return v.w * 0.5 + (lx - cx) * sc; };
+    L.Y = function (ly) { return base - ly * sc; };
+    return L;
+  }
+  function plain(ctx, v, L, a) {
+    if (L.base >= v.h) return;
+    var g = ctx.createLinearGradient(0, L.base, 0, v.h);
+    g.addColorStop(0, rgb(mixc([226, 234, 246], SKY.hor, a))); g.addColorStop(1, rgb(mixc([238, 243, 250], SKY.hor, a * 0.5)));
+    ctx.fillStyle = g; ctx.fillRect(0, L.base - 1, v.w, v.h - L.base + 1);
+  }
+  function hazeBand(ctx, v, L, topLy, aTop, aBase, aBelow) {
+    var yt = Math.max(-10, L.Y(topLy)), yb = L.base;
+    if (yt > v.h) return;
+    var g = ctx.createLinearGradient(0, yt, 0, Math.max(yt + 1, yb));
+    g.addColorStop(0, haze(aTop)); g.addColorStop(1, haze(aBase));
+    ctx.fillStyle = g; ctx.fillRect(0, yt, v.w, Math.max(0, Math.min(v.h, yb) - yt));
+    if (yb < v.h) { ctx.fillStyle = haze(aBelow == null ? aBase : aBelow); ctx.fillRect(0, yb, v.w, v.h - yb); }
+  }
+
+  /* ---------------------------------------------------------- mountains */
+  var MT = {
+    far: { id: 11, S: 360, hmin: 330, hmax: 700, big: 0.2, snow: 0.5,
+      lit: [168, 182, 212], shd: [112, 126, 168], sn: [255, 250, 244], sns: [184, 200, 232] },
+    mid: { id: 23, S: 300, hmin: 190, hmax: 470, big: 0.14, snow: 0.38,
+      lit: [150, 150, 164], shd: [84, 90, 118], sn: [255, 251, 246], sns: [170, 188, 222] }
+  };
+  var peakCache = {};
+  // landmarks on the mid layer (front ranges) at real distances
+  var MID_PX = 0.05;
+  function landmark(L, i) {
+    if (L !== MT.mid) return null;
+    var three = Math.round(U.fromKm(101) * MID_PX / L.S), rundle = Math.round(U.fromKm(127) * MID_PX / L.S);
+    if (i >= three - 1 && i <= three + 1) return { kind: 'sister', n: i - three };
+    if (i === rundle) return { kind: 'rundle' };
+    if (i === rundle + 1 || i === three + 2) return { kind: 'gap' };
+    return null;
+  }
+  function peak(L, i) {
+    var key = L.id * 1000003 + i, c = peakCache[key];
+    if (c) return c;
+    var rn = function (n) { return hash(i * 31 + n, L.id); };
+    var h = L.hmin + (L.hmax - L.hmin) * Math.pow(rn(1), 1.2);
+    if (rn(2) < L.big) h *= 1.28;
+    var cx = i * L.S + (rn(3) - 0.5) * L.S * 0.7;
+    var wl = h * (0.9 + rn(4) * 0.8), wr = h * (0.8 + rn(5) * 0.7), jag = 1;
+    var lm = landmark(L, i);
+    if (lm) {
+      if (lm.kind === 'sister') { h = L.hmax * (1.06 + lm.n * 0.07); cx = i * L.S; wl = h * 0.62; wr = h * 0.5; jag = 0.6; }
+      else if (lm.kind === 'rundle') { h = L.hmax * 1.12; cx = i * L.S + L.S * 0.5; wl = h * 2.6; wr = h * 0.42; jag = 0.4; }
+      else if (lm.kind === 'gap') { h *= 0.55; }
+    }
+    var pts = [], nL = 6, nR = 6, k, t;
+    for (k = 0; k <= nL; k++) {
+      t = k / nL;
+      var px = cx - wl * (1 - t), py = h * Math.pow(t, 1.35);
+      if (k > 0 && k < nL) { px += (rn(10 + k) - 0.5) * wl * 0.16 * jag; py += (rn(20 + k) - 0.5) * h * 0.12 * jag; }
+      pts.push([px, py]);
+    }
+    for (k = 1; k <= nR; k++) {
+      t = k / nR;
+      px = cx + wr * t; py = h * Math.pow(1 - t, 1.35);
+      if (k < nR) { px += (rn(30 + k) - 0.5) * wr * 0.16 * jag; py += (rn(40 + k) - 0.5) * h * 0.12 * jag; }
+      pts.push([px, py]);
+    }
+    // spine (shadow/lit divide) from apex to base
+    var apex = pts[nL], sb = cx + wr * 0.14, spine = [];
+    for (k = 1; k < 4; k++) { t = k / 4; spine.push([lerp(apex[0], sb, t) + (rn(50 + k) - 0.5) * h * 0.08, h * (1 - t)]); }
+    // snow cap
+    var snowY = h * (1 - L.snow - rn(60) * 0.16);
+    if (lm && lm.kind === 'rundle') snowY = h * 0.72;
+    var cap = [], capS = [], li = -1, ri = -1;
+    for (k = 0; k < nL; k++) if (pts[k][1] <= snowY && pts[k + 1][1] > snowY) li = k;
+    for (k = nL; k < pts.length - 1; k++) if (pts[k][1] > snowY && pts[k + 1][1] <= snowY) ri = k;
+    if (li >= 0 && ri >= 0) {
+      var ip = function (a, b) { var f = (snowY - a[1]) / (b[1] - a[1]); return [lerp(a[0], b[0], f), snowY]; };
+      var pl = ip(pts[li], pts[li + 1]), pr = ip(pts[ri], pts[ri + 1]);
+      for (k = li + 1; k <= ri; k++) cap.push(pts[k]);
+      cap.push(pr);
+      var zz = [], nz = 7;
+      for (k = 1; k < nz; k++) {
+        t = k / nz;
+        var zx = lerp(pr[0], pl[0], t), dip = k % 2 ? (0.05 + rn(70 + k) * 0.16) : rn(80 + k) * 0.03;
+        zz.push([zx, snowY - dip * h]);
+      }
+      for (k = 0; k < zz.length; k++) cap.push(zz[k]);
+      cap.push(pl);
+      // snow in shadow: apex, left ridge points, pl, zigzag points left of the spine, spine point
+      capS.push(apex);
+      for (k = nL - 1; k > li; k--) capS.push(pts[k]);
+      capS.push(pl);
+      for (k = zz.length - 1; k >= 0; k--) {
+        var spx = lerp(sb, apex[0], zz[k][1] / h);
+        if (zz[k][0] < spx) capS.push(zz[k]); else { capS.push([spx, zz[k][1]]); break; }
+      }
+    }
+    c = { h: h, cx: cx, wl: wl, wr: wr, pts: pts, spine: spine, sb: sb, nL: nL, cap: cap, capS: capS, i: i };
+    peakCache[key] = c;
+    return c;
+  }
+  function polyPath(ctx, L, arr) {
+    ctx.beginPath();
+    for (var k = 0; k < arr.length; k++) { var X = L.X(arr[k][0]), Y = L.Y(arr[k][1]); if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }
+    ctx.closePath();
+  }
+  function drawRange(ctx, v, L, M, tint) {
+    var maxW = M.hmax * 1.4 * 2.7;
+    var i0 = Math.floor((L.lx0 - maxW) / M.S), i1 = Math.ceil((L.lx1 + maxW) / M.S);
+    var list = [];
+    for (var i = i0; i <= i1; i++) {
+      var p = peak(M, i);
+      if (p.cx + p.wr < L.lx0 || p.cx - p.wl > L.lx1) continue;
+      list.push(p);
+    }
+    list.sort(function (a, b) { return b.h - a.h; });
+    var lit = rgb(mixc(M.lit, tint.c, tint.a)), shd = rgb(mixc(M.shd, tint.c, tint.a)), sn = rgb(mixc(M.sn, tint.c, tint.a * 0.6)), sns = rgb(mixc(M.sns, tint.c, tint.a * 0.6));
+    var crease = rgb(mixc(M.shd, tint.c, tint.a), 0.5);
+    for (var j = 0; j < list.length; j++) {
+      p = list[j];
+      // body
+      polyPath(ctx, L, p.pts); ctx.fillStyle = lit; ctx.fill();
+      // shadow face
+      ctx.beginPath();
+      ctx.moveTo(L.X(p.pts[p.nL][0]), L.Y(p.pts[p.nL][1]));
+      for (var k = p.nL - 1; k >= 0; k--) ctx.lineTo(L.X(p.pts[k][0]), L.Y(p.pts[k][1]));
+      ctx.lineTo(L.X(p.sb), L.Y(0));
+      for (k = p.spine.length - 1; k >= 0; k--) ctx.lineTo(L.X(p.spine[k][0]), L.Y(p.spine[k][1]));
+      ctx.closePath(); ctx.fillStyle = shd; ctx.fill();
+      // gully creases on the lit face
+      ctx.strokeStyle = crease; ctx.lineWidth = Math.max(1, 3 * L.sc);
+      ctx.beginPath();
+      for (k = 1; k < 3; k++) {
+        var q = p.pts[p.nL + k];
+        ctx.moveTo(L.X(q[0]), L.Y(q[1]));
+        ctx.lineTo(L.X(q[0] - p.wr * 0.12), L.Y(q[1] * 0.45));
+      }
+      ctx.stroke();
+      // snow
+      if (p.cap.length > 2) {
+        polyPath(ctx, L, p.cap); ctx.fillStyle = sn; ctx.fill();
+        if (p.capS.length > 2) { polyPath(ctx, L, p.capS); ctx.fillStyle = sns; ctx.fill(); }
+      }
+    }
+  }
+  function drawTreeline(ctx, v, L, hgt, col, seed) {
+    var step = 9, n = Math.ceil(v.w / step) + 2, yb = Math.min(v.h + 2, L.base + 4 * L.sc);
+    ctx.beginPath(); ctx.moveTo(-step, yb);
+    for (var i = -1; i < n; i++) {
+      var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc, li = Math.floor(lx / 14);
+      var th = hgt * (0.55 + 0.45 * Math.sin(lx * 0.004 + seed) * Math.sin(lx * 0.0017 + seed * 2)) + hash(li, seed) * hgt * 0.35;
+      ctx.lineTo(sx, L.Y(th * 0.7)); ctx.lineTo(sx + step * 0.5, L.Y(th));
+    }
+    ctx.lineTo(v.w + step, yb); ctx.closePath();
+    ctx.fillStyle = col; ctx.fill();
+  }
+
+  /* ---------------------------------------------------------- skyline */
+  var SKY_ANCHOR = 40;    // layer x of the skyline canvas' left edge (px 0.2)
+  // the frozen Bow River runs alongside our flight path all the way to Banff
+  function drawRiver(ctx, v, L) {
+    var y0 = L.base, k = L.sc;
+    if (y0 > v.h) return;
+    ctx.fillStyle = rgb(mixc([240, 245, 252], SKY.hor, 0.12)); ctx.fillRect(0, y0 - 1, v.w, 26 * k + 1);
+    var ry0 = y0 + 26 * k, ry1 = y0 + 74 * k;
+    var g = ctx.createLinearGradient(0, ry0, 0, ry1);
+    g.addColorStop(0, '#9cb5d2'); g.addColorStop(1, '#cfdcec');
+    ctx.fillStyle = g; ctx.fillRect(0, ry0, v.w, ry1 - ry0);
+    ctx.fillStyle = 'rgba(52,84,128,0.45)'; ctx.fillRect(0, ry0 + 16 * k, v.w, Math.max(1, 5 * k));
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    var cell = 90, i0 = Math.floor(L.lx0 / cell), i1 = Math.ceil(L.lx1 / cell);
+    for (var i = i0; i <= i1; i++) {
+      if (hash(i, 777) < 0.4) continue;
+      ctx.fillRect(L.X(i * cell + hash(i, 778) * 60), ry0 + (24 + hash(i, 779) * 22) * k, (20 + hash(i, 780) * 50) * k, Math.max(1, 2 * k));
+    }
+    ctx.fillStyle = rgb(mixc([236, 242, 250], SKY.hor, 0.12)); ctx.fillRect(0, ry1, v.w, v.h - ry1);
+  }
+  function buildSkyline() {
+    var W = 2900, H = 1000, BASE = 880, SC = 1;
+    var c = DL.makeCanvas(W, H, SC), x = c.ctx, r = DL.RNG(2026);
+    c.ax = 0; c.ay = BASE;
+    function glassTower(bx, bw, bh, col, opts) {
+      opts = opts || {};
+      var top = BASE - bh;
+      var g = x.createLinearGradient(bx, 0, bx + bw, 0);
+      g.addColorStop(0, rgb(mixc(col, [20, 30, 50], 0.25))); g.addColorStop(0.6, rgb(col)); g.addColorStop(1, rgb(mixc(col, [255, 230, 200], 0.25)));
+      x.fillStyle = g;
+      if (opts.slope) { x.beginPath(); x.moveTo(bx, BASE); x.lineTo(bx, top + (opts.slope > 0 ? 0 : -opts.slope)); x.lineTo(bx + bw, top + (opts.slope > 0 ? opts.slope : 0)); x.lineTo(bx + bw, BASE); x.fill(); }
+      else x.fillRect(bx, top, bw, bh);
+      // floors / mullions
+      x.fillStyle = 'rgba(10,20,40,0.18)';
+      var fh = opts.floor || 12;
+      for (var fy = top + 18; fy < BASE - 4; fy += fh) x.fillRect(bx + 2, fy, bw - 4, 1.4);
+      if (opts.mull !== false) for (var fx = bx + 6; fx < bx + bw - 3; fx += opts.mull || 9) x.fillRect(fx, top + 10, 1, bh - 12);
+      // lit windows
+      x.fillStyle = 'rgba(255,214,140,0.85)';
+      for (fy = top + 22; fy < BASE - 10; fy += fh) for (fx = bx + 4; fx < bx + bw - 7; fx += 9) if (r.chance(opts.lit || 0.16)) x.fillRect(fx, fy, 6, fh * 0.5);
+      // snow on roof
+      x.fillStyle = 'rgba(255,255,255,0.9)';
+      if (!opts.slope && !opts.noSnow) x.fillRect(bx - 1, top - 3, bw + 2, 4);
+      // sky reflection streak
+      var rg = x.createLinearGradient(0, top, 0, BASE);
+      rg.addColorStop(0, 'rgba(255,240,220,0.18)'); rg.addColorStop(1, 'rgba(255,240,220,0)');
+      x.fillStyle = rg; x.fillRect(bx + bw * 0.62, top, bw * 0.12, bh);
+    }
+    function stoneBlock(bx, bw, bh, col) {
+      var top = BASE - bh;
+      x.fillStyle = rgb(col); x.fillRect(bx, top, bw, bh);
+      x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(bx, top, bw * 0.3, bh);
+      for (var fy = top + 10; fy < BASE - 8; fy += 13) for (var fx = bx + 5; fx < bx + bw - 6; fx += 10) {
+        x.fillStyle = r.chance(0.3) ? 'rgba(255,210,140,0.9)' : 'rgba(30,40,60,0.55)';
+        x.fillRect(fx, fy, 5, 7);
+      }
+      x.fillStyle = '#fff'; x.fillRect(bx - 2, top - 4, bw + 4, 5);
+    }
+    // --- far hazy back row
+    for (var bx = 700; bx < 2100; bx += r.range(30, 70)) {
+      var bh = r.range(200, 520) * (1 - Math.abs(bx - 1350) / 1200);
+      x.fillStyle = 'rgba(150,170,200,0.9)'; x.fillRect(bx, BASE - bh, r.range(40, 80), bh);
+    }
+    // --- generic downtown towers
+    var spots = [];
+    for (bx = 760; bx < 1980; bx += r.range(46, 90)) spots.push(bx);
+    spots.forEach(function (sx) {
+      var center = 1 - Math.abs(sx - 1300) / 800;
+      var hh = r.range(180, 380) * (0.6 + center * 0.7), ww = r.range(50, 95);
+      if (r.chance(0.35)) stoneBlock(sx, ww, hh * 0.7, r.pick([[176, 160, 140], [150, 138, 128], [196, 186, 170]]));
+      else glassTower(sx, ww, hh, r.pick([[86, 112, 150], [104, 132, 168], [70, 92, 124], [122, 146, 176]]), { lit: 0.2 });
+    });
+    // --- signature towers (stylised silhouettes)
+    // Bankers Hall twins with peaked "cowboy hat" roofs
+    [[830, 560], [925, 560]].forEach(function (b) {
+      glassTower(b[0], 72, b[1], [150, 130, 112], { mull: 12, noSnow: true });
+      x.fillStyle = '#6fa58f';
+      x.beginPath(); x.moveTo(b[0] - 6, BASE - b[1]); x.lineTo(b[0] + 36, BASE - b[1] - 46); x.lineTo(b[0] + 78, BASE - b[1]); x.fill();
+      x.fillStyle = '#fff'; x.beginPath(); x.moveTo(b[0] + 18, BASE - b[1] - 22); x.lineTo(b[0] + 36, BASE - b[1] - 46); x.lineTo(b[0] + 54, BASE - b[1] - 22); x.fill();
+    });
+    // Suncor Energy Centre: red granite twins with slanted crystal tops
+    glassTower(1030, 104, 690, [150, 84, 74], { slope: -70, mull: 13 });
+    glassTower(1140, 86, 520, [140, 78, 70], { slope: -56, mull: 13 });
+    x.fillStyle = 'rgba(190,225,255,0.7)';
+    x.beginPath(); x.moveTo(1030, BASE - 690 + 70); x.lineTo(1134, BASE - 690); x.lineTo(1134, BASE - 690 + 26); x.lineTo(1030, BASE - 690 + 96); x.fill();
+    // Brookfield Place: tallest, slender, stepped crown
+    glassTower(1250, 112, 840, [92, 120, 158], { mull: 7 });
+    x.fillStyle = '#5c7ea8'; x.fillRect(1266, BASE - 870, 80, 32);
+    x.fillStyle = '#fff'; x.fillRect(1264, BASE - 873, 84, 4); x.fillRect(1248, BASE - 843, 116, 4);
+    // The Bow: diagrid crescent
+    var bwx = 1385, bww = 150, bwh = 780;
+    glassTower(bwx, bww, bwh, [132, 156, 186], { mull: false, floor: 10 });
+    x.strokeStyle = 'rgba(235,242,255,0.55)'; x.lineWidth = 2.2;
+    for (var d = -bww; d < bwh + bww; d += 66) {
+      x.beginPath(); x.moveTo(bwx, BASE - d); x.lineTo(bwx + bww, BASE - d - bww * 0.9); x.stroke();
+      x.beginPath(); x.moveTo(bwx, BASE - d - bww * 0.9); x.lineTo(bwx + bww, BASE - d); x.stroke();
+    }
+    x.fillStyle = '#fff'; x.fillRect(bwx - 2, BASE - bwh - 4, bww + 4, 5);
+    x.fillStyle = rgb([60, 66, 84]); x.fillRect(bwx, BASE - bwh, bww, 10);
+    // TELUS Sky: pixel-stepped crown
+    var tsx = 1560, tsw = 96, tsh = 620;
+    glassTower(tsx, tsw, tsh, [110, 130, 160], { mull: 8, noSnow: true });
+    for (var s = 0; s < 9; s++) {
+      var off = Math.sin(s * 0.7) * 14;
+      x.fillStyle = s % 2 ? '#7c95bb' : '#6a84ab';
+      x.fillRect(tsx + off - 4, BASE - tsh - (s + 1) * 13, tsw + 8 - Math.abs(off), 13);
+      x.fillStyle = 'rgba(255,214,140,0.8)'; x.fillRect(tsx + off + 6, BASE - tsh - (s + 1) * 13 + 4, tsw - 20, 3);
+    }
+    x.fillStyle = '#fff'; x.fillRect(tsx + Math.sin(8 * 0.7) * 14 - 6, BASE - tsh - 9 * 13 - 3, tsw, 4);
+    // more mid-rise in front
+    for (bx = 1700; bx < 2000; bx += 60) glassTower(bx, 54, r.range(160, 300), [96, 118, 150], { lit: 0.25 });
+
+    // --- Calgary Tower (accurate silhouette, exaggerated height)
+    var tx = 640, T = function (h) { return BASE - h; };
+    var sg = x.createLinearGradient(tx - 26, 0, tx + 26, 0);
+    sg.addColorStop(0, '#a9a294'); sg.addColorStop(0.55, '#e4ddcf'); sg.addColorStop(1, '#c8c0b0');
+    x.fillStyle = sg;
+    x.beginPath();
+    x.moveTo(tx - 30, T(0)); x.quadraticCurveTo(tx - 15, T(260), tx - 15, T(520)); x.lineTo(tx + 15, T(520));
+    x.quadraticCurveTo(tx + 15, T(260), tx + 30, T(0)); x.fill();
+    x.fillStyle = 'rgba(80,70,60,0.25)'; x.fillRect(tx - 2, T(515), 4, 510);
+    // base podium
+    x.fillStyle = '#8f8b84'; x.fillRect(tx - 70, T(46), 140, 46);
+    x.fillStyle = 'rgba(255,214,140,0.85)'; for (var wx = tx - 62; wx < tx + 60; wx += 12) x.fillRect(wx, T(36), 7, 14);
+    // underside cone
+    x.fillStyle = '#b9b2a4'; x.beginPath(); x.moveTo(tx - 15, T(520)); x.lineTo(tx - 66, T(560)); x.lineTo(tx + 66, T(560)); x.lineTo(tx + 15, T(520)); x.fill();
+    x.fillStyle = 'rgba(0,0,0,0.15)'; x.beginPath(); x.moveTo(tx - 15, T(520)); x.lineTo(tx - 66, T(560)); x.lineTo(tx, T(560)); x.fill();
+    // observation deck glass
+    x.fillStyle = '#28354d'; x.fillRect(tx - 68, T(588), 136, 28);
+    x.fillStyle = 'rgba(255,214,140,0.9)'; for (wx = tx - 62; wx < tx + 62; wx += 9) x.fillRect(wx, T(583), 5, 18);
+    x.fillStyle = 'rgba(160,200,240,0.35)'; x.fillRect(tx + 20, T(588), 40, 28);
+    // red crown band
+    x.fillStyle = '#c8322a'; x.fillRect(tx - 70, T(604), 140, 16);
+    x.fillStyle = '#e04a3c'; x.fillRect(tx - 70, T(604), 140, 4);
+    x.fillStyle = '#d8d0c0'; x.fillRect(tx - 52, T(622), 104, 18);
+    x.fillStyle = '#3a3f4a'; x.fillRect(tx - 34, T(630), 68, 8);
+    x.fillStyle = '#fff'; x.fillRect(tx - 72, T(606), 144, 3); x.fillRect(tx - 54, T(624), 108, 3);
+    // mast + Olympic cauldron
+    x.fillStyle = '#4a4f5c'; x.fillRect(tx - 5, T(700), 10, 70);
+    x.fillStyle = '#6a707e'; x.beginPath(); x.moveTo(tx - 12, T(700)); x.lineTo(tx + 12, T(700)); x.lineTo(tx + 6, T(690)); x.lineTo(tx - 6, T(690)); x.fill();
+
+    // --- Scotiabank Saddledome (saddle roof)
+    var dx = 300;
+    x.fillStyle = '#9aa2ad'; x.fillRect(dx - 190, T(90), 380, 90);
+    x.fillStyle = 'rgba(0,0,0,0.08)'; for (wx = dx - 186; wx < dx + 186; wx += 14) x.fillRect(wx, T(88), 3, 86);
+    x.fillStyle = '#c8102e'; x.fillRect(dx - 190, T(64), 380, 12);
+    x.fillStyle = '#f2c400'; x.fillRect(dx - 190, T(52), 380, 3);
+    x.fillStyle = 'rgba(255,214,140,0.85)'; for (wx = dx - 180; wx < dx + 180; wx += 16) x.fillRect(wx, T(36), 9, 10);
+    var rg2 = x.createLinearGradient(0, T(170), 0, T(80));
+    rg2.addColorStop(0, '#e8edf3'); rg2.addColorStop(1, '#aab4c2');
+    x.fillStyle = rg2;
+    x.beginPath(); x.moveTo(dx - 215, T(165)); x.quadraticCurveTo(dx, T(40), dx + 215, T(165));
+    x.lineTo(dx + 200, T(88)); x.quadraticCurveTo(dx, T(70), dx - 200, T(88)); x.closePath(); x.fill();
+    x.strokeStyle = '#ffffff'; x.lineWidth = 4;
+    x.beginPath(); x.moveTo(dx - 215, T(165)); x.quadraticCurveTo(dx, T(40), dx + 215, T(165)); x.stroke();
+    x.strokeStyle = 'rgba(80,90,110,0.35)'; x.lineWidth = 1.5;
+    for (var k = 1; k < 10; k++) { var fx2 = dx - 205 + k * 41; x.beginPath(); x.moveTo(fx2, T(160 - Math.abs(k - 5) * 0 - (1 - Math.pow((k - 5) / 5, 2)) * 60)); x.lineTo(fx2, T(86)); x.stroke(); }
+
+    // --- residential / inner city to the west and east
+    function house(hx, hw, hh, col) {
+      x.fillStyle = col; x.fillRect(hx, T(hh), hw, hh);
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(hx - 5, T(hh)); x.lineTo(hx + hw / 2, T(hh + hw * 0.45)); x.lineTo(hx + hw + 5, T(hh)); x.fill();
+      x.fillStyle = 'rgba(255,210,140,0.9)'; x.fillRect(hx + hw * 0.3, T(hh * 0.7), hw * 0.2, hh * 0.3);
+      for (var b = 0; b < 5; b++) { x.fillStyle = BULBS[(b + (hx | 0)) % 5]; x.fillRect(hx + b * hw / 5 + 2, T(hh) + 1, 3, 3); }
+    }
+    for (bx = 2020; bx < 2860; bx += r.range(50, 80)) {
+      if (r.chance(0.25)) { glassTower(bx, 50, r.range(120, 200), [120, 130, 150], { lit: 0.3 }); continue; }
+      house(bx, r.range(36, 52), r.range(30, 46), r.pick(['#a5574a', '#5b7896', '#c7a96a', '#6f8a6b', '#d8d2c6']));
+    }
+    for (bx = 20; bx < 640; bx += r.range(40, 70)) {
+      if (Math.abs(bx - dx) < 220) continue;
+      house(bx, r.range(36, 50), r.range(28, 40), r.pick(['#a5574a', '#5b7896', '#c7a96a', '#6f8a6b']));
+    }
+    // bare street trees
+    x.strokeStyle = 'rgba(90,80,80,0.7)'; x.lineWidth = 2;
+    for (bx = 30; bx < W - 20; bx += r.range(26, 60)) {
+      var th = r.range(24, 44);
+      x.beginPath(); x.moveTo(bx, BASE); x.lineTo(bx, T(th)); x.moveTo(bx, T(th * 0.6)); x.lineTo(bx - 8, T(th)); x.moveTo(bx, T(th * 0.7)); x.lineTo(bx + 9, T(th * 1.05)); x.stroke();
+    }
+    // snowy street level
+    x.fillStyle = '#eef3fa'; x.fillRect(0, BASE - 2, W, 14);
+    // soft fade on both ends
+    x.globalCompositeOperation = 'destination-out';
+    var fg = x.createLinearGradient(0, 0, 140, 0); fg.addColorStop(0, 'rgba(0,0,0,1)'); fg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = fg; x.fillRect(0, 0, 140, H);
+    fg = x.createLinearGradient(W - 180, 0, W, 0); fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,1)');
+    x.fillStyle = fg; x.fillRect(W - 180, 0, 180, H);
+    x.globalCompositeOperation = 'source-over';
+    C.skyline = c;
+  }
+
+  /* ---------------------------------------------------------- trees & props */
+  function drawPine(x, H, seed, opts) {
+    opts = opts || {};
+    var r = DL.RNG(seed), W = H * (opts.wide || 0.4);
+    x.fillStyle = '#4a3326'; x.fillRect(-H * 0.035, -H * 0.13, H * 0.07, H * 0.14);
+    var tiers = opts.tiers || 5;
+    var dark = opts.dark || '#1d4638', light = opts.light || '#2f6a52';
+    for (var i = 0; i < tiers; i++) {
+      var k = i / tiers;
+      var by = -H * (0.08 + k * 0.74), ty = i === tiers - 1 ? -H : by - H * (0.34 - k * 0.07);
+      var tw = W * (1 - k * 0.72) * r.range(0.92, 1.08), th = by - ty;
+      var g = x.createLinearGradient(-tw, 0, tw, 0);
+      g.addColorStop(0, dark); g.addColorStop(0.55, light); g.addColorStop(1, dark);
+      x.fillStyle = g;
+      x.beginPath(); x.moveTo(0, ty);
+      x.quadraticCurveTo(-tw * 0.3, ty + th * 0.55, -tw, by);
+      var n = 4;
+      for (var j = 1; j <= n; j++) { var px = -tw + 2 * tw * j / n; x.quadraticCurveTo(px - tw / n, by + H * 0.035, px, by); }
+      x.quadraticCurveTo(tw * 0.3, ty + th * 0.55, 0, ty);
+      x.fill();
+      // snow load on the tier
+      var sg = x.createLinearGradient(-tw, 0, tw, 0);
+      sg.addColorStop(0, '#c9d8ec'); sg.addColorStop(0.6, '#ffffff'); sg.addColorStop(1, '#eef4ff');
+      x.fillStyle = sg;
+      x.beginPath(); x.moveTo(0, ty - 1);
+      x.quadraticCurveTo(-tw * 0.22, ty + th * 0.35, -tw * 0.58, ty + th * 0.62);
+      x.quadraticCurveTo(-tw * 0.4, ty + th * 0.48, -tw * 0.22, ty + th * 0.58);
+      x.quadraticCurveTo(-tw * 0.02, ty + th * 0.4, tw * 0.18, ty + th * 0.52);
+      x.quadraticCurveTo(tw * 0.34, ty + th * 0.4, tw * 0.52, ty + th * 0.54);
+      x.quadraticCurveTo(tw * 0.22, ty + th * 0.3, 0, ty - 1);
+      x.fill();
+    }
+  }
+  function drawBareTree(x, H, seed) {
+    var r = DL.RNG(seed);
+    x.lineCap = 'round';
+    function br(px, py, ang, len, w, d) {
+      var ex = px + Math.cos(ang) * len, ey = py + Math.sin(ang) * len;
+      x.strokeStyle = d < 2 ? '#d9d4cc' : '#8b8178'; x.lineWidth = w;
+      x.beginPath(); x.moveTo(px, py); x.lineTo(ex, ey); x.stroke();
+      if (d < 2) { x.strokeStyle = 'rgba(60,50,50,0.5)'; x.lineWidth = w * 0.25; x.beginPath(); x.moveTo(px - w * 0.2, py - len * 0.3); x.lineTo(px - w * 0.2, py - len * 0.34); x.stroke(); }
+      if (d >= 5 || len < 6) return;
+      var n = d < 1 ? 3 : 2;
+      for (var i = 0; i < n; i++) br(ex, ey, ang + r.range(-0.7, 0.7), len * r.range(0.6, 0.78), w * 0.68, d + 1);
+    }
+    br(0, 0, -Math.PI / 2, H * 0.34, H * 0.05, 0);
+  }
+  function buildTrees() {
+    C.pines = [];
+    var sizes = [300, 240, 340, 200, 280, 260];
+    for (var i = 0; i < sizes.length; i++) {
+      (function (H, seed) {
+        C.pines.push(sprite(H * 0.95, H * 1.08, H * 0.475, H * 1.04, 1.25, function (x) { drawPine(x, H, seed); }));
+      })(sizes[i], 100 + i);
+    }
+    C.bare = [];
+    for (i = 0; i < 3; i++) (function (H, seed) { C.bare.push(sprite(H * 0.9, H * 1.02, H * 0.45, H * 1.0, 1.25, function (x) { drawBareTree(x, H, seed); })); })(230 + i * 30, 300 + i);
+    // small dark pines for distant layers (one sprite, tinted by haze)
+    C.farPine = sprite(60, 130, 30, 128, 1, function (x) { drawPine(x, 124, 9, { dark: '#20423a', light: '#2c5848', tiers: 4 }); });
+  }
+
+  function buildProps() {
+    var S = 1.25;
+    C.house = [];
+    [['#b44a3a', '#7c2f25'], ['#3f6c8f', '#294a64'], ['#d8b464', '#a7843f'], ['#5f8a6a', '#3e5f47'], ['#e6ded0', '#b3a891']].forEach(function (col, idx) {
+      C.house.push(sprite(330, 300, 165, 280, S, function (x) {
+        var W = 230, Hh = 120;
+        // chimney
+        x.fillStyle = '#7a4a3a'; x.fillRect(50, -Hh - 110, 30, 70);
+        x.fillStyle = '#fff'; rr(x, 46, -Hh - 118, 38, 12, 6); x.fill();
+        // walls
+        x.fillStyle = col[0]; x.fillRect(-W / 2, -Hh, W, Hh);
+        x.fillStyle = 'rgba(0,0,0,0.12)'; for (var y = -Hh + 10; y < 0; y += 10) x.fillRect(-W / 2, y, W, 1.5);
+        x.fillStyle = 'rgba(0,0,0,0.18)'; x.fillRect(-W / 2, -Hh, 20, Hh);
+        // roof
+        x.fillStyle = col[1];
+        x.beginPath(); x.moveTo(-W / 2 - 18, -Hh + 4); x.lineTo(0, -Hh - 92); x.lineTo(W / 2 + 18, -Hh + 4); x.fill();
+        var sg = x.createLinearGradient(0, -Hh - 100, 0, -Hh + 10);
+        sg.addColorStop(0, '#ffffff'); sg.addColorStop(1, '#dbe6f4');
+        x.fillStyle = sg;
+        x.beginPath(); x.moveTo(-W / 2 - 22, -Hh + 2); x.lineTo(0, -Hh - 100); x.lineTo(W / 2 + 22, -Hh + 2);
+        x.quadraticCurveTo(W / 2 + 4, -Hh - 4, W / 2 - 10, -Hh + 6); x.lineTo(-W / 2 + 10, -Hh + 6); x.quadraticCurveTo(-W / 2 - 4, -Hh - 4, -W / 2 - 22, -Hh + 2); x.fill();
+        // icicles
+        x.fillStyle = 'rgba(220,240,255,0.9)';
+        for (var ix = -W / 2; ix < W / 2; ix += 14) { var L = 6 + ((ix * 7) & 7) * 1.6; x.beginPath(); x.moveTo(ix, -Hh + 6); x.lineTo(ix + 3, -Hh + 6 + L); x.lineTo(ix + 6, -Hh + 6); x.fill(); }
+        // windows
+        function win(wx, wy, ww, wh) {
+          x.fillStyle = '#fff'; x.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+          var wg = x.createLinearGradient(0, wy, 0, wy + wh); wg.addColorStop(0, '#ffe7a8'); wg.addColorStop(1, '#f4a948');
+          x.fillStyle = wg; x.fillRect(wx, wy, ww, wh);
+          x.fillStyle = '#fff'; x.fillRect(wx + ww / 2 - 1.5, wy, 3, wh); x.fillRect(wx, wy + wh / 2 - 1.5, ww, 3);
+          x.fillStyle = '#fff'; x.fillRect(wx - 6, wy + wh + 2, ww + 12, 5);
+        }
+        win(-W / 2 + 24, -Hh + 30, 46, 40); win(W / 2 - 70, -Hh + 30, 46, 40);
+        // door + wreath
+        x.fillStyle = '#5a3424'; x.fillRect(-18, -72, 36, 72);
+        x.fillStyle = '#ffd76a'; x.beginPath(); x.arc(10, -36, 3, 0, TAU); x.fill();
+        x.strokeStyle = '#2e7d4f'; x.lineWidth = 7; x.beginPath(); x.arc(0, -52, 10, 0, TAU); x.stroke();
+        x.fillStyle = '#d62828'; x.beginPath(); x.arc(0, -42, 4, 0, TAU); x.fill();
+        // attic window
+        x.fillStyle = '#ffd98a'; x.beginPath(); x.arc(0, -Hh - 34, 12, 0, TAU); x.fill();
+        x.strokeStyle = '#fff'; x.lineWidth = 3; x.stroke();
+        // string lights along eaves (baked glow)
+        for (var b = 0; b < 15; b++) {
+          var t = b / 14, lx = lerp(-W / 2 - 14, W / 2 + 14, t), ly = -Hh + 8 + Math.sin(t * Math.PI * 7) * 3;
+          var c = BULBS[(b + idx) % 5];
+          var gg = x.createRadialGradient(lx, ly, 0, lx, ly, 9); gg.addColorStop(0, c); gg.addColorStop(1, 'rgba(255,255,255,0)');
+          x.globalAlpha = 0.5; x.fillStyle = gg; x.fillRect(lx - 9, ly - 9, 18, 18); x.globalAlpha = 1;
+          x.fillStyle = c; x.beginPath(); x.arc(lx, ly, 3.2, 0, TAU); x.fill();
+        }
+        // snow drift
+        x.fillStyle = '#f4f8ff';
+        x.beginPath(); x.moveTo(-W / 2 - 30, 4); x.quadraticCurveTo(-W / 2, -26, -W / 2 + 40, -6); x.quadraticCurveTo(0, -2, W / 2 - 30, -10); x.quadraticCurveTo(W / 2 + 10, -24, W / 2 + 34, 4); x.fill();
+      }));
+    });
+    C.barn = sprite(360, 320, 180, 300, S, function (x) {
+      var W = 260, Hh = 150;
+      x.fillStyle = '#a8322a'; x.fillRect(-W / 2, -Hh, W, Hh);
+      x.fillStyle = 'rgba(0,0,0,0.14)'; for (var px = -W / 2; px < W / 2; px += 13) x.fillRect(px, -Hh, 2, Hh);
+      x.fillStyle = '#7a221d';
+      x.beginPath(); x.moveTo(-W / 2 - 14, -Hh); x.lineTo(-W / 2 + 30, -Hh - 70); x.lineTo(0, -Hh - 110); x.lineTo(W / 2 - 30, -Hh - 70); x.lineTo(W / 2 + 14, -Hh); x.fill();
+      x.fillStyle = '#ffffff';
+      x.beginPath(); x.moveTo(-W / 2 - 18, -Hh + 2); x.lineTo(-W / 2 + 28, -Hh - 74); x.lineTo(0, -Hh - 116); x.lineTo(W / 2 - 28, -Hh - 74); x.lineTo(W / 2 + 18, -Hh + 2); x.lineTo(W / 2 - 4, -Hh + 4); x.lineTo(-W / 2 + 4, -Hh + 4); x.fill();
+      x.strokeStyle = '#f2ece2'; x.lineWidth = 6;
+      x.strokeRect(-50, -100, 100, 100);
+      x.beginPath(); x.moveTo(-50, -100); x.lineTo(50, 0); x.moveTo(50, -100); x.lineTo(-50, 0); x.stroke();
+      x.fillStyle = '#ffd98a'; x.fillRect(-20, -Hh - 46, 40, 30); x.strokeRect(-20, -Hh - 46, 40, 30);
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-W / 2 - 30, 4); x.quadraticCurveTo(-W / 2, -20, -60, -6); x.lineTo(60, -6); x.quadraticCurveTo(W / 2, -22, W / 2 + 30, 4); x.fill();
+    });
+    C.hay = sprite(260, 120, 130, 110, S, function (x) {
+      [[-60, 0], [50, 0]].forEach(function (p, i) {
+        var R = 46 - i * 4;
+        var g = x.createRadialGradient(p[0] - 10, p[1] - R - 10, 4, p[0], p[1] - R, R);
+        g.addColorStop(0, '#f1d488'); g.addColorStop(1, '#b98d3a');
+        x.fillStyle = g; x.beginPath(); x.arc(p[0], p[1] - R, R, 0, TAU); x.fill();
+        x.strokeStyle = 'rgba(120,80,30,0.5)'; x.lineWidth = 2;
+        for (var k = 1; k < 4; k++) { x.beginPath(); x.arc(p[0], p[1] - R, R * k / 4, 0, TAU); x.stroke(); }
+        x.fillStyle = '#ffffff'; x.beginPath(); x.ellipse(p[0], p[1] - R * 1.75, R * 0.8, R * 0.32, 0, Math.PI, TAU); x.fill();
+      });
+    });
+    C.fence = sprite(480, 110, 0, 100, S, function (x) {
+      for (var i = 0; i < 5; i++) {
+        var px = 20 + i * 110;
+        x.fillStyle = '#6b4a33'; x.fillRect(px - 6, -86, 12, 88);
+        x.fillStyle = '#fff'; rr(x, px - 8, -92, 16, 8, 4); x.fill();
+      }
+      x.fillStyle = '#7b5a40'; x.fillRect(14, -70, 452, 8); x.fillRect(14, -38, 452, 8);
+      x.fillStyle = 'rgba(255,255,255,0.95)'; x.fillRect(14, -73, 452, 4); x.fillRect(14, -41, 452, 4);
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(0, 4); x.quadraticCurveTo(240, -24, 480, 4); x.fill();
+    });
+    C.snowman = sprite(160, 220, 80, 210, S, function (x) {
+      function ball(cy, R) {
+        var g = x.createRadialGradient(10, cy - R * 0.3, 2, 0, cy, R);
+        g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#c8d8ec');
+        x.fillStyle = g; x.beginPath(); x.arc(0, cy, R, 0, TAU); x.fill();
+      }
+      x.strokeStyle = '#5a3a26'; x.lineWidth = 4; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(-26, -100); x.lineTo(-62, -128); x.moveTo(-50, -119); x.lineTo(-58, -138); x.moveTo(26, -100); x.lineTo(64, -122); x.stroke();
+      ball(-38, 40); ball(-104, 30); ball(-152, 22);
+      x.fillStyle = '#222'; x.fillRect(-20, -182, 40, 8); x.fillRect(-14, -210, 28, 30);
+      x.fillStyle = '#c1121f'; x.fillRect(-14, -186, 28, 5);
+      x.fillStyle = '#222'; x.beginPath(); x.arc(-7, -158, 3, 0, TAU); x.arc(9, -158, 3, 0, TAU); x.fill();
+      x.fillStyle = '#ff8c1a'; x.beginPath(); x.moveTo(2, -150); x.lineTo(30, -146); x.lineTo(2, -144); x.fill();
+      x.fillStyle = '#d62828'; x.fillRect(-26, -132, 52, 9); x.fillRect(10, -128, 10, 28);
+      x.fillStyle = '#222'; for (var k = 0; k < 3; k++) { x.beginPath(); x.arc(0, -114 + k * 14, 3, 0, TAU); x.fill(); }
+    });
+    C.lamp = sprite(140, 330, 70, 320, S, function (x) {
+      var g = x.createRadialGradient(24, -262, 2, 24, -262, 60);
+      g.addColorStop(0, 'rgba(255,220,150,0.65)'); g.addColorStop(1, 'rgba(255,220,150,0)');
+      x.fillStyle = g; x.fillRect(-36, -322, 120, 120);
+      x.fillStyle = '#2d3442'; x.fillRect(-5, -270, 10, 270); x.fillRect(-12, -10, 24, 10);
+      x.beginPath(); x.moveTo(0, -270); x.quadraticCurveTo(0, -290, 24, -284); x.lineTo(24, -278); x.quadraticCurveTo(6, -282, 5, -266); x.fill();
+      x.fillStyle = '#2d3442'; x.fillRect(12, -284, 26, 10);
+      x.fillStyle = '#ffe7a8'; x.fillRect(15, -274, 20, 6);
+      // wreath banner
+      x.fillStyle = '#2e7d4f'; x.beginPath(); x.arc(0, -200, 16, 0, TAU); x.fill();
+      x.fillStyle = '#d62828'; x.beginPath(); x.arc(0, -186, 5, 0, TAU); x.fill();
+      x.fillStyle = '#fff'; x.fillRect(-7, -290, 14, 6);
+    });
+    C.rock = sprite(260, 140, 130, 130, S, function (x) {
+      x.fillStyle = '#6f7787';
+      x.beginPath(); x.moveTo(-110, 0); x.lineTo(-90, -60); x.lineTo(-40, -100); x.lineTo(20, -92); x.lineTo(70, -60); x.lineTo(110, 0); x.fill();
+      x.fillStyle = '#525a6a'; x.beginPath(); x.moveTo(-110, 0); x.lineTo(-90, -60); x.lineTo(-40, -100); x.lineTo(-20, -40); x.lineTo(-30, 0); x.fill();
+      x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(-92, -56); x.lineTo(-40, -102); x.lineTo(20, -94); x.lineTo(68, -60); x.quadraticCurveTo(30, -66, 10, -70); x.quadraticCurveTo(-30, -60, -92, -56); x.fill();
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-124, 4); x.quadraticCurveTo(0, -30, 124, 4); x.fill();
+    });
+    C.cabin = sprite(340, 300, 170, 280, S, function (x) {
+      var W = 220, Hh = 110;
+      x.fillStyle = '#6e4a2f'; x.fillRect(-W / 2, -Hh, W, Hh);
+      for (var y = -Hh + 8; y < 0; y += 15) { x.fillStyle = '#835a3a'; rr(x, -W / 2 - 6, y, W + 12, 12, 6); x.fill(); x.fillStyle = 'rgba(0,0,0,0.2)'; x.fillRect(-W / 2, y + 11, W, 2); }
+      x.fillStyle = '#ffd98a'; x.fillRect(-70, -76, 44, 36); x.fillRect(30, -76, 44, 36);
+      x.fillStyle = '#5a3a26'; x.fillRect(-49, -76, 3, 36); x.fillRect(51, -76, 3, 36);
+      x.fillStyle = '#5a3a26'; x.fillRect(-12, -70, 26, 70);
+      x.fillStyle = '#7a6a60'; x.fillRect(60, -Hh - 80, 26, 70);
+      x.fillStyle = '#4a3020'; x.beginPath(); x.moveTo(-W / 2 - 24, -Hh + 6); x.lineTo(0, -Hh - 80); x.lineTo(W / 2 + 24, -Hh + 6); x.fill();
+      x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(-W / 2 - 28, -Hh + 4); x.lineTo(0, -Hh - 88); x.lineTo(W / 2 + 28, -Hh + 4); x.quadraticCurveTo(0, -Hh - 10, -W / 2 - 28, -Hh + 4); x.fill();
+      x.fillStyle = '#fff'; rr(x, 56, -Hh - 88, 34, 10, 5); x.fill();
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-W / 2 - 30, 4); x.quadraticCurveTo(-W / 2 + 10, -26, -W / 2 + 60, -4); x.lineTo(W / 2 - 40, -4); x.quadraticCurveTo(W / 2 + 4, -20, W / 2 + 32, 4); x.fill();
+    });
+    // highway road sign blank for kilometre posts
+    C.kmPost = sprite(40, 120, 20, 116, S, function (x) {
+      x.fillStyle = '#e9eef5'; x.fillRect(-4, -100, 8, 100);
+      x.fillStyle = '#d62828'; x.fillRect(-4, -100, 8, 14);
+      x.fillStyle = '#ffd34d'; x.fillRect(-3, -84, 6, 6);
+    });
+  }
+
+  /* ================================================================ BACKGROUND */
+  Sc.drawBackground = function (ctx, v) {
+    if (!ready) Sc.init();
+    var km = Math.max(0, U.toKm(v.x)), alt = Math.max(0, v.y);
+    var sp = SKY.sp;
+    var landA = 1 - ss(CFG.CLOUD_Y * 1.25, CFG.SPACE_Y * 0.96, alt);
+    if (landA > 0.01) {
+      ctx.globalAlpha = landA;
+      var hiHaze = ss(400, CFG.CLOUD_Y * 1.2, alt);
+      // --- main Rockies range: grows as we approach
+      var prox = ss(0, 130, km);
+      var Lf = scaleLayer(layer(v, 0.016, 0.05, 0.5, 40), v, 1 + 1.0 * prox);
+      drawRange(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze });
+      plain(ctx, v, Lf, 0.3);
+      hazeBand(ctx, v, Lf, MT.far.hmax * 1.2, 0.06, lerp(0.55, 0.35, prox), 0.2);
+      // --- front ranges: small near Calgary, towering by Canmore/Banff
+      var gm = 0.5 + 2.0 * ss(4, 118, km);
+      var Lm = scaleLayer(layer(v, MID_PX, 0.09, 0.56, 10), v, gm);
+      drawRange(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox) });
+      plain(ctx, v, Lm, 0.2);
+      drawTreeline(ctx, v, Lm, 70, rgb(mixc([34, 60, 54], SKY.hor, lerp(0.45, 0.15, prox))), 3);
+      hazeBand(ctx, v, Lm, MT.mid.hmax * 1.2, 0.02, lerp(0.42, 0.18, prox) + hiHaze * 0.2, 0.12 + hiHaze * 0.2);
+      // --- Calgary skyline (east, recedes behind us as we fly west)
+      var Ls = layer(v, 0.2, 0.16, 0.56, -10);
+      drawRiver(ctx, v, Ls);
+      var sk = C.skyline, sx = Ls.X(SKY_ANCHOR);
+      if (sx < v.w && sx + sk.w * Ls.sc > 0) ctx.drawImage(sk.canvas, sx, Ls.base - sk.ay * Ls.sc, sk.w * Ls.sc, sk.h * Ls.sc);
+      hazeBand(ctx, v, Ls, 900, 0.02, 0.14 + hiHaze * 0.3, 0.08 + hiHaze * 0.3);
+      // --- foothills (rolling, grow into mountain slopes later)
+      drawHills(ctx, v, km, hiHaze);
+    }
+    ctx.globalAlpha = 1;
+    // altitude haze
+    var hz = ss(250, CFG.CLOUD_Y, alt) * 0.5 * landA;
+    if (hz > 0.01) { ctx.fillStyle = haze(hz); ctx.fillRect(0, 0, v.w, v.h); }
+    // cloud sea when above the deck
+    drawCloudSea(ctx, v, alt, sp);
+    // world clouds (behind the dog)
+    drawWorldClouds(ctx, v, false);
+  };
+
+  function hillH(lx, amp, seed) {
+    return amp * (0.55 + 0.25 * Math.sin(lx * 0.0021 + seed) + 0.14 * Math.sin(lx * 0.0057 + seed * 3) + 0.06 * Math.sin(lx * 0.013 + seed));
+  }
+  function drawHills(ctx, v, km, hiHaze) {
+    var mtn = ss(70, 125, km);
+    var defs = [
+      { px: 0.22, py: 0.28, k: 0.78, off: -40, amp: lerp(110, 300, mtn), seed: 1.3, col: [226, 234, 246], sh: [178, 196, 224], tree: 0.35, tA: lerp(0.5, 0.3, mtn), hz: 0.2 },
+      { px: 0.42, py: 0.5, k: 0.9, off: -70, amp: lerp(70, 220, mtn), seed: 4.1, col: [238, 244, 252], sh: [190, 206, 230], tree: 0.6, tA: 0.2, hz: 0.1 }
+    ];
+    for (var d = 0; d < defs.length; d++) {
+      var D = defs[d], L = layer(v, D.px, D.py, D.k, D.off);
+      if (L.Y(D.amp * 1.4) > v.h) continue;
+      var step = 10, n = Math.ceil(v.w / step) + 1;
+      var g = ctx.createLinearGradient(0, L.Y(D.amp), 0, L.base + 40 * L.sc);
+      g.addColorStop(0, rgb(D.col)); g.addColorStop(1, rgb(D.sh));
+      ctx.fillStyle = g;
+      var path = new Path2D();
+      path.moveTo(0, v.h + 2);
+      for (var i = 0; i <= n; i++) {
+        var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc;
+        path.lineTo(sx, L.Y(hillH(lx, D.amp, D.seed)));
+      }
+      path.lineTo(v.w, v.h + 2); path.closePath(); ctx.fill(path);
+      // trees / houses along the hills
+      var slot = d ? 70 : 55, i0 = Math.floor(L.lx0 / slot) - 2, i1 = Math.ceil(L.lx1 / slot) + 2;
+      var skm = function (lx) { return lx / D.px / KM; };
+      for (var j = i0; j <= i1; j++) {
+        var hv = hash(j, 900 + d), lxj = j * slot + hash(j, 910 + d) * slot * 0.8, kmj = skm(lxj);
+        var dens = kmj < 10 ? 0.25 : kmj < 60 ? 0.3 : 0.75;
+        dens = lerp(dens, 0.9, mtn) * D.tree * 1.6;
+        if (hv > dens) continue;
+        var hy = hillH(lxj, D.amp, D.seed) - 4;
+        var X = L.X(lxj), Y = L.Y(hy), k = L.sc * (d ? 0.62 : 0.42) * (0.7 + hash(j, 920 + d) * 0.6);
+        if (X < -60 || X > v.w + 60) continue;
+        if (kmj > 0.5 && kmj < 11 && hash(j, 930) < 0.35) blit(ctx, C.house[(hash(j, 940) * 5) | 0], X, Y + 4 * L.sc, k * 0.5);
+        else if (kmj < 55 && kmj > 0.5 && hash(j, 950) < 0.12) blit(ctx, C.barn, X, Y + 4 * L.sc, k * 0.45);
+        else blit(ctx, C.farPine, X, Y + 2, k * (d ? 1.8 : 1.4));
+      }
+      // atmospheric haze over the hill and its trees
+      ctx.fillStyle = haze(D.tA * 0.35 + hiHaze * 0.25 + D.hz * 0.2);
+      ctx.fill(path);
+    }
+  }
+
+  function drawCloudSea(ctx, v, alt, sp) {
+    var a = ss(CFG.CLOUD_Y * 0.9, CFG.CLOUD_Y * 1.5, alt) * (1 - ss(CFG.SPACE_Y * 0.85, CFG.SPACE_Y * 1.15, alt));
+    if (a < 0.01) return;
+    var above = alt - CFG.CLOUD_Y;
+    var top = v.h * 0.5 + above * v.z * 0.06 + v.h * 0.06;
+    if (top > v.h) return;
+    ctx.save(); ctx.globalAlpha = a;
+    var g = ctx.createLinearGradient(0, top, 0, v.h);
+    g.addColorStop(0, rgb(mixc([226, 236, 250], SKY.hor, 0.35))); g.addColorStop(1, rgb(mixc([246, 249, 255], SKY.mid, 0.12)));
+    ctx.fillStyle = g; ctx.fillRect(0, top, v.w, v.h - top);
+    var T = C.cloudRow;
+    for (var r = 0; r < 4; r++) {
+      var k = (0.18 + r * r * 0.22) * Math.sqrt(v.z * v.h / 1000) * 1.4, ry = top + (r * r * 18 + r * 10) * (v.h / 720) - T.h * k * 0.5;
+      var tw = T.w * k, ox = -(((v.x * (0.01 + r * 0.03)) * k) % tw + tw) % tw;
+      ctx.globalAlpha = a * (0.65 + r * 0.1);
+      for (var x = ox - tw; x < v.w; x += tw - 1) ctx.drawImage(T.canvas, x, ry, tw, T.h * k);
+    }
+    ctx.restore();
+  }
+
+  // world-space clouds: a broken deck around CLOUD_Y and scattered clouds below it
+  var CLOUD_CELL = 1100;
+  function cloudAt(i, band) {
+    var s = band * 97;
+    if (band === 0) { if (hash(i, 400 + s) > 0.78) return null; return { x: i * CLOUD_CELL + hash(i, 401 + s) * 500, y: CFG.CLOUD_Y + (hash(i, 402 + s) - 0.5) * 520, w: 1000 + hash(i, 403 + s) * 900, spr: (hash(i, 404 + s) * 4) | 0, front: hash(i, 405 + s) < 0.32 }; }
+    if (hash(i, 410 + s) > 0.32) return null;
+    return { x: i * CLOUD_CELL + hash(i, 411 + s) * 600, y: 1300 + hash(i, 412 + s) * 1100, w: 520 + hash(i, 413 + s) * 500, spr: (hash(i, 414 + s) * 4) | 0, front: false };
+  }
+  function drawWorldClouds(ctx, v, front) {
+    if (v.bottom > CFG.CLOUD_Y + 700 || v.top < 1100) return;
+    var i0 = Math.floor((v.left - 2000) / CLOUD_CELL), i1 = Math.ceil(v.right / CLOUD_CELL);
+    for (var band = 0; band < 2; band++) {
+      for (var i = i0; i <= i1; i++) {
+        var c = cloudAt(i, band);
+        if (!c || c.front !== front) continue;
+        var spr = C.clouds[c.spr], k = c.w / spr.w, hgt = spr.h * k;
+        if (c.y + hgt < v.bottom || c.y - hgt > v.top) continue;
+        var sx = v.sx(c.x), sy = v.sy(c.y);
+        var W = c.w * v.z, Hh = hgt * v.z;
+        if (sx > v.w || sx + W < 0) continue;
+        ctx.globalAlpha = front ? 0.6 : 0.95;
+        ctx.drawImage(spr.canvas, sx, sy - Hh * 0.7, W, Hh);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ================================================================ GROUND */
+  var ROAD_Y0 = -70, ROAD_Y1 = -122;
+  function biome(km) {
+    if (km < 11) return 'city';
+    if (km < 14) return 'cop';
+    if (km < 56) return 'ranch';
+    if (km < 95) return 'forest';
+    return 'mountain';
+  }
+  var PROP_SLOT = 430;
+  function propAt(j) {
+    var x = j * PROP_SLOT + hash(j, 501) * PROP_SLOT * 0.6;
+    if (x < 750) return null;
+    var km = x / KM, b = biome(km), r = hash(j, 502), q = hash(j, 503);
+    var p = { x: x, flip: hash(j, 504) < 0.5, s: 0.85 + hash(j, 505) * 0.35 };
+    if (b === 'city') {
+      if (r > 0.82) return null;
+      p.spr = q < 0.5 ? C.house[(hash(j, 506) * 5) | 0] : q < 0.62 ? C.lamp : q < 0.72 ? C.snowman : q < 0.85 ? C.bare[(hash(j, 507) * 3) | 0] : C.pines[(hash(j, 508) * 6) | 0];
+      if (p.spr === C.lamp || p.spr === C.snowman) p.s = 1;
+    } else if (b === 'cop' || b === 'ranch') {
+      if (r > 0.7) return null;
+      p.spr = q < 0.34 ? C.fence : q < 0.5 ? C.hay : q < 0.58 ? C.barn : q < 0.78 ? C.bare[(hash(j, 507) * 3) | 0] : C.pines[(hash(j, 508) * 6) | 0];
+      if (p.spr === C.fence) p.flip = false;
+    } else if (b === 'forest') {
+      if (r > 0.85) return null;
+      p.spr = q < 0.78 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.9 ? C.rock : q < 0.96 ? C.cabin : C.snowman;
+      p.s *= 1.1;
+    } else {
+      if (r > 0.88) return null;
+      p.spr = q < 0.7 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.86 ? C.rock : C.cabin;
+      p.s *= 1.2;
+    }
+    return p;
+  }
+  function nearHole(world, x, half) {
+    var o = world && world.objects;
+    if (!o) return false;
+    for (var i = 0; i < o.length; i++) {
+      var ob = o[i];
+      if ((ob.type === 'hole' || ob.type === 'crater' || ob.type === 'trampoline') && Math.abs(ob.x - x) < (ob.w || 300) / 2 + half) return true;
+    }
+    return false;
+  }
+
+  Sc.drawGround = function (ctx, v) {
+    var gy = v.sy(0);
+    if (gy > v.h + 5) return;
+    var z = v.z;
+    // snow field
+    var g = ctx.createLinearGradient(0, gy, 0, Math.max(gy + 1, v.h));
+    g.addColorStop(0, '#fbfdff'); g.addColorStop(0.18, '#e4eef8'); g.addColorStop(1, '#c6d6ea');
+    ctx.fillStyle = g; ctx.fillRect(0, gy, v.w, v.h - gy + 2);
+    // soft contact shadow under the horizon line
+    var sg = ctx.createLinearGradient(0, gy, 0, gy + 14 * z);
+    sg.addColorStop(0, 'rgba(150,175,210,0.35)'); sg.addColorStop(1, 'rgba(150,175,210,0)');
+    ctx.fillStyle = sg; ctx.fillRect(0, gy, v.w, 14 * z);
+
+    // ground props (behind the action line)
+    var w = v.world, j0 = Math.floor((v.left - 400) / PROP_SLOT), j1 = Math.ceil((v.right + 200) / PROP_SLOT);
+    for (var j = j0; j <= j1; j++) {
+      var p = propAt(j);
+      if (!p) continue;
+      if (nearHole(w, p.x, 160)) continue;
+      blit(ctx, p.spr, v.sx(p.x), gy + 3 * z, z * p.s, p.flip);
+    }
+
+    // snow drifts
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    var step = 700, x0 = Math.floor(v.left / step) * step;
+    ctx.beginPath();
+    for (var x = x0; x < v.right + step; x += step) {
+      var hx = x + hash(x / step | 0, 71) * 300, hw = 200 + hash(x / step | 0, 72) * 260;
+      ctx.moveTo(v.sx(hx - hw), v.sy(-26)); ctx.quadraticCurveTo(v.sx(hx), v.sy(-4), v.sx(hx + hw), v.sy(-26));
+      ctx.quadraticCurveTo(v.sx(hx), v.sy(-18), v.sx(hx - hw), v.sy(-26));
+    }
+    ctx.fill();
+
+    // the Trans-Canada highway
+    var r0 = v.sy(ROAD_Y0), r1 = v.sy(ROAD_Y1);
+    if (r0 < v.h) {
+      var rg = ctx.createLinearGradient(0, r0, 0, r1);
+      rg.addColorStop(0, '#8b97a8'); rg.addColorStop(1, '#737f92');
+      ctx.fillStyle = rg; ctx.fillRect(0, r0, v.w, r1 - r0);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(0, r0, v.w, Math.max(1, 3 * z)); ctx.fillRect(0, r1 - 3 * z, v.w, Math.max(1, 3 * z));
+      ctx.fillStyle = 'rgba(255,214,80,0.8)';
+      var dash = 160, d0 = Math.floor(v.left / dash) * dash, my = v.sy((ROAD_Y0 + ROAD_Y1) / 2) - 1.5 * z;
+      for (x = d0; x < v.right; x += dash) ctx.fillRect(v.sx(x), my, 80 * z, Math.max(1, 3 * z));
+      // slush streaks
+      ctx.fillStyle = 'rgba(230,238,248,0.35)';
+      for (x = Math.floor(v.left / 230) * 230; x < v.right; x += 230) ctx.fillRect(v.sx(x + hash(x / 230 | 0, 81) * 100), v.sy(ROAD_Y0 - 10 - hash(x / 230 | 0, 82) * 30), (60 + hash(x / 230 | 0, 83) * 120) * z, Math.max(1, 2 * z));
+      // snowbank on the near side
+      ctx.fillStyle = '#f2f7fd';
+      ctx.beginPath(); ctx.moveTo(0, r1 + 2 * z);
+      var sb = 260, s0 = Math.floor(v.left / sb) * sb;
+      for (x = s0; x < v.right + sb; x += sb) ctx.quadraticCurveTo(v.sx(x + sb / 2), r1 - (5 + hash(x / sb | 0, 91) * 8) * z, v.sx(x + sb), r1 + 2 * z);
+      ctx.lineTo(v.w, v.h); ctx.lineTo(0, v.h); ctx.closePath(); ctx.fill();
+    }
+
+    // km posts every km at the road shoulder
+    var kmU = KM, k0 = Math.max(1, Math.floor(v.left / kmU));
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (var k = k0; k * kmU < v.right + 200; k++) {
+      var mx = v.sx(k * kmU), my2 = v.sy(ROAD_Y0 + 6);
+      blit(ctx, C.kmPost, mx, my2, z);
+      if (z > 0.3) {
+        ctx.font = '800 ' + Math.round(20 * z) + 'px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(30,45,70,0.75)'; ctx.fillText(k, mx, my2 - 126 * z);
+      }
+    }
+    // snow glints
+    ctx.fillStyle = '#ffffff';
+    var gs = 170, gi0 = Math.floor(v.left / gs);
+    for (var gi = gi0; gi * gs < v.right; gi++) {
+      var tw = Math.sin(v.t * 3 + gi * 1.7);
+      if (tw < 0.6) continue;
+      var gx = v.sx(gi * gs + hash(gi, 33) * gs), gyy = v.sy(-10 - hash(gi, 34) * 50), L = (tw - 0.6) * 10 * Math.max(0.5, z);
+      ctx.fillRect(gx - L, gyy - 0.5, L * 2, 1); ctx.fillRect(gx - 0.5, gyy - L, 1, L * 2);
+    }
+    // destination signs
+    var posts = CFG.SIGNPOSTS;
+    for (var i = 0; i < posts.length; i++) {
+      var wx = U.fromKm(posts[i].km);
+      if (wx < v.left - 700 || wx > v.right + 700) continue;
+      drawSignpost(ctx, v, wx, posts[i]);
+    }
+  };
+
+  var signCache = {};
+  function signSprite(post) {
+    if (signCache[post.name]) return signCache[post.name];
+    var label = post.name.toUpperCase(), tmp = DL.makeCanvas(4, 4, 1).ctx;
+    tmp.font = '900 64px system-ui, sans-serif';
+    var tw = Math.max(320, tmp.measureText(label).width + 110), Hs = 210, top = -440;
+    var s = sprite(tw + 60, 480, (tw + 60) / 2, 460, 1.25, function (x) {
+      // posts
+      var pg = x.createLinearGradient(0, 0, 10, 0); pg.addColorStop(0, '#8e98a6'); pg.addColorStop(1, '#c9d2de');
+      x.fillStyle = pg; x.fillRect(-tw * 0.3 - 7, top + Hs - 10, 14, -top - Hs + 10); x.fillRect(tw * 0.3 - 7, top + Hs - 10, 14, -top - Hs + 10);
+      // panel
+      x.fillStyle = 'rgba(0,0,0,0.25)'; rr(x, -tw / 2 + 6, top + 8, tw, Hs, 22); x.fill();
+      var g = x.createLinearGradient(0, top, 0, top + Hs); g.addColorStop(0, '#1f8a52'); g.addColorStop(1, '#126b3d');
+      x.fillStyle = g; rr(x, -tw / 2, top, tw, Hs, 22); x.fill();
+      x.strokeStyle = '#ffffff'; x.lineWidth = 7; rr(x, -tw / 2 + 10, top + 10, tw - 20, Hs - 20, 14); x.stroke();
+      x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.font = '800 30px system-ui, sans-serif'; x.fillText('WELCOME TO', 0, top + 44);
+      x.font = '900 64px system-ui, sans-serif'; x.fillText(label, 0, top + 98);
+      // distance pill
+      var pill = post.km + ' km';
+      x.font = '900 34px system-ui, sans-serif';
+      var pw = x.measureText(pill).width + 40;
+      x.fillStyle = '#ffffff'; rr(x, -pw / 2, top + 140, pw, 46, 23); x.fill();
+      x.fillStyle = '#126b3d'; x.fillText(pill, 0, top + 164);
+      // maple leaf badge
+      x.save(); x.translate(-tw / 2 + 40, top + 44); x.scale(0.9, 0.9); mapleLeaf(x, '#e63946'); x.restore();
+      // snow on top of the panel
+      x.fillStyle = '#ffffff';
+      x.beginPath(); x.moveTo(-tw / 2 - 4, top + 14);
+      for (var i = 0; i <= 8; i++) x.quadraticCurveTo(-tw / 2 + (i - 0.5) * tw / 8, top - 16 - (i % 3) * 3, -tw / 2 + i * tw / 8, top + 4);
+      x.lineTo(tw / 2 + 4, top + 14); x.closePath(); x.fill();
+      x.fillStyle = 'rgba(190,210,235,0.9)'; x.fillRect(-tw / 2 + 8, top + 6, tw - 16, 3);
+      // base drift
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-tw / 2, 4); x.quadraticCurveTo(0, -40, tw / 2, 4); x.fill();
+    });
+    s.label = label;
+    signCache[post.name] = s;
+    return s;
+  }
+  function mapleLeaf(x, col) {
+    x.fillStyle = col;
+    x.beginPath();
+    var P = [[0, -22], [5, -12], [11, -15], [9, -4], [19, -10], [16, -2], [22, 2], [12, 6], [13, 12], [3, 9], [2, 20], [-2, 20], [-3, 9], [-13, 12], [-12, 6], [-22, 2], [-16, -2], [-19, -10], [-9, -4], [-11, -15], [-5, -12]];
+    for (var i = 0; i < P.length; i++) { if (i) x.lineTo(P[i][0], P[i][1]); else x.moveTo(P[i][0], P[i][1]); }
+    x.closePath(); x.fill();
+  }
+  Sc.mapleLeaf = mapleLeaf;
+  function drawSignpost(ctx, v, wx, post) {
+    var s = signSprite(post);
+    blit(ctx, s, v.sx(wx), v.sy(-30), v.z * 0.85);
+  }
+
+  /* ================================================================ FACTORY */
+  var FX0 = -2180, FX1 = 220, FY1 = 1600, FY0 = -20;   // cached world bounds
+  function deckAt(x) {
+    var P = DL.Ramp.pts;
+    if (x <= P[0].x) return P[0];
+    for (var i = 1; i < P.length; i++) if (P[i].x >= x) {
+      var a = P[i - 1], b = P[i], k = (x - a.x) / (b.x - a.x || 1);
+      return { x: x, y: lerp(a.y, b.y, k), angle: lerp(a.angle, b.angle, k) };
+    }
+    return P[P.length - 1];
+  }
+  function offsetLine(x, off, step) {
+    var P = DL.Ramp.pts;
+    x.beginPath();
+    for (var i = 0; i < P.length; i += step || 2) {
+      var p = P[i], nx = -Math.sin(p.angle), ny = Math.cos(p.angle);
+      var px = p.x + nx * off, py = -(p.y + ny * off);
+      if (i) x.lineTo(px, py); else x.moveTo(px, py);
+    }
+    var L = P[P.length - 1];
+    x.lineTo(L.x - Math.sin(L.angle) * off, -(L.y + Math.cos(L.angle) * off));
+  }
+  function deckBand(x, o0, o1) {
+    var P = DL.Ramp.pts, i, p;
+    x.beginPath();
+    for (i = 0; i < P.length; i += 2) { p = P[i]; x.lineTo(p.x - Math.sin(p.angle) * o1, -(p.y + Math.cos(p.angle) * o1)); }
+    p = P[P.length - 1]; x.lineTo(p.x - Math.sin(p.angle) * o1, -(p.y + Math.cos(p.angle) * o1));
+    x.lineTo(p.x - Math.sin(p.angle) * o0, -(p.y + Math.cos(p.angle) * o0));
+    for (i = P.length - 1; i >= 0; i -= 2) { p = P[i]; x.lineTo(p.x - Math.sin(p.angle) * o0, -(p.y + Math.cos(p.angle) * o0)); }
+    x.closePath();
+  }
+
+  function buildFactory() {
+    var R = DL.Ramp, F = R.factory;
+    var dpr = (DL.screen && DL.screen.dpr) || window.devicePixelRatio || 1;
+    var S = dpr >= 1.5 ? 1.25 : 1;
+    var c = DL.makeCanvas(FX1 - FX0, FY1 - FY0, S), x = c.ctx;
+    x.translate(-FX0, FY1);      // local coords = (worldX, -worldY)
+    var x0 = F.x0, x1 = F.x1, roof = F.roofY;
+    var steel = '#5d6b82', steelD = '#3f4a5e', steelL = '#8796ad';
+
+    /* ---- building */
+    // back silhouette of a second, taller bay for depth
+    x.fillStyle = '#3a4456'; x.fillRect(x0 + 60, -roof - 60, 520, 60);
+    x.fillStyle = '#fff'; x.fillRect(x0 + 56, -roof - 70, 528, 12);
+    var wg = x.createLinearGradient(0, -roof, 0, 0);
+    wg.addColorStop(0, '#46536a'); wg.addColorStop(1, '#2f3949');
+    x.fillStyle = wg; x.fillRect(x0, -roof, x1 - x0, roof);
+    // ribbed cladding
+    for (var px = x0 + 8; px < x1; px += 22) {
+      x.fillStyle = 'rgba(255,255,255,0.05)'; x.fillRect(px, -roof, 5, roof);
+      x.fillStyle = 'rgba(0,0,0,0.10)'; x.fillRect(px + 5, -roof, 2, roof);
+    }
+    for (px = x0 + 240; px < x1; px += 240) { x.fillStyle = 'rgba(0,0,0,0.25)'; x.fillRect(px, -roof, 4, roof); }
+    // plinth
+    x.fillStyle = '#7d8696'; x.fillRect(x0, -44, x1 - x0, 44);
+    x.fillStyle = 'rgba(0,0,0,0.15)'; for (px = x0; px < x1; px += 80) x.fillRect(px, -44, 2, 44);
+    // clerestory window band
+    var cg = x.createLinearGradient(0, -386, 0, -322);
+    cg.addColorStop(0, '#ffe2a6'); cg.addColorStop(1, '#f0a24a');
+    x.fillStyle = '#1e2532'; x.fillRect(x0 + 40, -392, x1 - x0 - 380, 76);
+    x.fillStyle = cg; x.fillRect(x0 + 46, -386, x1 - x0 - 392, 64);
+    x.fillStyle = 'rgba(40,40,60,0.35)';
+    for (px = x0 + 80; px < x1 - 340; px += 150) { x.fillRect(px, -350, 40, 28); x.fillRect(px + 60, -340, 24, 18); }
+    x.fillStyle = '#1e2532'; for (px = x0 + 46; px < x1 - 346; px += 46) x.fillRect(px, -386, 4, 64);
+    // loading docks
+    for (var d = 0; d < 3; d++) {
+      var dx = x0 + 70 + d * 200;
+      x.fillStyle = '#20262f'; x.fillRect(dx - 8, -210, 176, 210);
+      var dg = x.createLinearGradient(0, -200, 0, -44); dg.addColorStop(0, '#9aa5b4'); dg.addColorStop(1, '#7a8596');
+      x.fillStyle = dg; x.fillRect(dx, -200, 160, 156);
+      x.fillStyle = 'rgba(0,0,0,0.18)'; for (var ry = -196; ry < -44; ry += 12) x.fillRect(dx, ry, 160, 2);
+      x.fillStyle = '#ffe7a8'; x.fillRect(dx + 60, -226, 40, 8);
+      x.fillStyle = '#1b1f27'; x.fillRect(dx - 4, -44, 14, 30); x.fillRect(dx + 150, -44, 14, 30);
+      x.fillStyle = '#f2c400'; x.fillRect(dx - 24, -70, 12, 70); x.fillRect(dx + 172, -70, 12, 70);
+      x.fillStyle = '#20262f'; for (var st = 0; st < 4; st++) { x.fillRect(dx - 24, -66 + st * 18, 12, 6); x.fillRect(dx + 172, -66 + st * 18, 12, 6); }
+      // wreath on each door
+      x.strokeStyle = '#2e7d4f'; x.lineWidth = 12; x.beginPath(); x.arc(dx + 80, -150, 20, 0, TAU); x.stroke();
+      x.fillStyle = '#d62828'; x.beginPath(); x.moveTo(dx + 80, -130); x.lineTo(dx + 68, -112); x.lineTo(dx + 80, -120); x.lineTo(dx + 92, -112); x.fill();
+    }
+    // office windows row
+    for (px = x0 + 700; px < x1 - 380; px += 92) {
+      x.fillStyle = '#1e2532'; x.fillRect(px - 4, -164, 68, 84);
+      var og = x.createLinearGradient(0, -160, 0, -84); og.addColorStop(0, '#ffe6ae'); og.addColorStop(1, '#f2b05a');
+      x.fillStyle = og; x.fillRect(px, -160, 60, 76);
+      x.fillStyle = '#1e2532'; x.fillRect(px + 28, -160, 4, 76);
+      x.fillStyle = 'rgba(255,255,255,0.9)'; x.fillRect(px - 6, -82, 72, 6);
+    }
+    // glass entrance pavilion at the west end
+    var ex0 = x1 - 330, ex1 = x1 - 10;
+    var gg = x.createLinearGradient(0, -330, 0, -44);
+    gg.addColorStop(0, '#9cc0e4'); gg.addColorStop(0.5, '#ffd9a0'); gg.addColorStop(1, '#f3a65a');
+    x.fillStyle = '#1e2532'; x.fillRect(ex0 - 8, -338, ex1 - ex0 + 16, 296);
+    x.fillStyle = gg; x.fillRect(ex0, -330, ex1 - ex0, 286);
+    x.fillStyle = 'rgba(255,255,255,0.25)';
+    x.beginPath(); x.moveTo(ex0 + 30, -330); x.lineTo(ex0 + 110, -330); x.lineTo(ex0 + 20, -44); x.lineTo(ex0 - 60 < ex0 ? ex0 : ex0 - 60, -44); x.fill();
+    x.fillStyle = '#1e2532';
+    for (px = ex0; px <= ex1; px += 64) x.fillRect(px - 2, -330, 4, 286);
+    for (ry = -330; ry < -44; ry += 72) x.fillRect(ex0, ry - 2, ex1 - ex0, 4);
+    // interior Christmas tree visible through the glass
+    x.save(); x.translate(ex0 + 230, -48); drawPine(x, 230, 77, { dark: '#1d5a3c', light: '#2f8a58', tiers: 5 }); x.restore();
+    // canopy + door
+    x.fillStyle = '#2a3140'; x.fillRect(ex0 + 30, -132, 170, 12);
+    x.fillStyle = '#ffffff'; rr(x, ex0 + 26, -144, 178, 14, 7); x.fill();
+    x.fillStyle = '#1e2532'; x.fillRect(ex0 + 70, -120, 90, 76);
+    x.fillStyle = 'rgba(255,220,160,0.9)'; x.fillRect(ex0 + 74, -116, 40, 72); x.fillRect(ex0 + 116, -116, 40, 72);
+
+    // FALKBUILT sign: lit channel letters on a dark band
+    var sx = -930, sy = -262;
+    x.fillStyle = '#1b2029'; rr(x, sx - 380, sy - 64, 760, 128, 10); x.fill();
+    x.strokeStyle = '#55627a'; x.lineWidth = 4; rr(x, sx - 380, sy - 64, 760, 128, 10); x.stroke();
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = '900 104px system-ui, "Segoe UI", Arial, sans-serif';
+    x.save(); x.shadowColor = 'rgba(160,210,255,0.9)'; x.shadowBlur = 24;
+    x.fillStyle = '#ffffff'; x.fillText(F.name, sx, sy + 6);
+    x.restore();
+    x.fillStyle = '#ffffff'; x.fillText(F.name, sx, sy + 6);
+    // garland under the sign
+    x.strokeStyle = '#2e7d4f'; x.lineWidth = 10;
+    x.beginPath(); for (var gx2 = sx - 380; gx2 <= sx + 380; gx2 += 95) { if (gx2 === sx - 380) x.moveTo(gx2, sy + 70); else x.quadraticCurveTo(gx2 - 47, sy + 96, gx2, sy + 70); } x.stroke();
+    for (gx2 = sx - 380; gx2 <= sx + 380; gx2 += 95) { x.fillStyle = '#d62828'; x.beginPath(); x.arc(gx2, sy + 72, 9, 0, TAU); x.fill(); }
+
+    // parapet + roof snow + icicles
+    x.fillStyle = '#232a35'; x.fillRect(x0 - 12, -roof - 2, x1 - x0 + 24, 18);
+    var rsg = x.createLinearGradient(0, -roof - 16, 0, -roof);
+    rsg.addColorStop(0, '#ffffff'); rsg.addColorStop(1, '#d8e4f2');
+    x.fillStyle = rsg;
+    x.beginPath(); x.moveTo(x0 - 16, -roof);
+    for (px = x0 - 16; px <= x1 + 16; px += 60) x.quadraticCurveTo(px + 30, -roof - 18 - ((px * 13) & 7), px + 60, -roof - 10);
+    x.lineTo(x1 + 16, -roof + 2); x.lineTo(x0 - 16, -roof + 2); x.fill();
+    x.fillStyle = 'rgba(225,242,255,0.95)';
+    for (px = x0 - 6; px < x1 + 6; px += 17) {
+      var L = 8 + ((px * 7919) & 15) * 1.7;
+      x.beginPath(); x.moveTo(px, -roof + 14); x.lineTo(px + 4, -roof + 14 + L); x.lineTo(px + 8, -roof + 14); x.fill();
+    }
+    // rooftop HVAC units + vent
+    function hvac(hx, hw, hh) {
+      x.fillStyle = '#8a95a6'; x.fillRect(hx, -roof - hh, hw, hh);
+      x.fillStyle = 'rgba(0,0,0,0.25)'; for (var k = 6; k < hw - 4; k += 8) x.fillRect(hx + k, -roof - hh + 12, 3, hh - 20);
+      x.fillStyle = '#ffffff'; rr(x, hx - 4, -roof - hh - 10, hw + 8, 14, 7); x.fill();
+    }
+    hvac(x0 + 90, 120, 70); hvac(x0 + 240, 80, 50);
+    x.fillStyle = '#6d7787'; x.fillRect(x0 + 380, -roof - 110, 26, 110);
+    x.fillStyle = '#fff'; rr(x, x0 + 374, -roof - 118, 38, 12, 6); x.fill();
+    // decorated tree on the roof
+    x.save(); x.translate(x0 + 470, -roof - 10); drawPine(x, 190, 55, { dark: '#1d5a3c', light: '#2f8a58' }); x.restore();
+    x.fillStyle = '#ffd34d'; x.save(); x.translate(x0 + 470, -roof - 204); starPath(x, 5, 16, 7); x.fill(); x.restore();
+
+    /* ---- ski-jump in-run */
+    var P = R.pts, start = R.start;
+    // start tower (lattice)
+    var tx0 = start.x - 150, tx1 = start.x + 20, ttop = start.y - 20, sl;
+    x.fillStyle = 'rgba(30,36,48,0.35)'; x.fillRect(tx0 + 10, -ttop, tx1 - tx0 - 20, ttop - roof);
+    x.strokeStyle = steelD; x.lineWidth = 12;
+    x.beginPath(); x.moveTo(tx0, -roof); x.lineTo(tx0 + 14, -ttop); x.moveTo(tx1, -roof); x.lineTo(tx1 - 14, -ttop); x.stroke();
+    x.strokeStyle = steel; x.lineWidth = 5;
+    for (var ty = roof; ty < ttop - 10; ty += 100) {
+      var t0 = (ty - roof) / (ttop - roof), t1 = Math.min(1, (ty + 100 - roof) / (ttop - roof));
+      var la = tx0 + 14 * t0, ra = tx1 - 14 * t0, lb = tx0 + 14 * t1, rb = tx1 - 14 * t1;
+      x.beginPath(); x.moveTo(la, -ty); x.lineTo(rb, -Math.min(ty + 100, ttop)); x.moveTo(ra, -ty); x.lineTo(lb, -Math.min(ty + 100, ttop));
+      x.moveTo(la, -ty); x.lineTo(ra, -ty); x.stroke();
+    }
+    // stairs zigzag on the tower side
+    x.strokeStyle = '#a7b2c4'; x.lineWidth = 3;
+    x.beginPath();
+    for (ty = roof, sl = 0; ty < ttop - 60; ty += 60, sl ^= 1) { x.moveTo(tx0 - (sl ? 4 : 34), -ty); x.lineTo(tx0 - (sl ? 34 : 4), -ty - 60); }
+    x.stroke();
+    x.strokeStyle = steelD; x.lineWidth = 4; x.beginPath(); x.moveTo(tx0 - 36, -roof); x.lineTo(tx0 - 36, -ttop + 30); x.stroke();
+    // start platform & hut
+    x.fillStyle = steelD; x.fillRect(tx0 - 60, -ttop - 14, tx1 - tx0 + 70, 18);
+    x.fillStyle = '#fff'; rr(x, tx0 - 64, -ttop - 24, tx1 - tx0 + 78, 12, 6); x.fill();
+    var hx0 = tx0 - 50, hx1 = tx0 + 70, hy = ttop + 4;
+    x.fillStyle = '#c1121f'; x.fillRect(hx0, -hy - 110, hx1 - hx0, 110);
+    x.fillStyle = 'rgba(0,0,0,0.15)'; for (px = hx0; px < hx1; px += 12) x.fillRect(px, -hy - 110, 2, 110);
+    x.fillStyle = '#ffe2a6'; x.fillRect(hx0 + 18, -hy - 84, 44, 36); x.strokeStyle = '#fff'; x.lineWidth = 4; x.strokeRect(hx0 + 18, -hy - 84, 44, 36);
+    x.fillStyle = '#20262f'; x.beginPath(); x.moveTo(hx0 - 16, -hy - 106); x.lineTo((hx0 + hx1) / 2, -hy - 150); x.lineTo(hx1 + 16, -hy - 106); x.fill();
+    x.fillStyle = '#fff'; x.beginPath(); x.moveTo(hx0 - 20, -hy - 104); x.lineTo((hx0 + hx1) / 2, -hy - 156); x.lineTo(hx1 + 20, -hy - 104); x.quadraticCurveTo((hx0 + hx1) / 2, -hy - 128, hx0 - 20, -hy - 104); x.fill();
+    x.fillStyle = '#ffffff'; rr(x, hx0 + 4, -hy - 30, 100, 22, 4); x.fill();
+    x.fillStyle = '#c1121f'; x.font = '900 18px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('START', hx0 + 54, -hy - 19);
+    // flag pole (flag drawn live)
+    x.fillStyle = '#c9d2de'; x.fillRect(hx0 - 40, -hy - 280, 6, 280 - 0);
+    x.fillStyle = '#ffd34d'; x.beginPath(); x.arc(hx0 - 37, -hy - 282, 6, 0, TAU); x.fill();
+
+    // truss under the in-run: girder + columns + bracing down to the roof
+    x.lineCap = 'round';
+    x.strokeStyle = steelD; x.lineWidth = 6;
+    offsetLine(x, -58, 2); x.stroke();
+    // web zigzag between deck and girder
+    x.strokeStyle = steel; x.lineWidth = 4;
+    x.beginPath();
+    var flip = 0;
+    for (var wx = start.x + 30; wx < -10; wx += 46) {
+      var a = deckAt(wx), b = deckAt(wx + 46);
+      var na = [-Math.sin(a.angle), Math.cos(a.angle)], nb = [-Math.sin(b.angle), Math.cos(b.angle)];
+      if (flip) { x.moveTo(a.x - na[0] * 14, -(a.y - na[1] * 14)); x.lineTo(b.x - nb[0] * 58, -(b.y - nb[1] * 58)); }
+      else { x.moveTo(a.x - na[0] * 58, -(a.y - na[1] * 58)); x.lineTo(b.x - nb[0] * 14, -(b.y - nb[1] * 14)); }
+      flip ^= 1;
+    }
+    x.stroke();
+    // columns + X bracing panels
+    var cols = [];
+    for (wx = start.x + 120; wx < -40; wx += 130) cols.push(wx);
+    cols.push(-30);
+    for (var ci = 0; ci < cols.length; ci++) {
+      var cx = cols[ci], dk = deckAt(cx), topY = dk.y - 58 / Math.max(0.5, Math.cos(dk.angle));
+      x.strokeStyle = steelD; x.lineWidth = 12;
+      x.beginPath(); x.moveTo(cx, -roof - 2); x.lineTo(cx, -topY); x.stroke();
+      x.strokeStyle = steelL; x.lineWidth = 3;
+      x.beginPath(); x.moveTo(cx + 3, -roof - 2); x.lineTo(cx + 3, -topY); x.stroke();
+      x.fillStyle = steelD; x.fillRect(cx - 14, -roof - 8, 28, 8);
+      if (ci < cols.length - 1) {
+        var dk2 = deckAt(cols[ci + 1]), cx2 = cols[ci + 1], top2 = dk2.y - 58 / Math.max(0.5, Math.cos(dk2.angle));
+        var lowTop = Math.min(topY, top2);
+        x.strokeStyle = steel; x.lineWidth = 4;
+        x.beginPath();
+        for (var py = roof; py < lowTop - 20; py += 140) {
+          var py2 = Math.min(py + 140, lowTop);
+          x.moveTo(cx, -py); x.lineTo(cx2, -py2); x.moveTo(cx2, -py); x.lineTo(cx, -py2);
+          x.moveTo(cx, -py2); x.lineTo(cx2, -py2);
+        }
+        x.stroke();
+      }
+    }
+    // far guard rail (behind the deck)
+    x.strokeStyle = '#c8d0dc'; x.lineWidth = 3;
+    offsetLine(x, 56, 2); x.stroke();
+    x.strokeStyle = '#97a3b5'; x.lineWidth = 3;
+    x.beginPath();
+    for (var pi = 0; pi < P.length; pi += 9) {
+      var pp = P[pi], n0 = -Math.sin(pp.angle), n1 = Math.cos(pp.angle);
+      x.moveTo(pp.x + n0 * 12, -(pp.y + n1 * 12)); x.lineTo(pp.x + n0 * 56, -(pp.y + n1 * 56));
+    }
+    x.stroke();
+    // deck: steel box beam, wood planks edge, snow surface with ski tracks
+    deckBand(x, -16, 4); x.fillStyle = '#2b3342'; x.fill();
+    deckBand(x, -16, -10); x.fillStyle = '#4b566a'; x.fill();
+    deckBand(x, 1, 6); x.fillStyle = '#8b5a2b'; x.fill();
+    deckBand(x, 5, 14);
+    var dsg = x.createLinearGradient(0, -1200, 0, -500); dsg.addColorStop(0, '#ffffff'); dsg.addColorStop(1, '#eef5ff');
+    x.fillStyle = dsg; x.fill();
+    x.strokeStyle = 'rgba(120,150,190,0.55)'; x.lineWidth = 1.5;
+    offsetLine(x, 9, 2); x.stroke();
+    offsetLine(x, 12, 2); x.stroke();
+    // take-off table markings near the lip
+    var lip = R.lip;
+    for (var mi = 0; mi < 3; mi++) {
+      var mp = R.at(R.length - 26 - mi * 34), nn = [-Math.sin(mp.angle), Math.cos(mp.angle)];
+      x.strokeStyle = mi === 0 ? '#e63946' : '#2a6fdb'; x.lineWidth = 6;
+      x.beginPath(); x.moveTo(mp.x + nn[0] * 5, -(mp.y + nn[1] * 5)); x.lineTo(mp.x + nn[0] * 14, -(mp.y + nn[1] * 14)); x.stroke();
+    }
+    // lip post with jump marker
+    x.fillStyle = '#20262f'; x.fillRect(lip.x - 6, -lip.y + 14, 12, lip.y - roof - 14);
+    x.fillStyle = '#ffd60a'; x.fillRect(lip.x - 4, -lip.y - 70, 8, 72);
+    x.fillStyle = '#e63946';
+    x.beginPath(); x.moveTo(lip.x + 4, -lip.y - 70); x.lineTo(lip.x + 44, -lip.y - 58); x.lineTo(lip.x + 4, -lip.y - 46); x.fill();
+
+    C.factory = c;
+    C.factoryS = S;
+  }
+  function starPath(x, n, r1, r2) {
+    x.beginPath();
+    for (var i = 0; i < n * 2; i++) { var rr2 = i % 2 ? r2 : r1, a = -Math.PI / 2 + i * Math.PI / n; x.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); }
+    x.closePath();
+  }
+
+  Sc.drawFactory = function (ctx, v) {
+    if (!ready) Sc.init();
+    var R = DL.Ramp, F = R.factory;
+    if (v.right < FX0 || v.left > FX1 || v.bottom > FY1) return;
+    var z = v.z;
+    if (C.factory) {
+      var fc = C.factory;
+      var dx = v.sx(FX0), dy = v.sy(FY1), dw = fc.w * z, dh = fc.h * z;
+      // draw only the visible portion
+      var sx0 = Math.max(0, -dx / z), sy0 = Math.max(0, -dy / z);
+      var sx1 = Math.min(fc.w, (v.w - dx) / z), sy1 = Math.min(fc.h, (v.h - dy) / z);
+      if (sx1 > sx0 && sy1 > sy0) {
+        var S = C.factoryS;
+        ctx.drawImage(fc.canvas, sx0 * S, sy0 * S, (sx1 - sx0) * S, (sy1 - sy0) * S, dx + sx0 * z, dy + sy0 * z, (sx1 - sx0) * z, (sy1 - sy0) * z);
+      }
+    }
+    var t = v.t;
+    // Canada flag on the start hut
+    var fpx = R.start.x - 150 - 50 - 37, fpy = R.start.y - 20 + 4 + 270;
+    drawFlag(ctx, v, fpx, fpy, t);
+    // twinkling Christmas lights along the parapet
+    var roof = F.roofY;
+    ctx.save();
+    var bulbR = Math.max(1.6, 6 * z);
+    for (var lx = F.x0, i = 0; lx < F.x1; lx += 44, i++) {
+      var seg = (lx - F.x0) % 176 / 176, sag = Math.sin(seg * Math.PI) * 14;
+      var ph = Math.sin(t * 2.6 + i * 1.3);
+      var col = BULBS[(i + ((t * 1.5) | 0)) % 5];
+      var X = v.sx(lx), Y = v.sy(roof - 22 - sag);
+      if (X < -10 || X > v.w + 10) continue;
+      ctx.globalAlpha = 0.55 + 0.45 * ph;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, bulbR, 0, TAU); ctx.fill();
+    }
+    // lights along the ramp guard rail
+    var P = R.pts;
+    for (var k = 4, n = 0; k < P.length; k += 7, n++) {
+      var p = P[k], nx = -Math.sin(p.angle), ny = Math.cos(p.angle);
+      var X2 = v.sx(p.x + nx * 56), Y2 = v.sy(p.y + ny * 56);
+      if (X2 < -10 || X2 > v.w + 10 || Y2 < -10 || Y2 > v.h + 10) continue;
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 3 + n * 0.9);
+      ctx.fillStyle = BULBS[(n + ((t * 2) | 0)) % 5];
+      ctx.beginPath(); ctx.arc(X2, Y2, bulbR * 0.8, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // glow of the lit windows and lights (cheap additive halo)
+    ctx.globalCompositeOperation = 'lighter';
+    var gx = v.sx(-930), gy = v.sy(262), gr = 520 * z;
+    var gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+    gg.addColorStop(0, 'rgba(120,170,255,0.16)'); gg.addColorStop(1, 'rgba(120,170,255,0)');
+    ctx.fillStyle = gg; ctx.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
+    ctx.globalCompositeOperation = 'source-over';
+    // steam from the roof vent
+    var vx = v.sx(F.x0 + 393), vy = v.sy(roof + 118);
+    for (var s = 0; s < 4; s++) {
+      var ph2 = (t * 0.35 + s / 4) % 1;
+      ctx.globalAlpha = 0.45 * (1 - ph2);
+      ctx.fillStyle = '#f4f7fb';
+      ctx.beginPath(); ctx.arc(vx + ph2 * 120 * z + Math.sin(t + s) * 8 * z, vy - ph2 * 220 * z, (16 + ph2 * 50) * z, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // tree star twinkle
+    var stx = v.sx(F.x0 + 470), sty = v.sy(roof + 204);
+    var tw = 0.5 + 0.5 * Math.sin(t * 4);
+    var sgl = ctx.createRadialGradient(stx, sty, 0, stx, sty, 40 * z);
+    sgl.addColorStop(0, 'rgba(255,230,120,' + (0.5 + tw * 0.4) + ')'); sgl.addColorStop(1, 'rgba(255,230,120,0)');
+    ctx.fillStyle = sgl; ctx.fillRect(stx - 40 * z, sty - 40 * z, 80 * z, 80 * z);
+    ctx.restore();
+  };
+
+  function drawFlag(ctx, v, x, y, t) {
+    var z = v.z, W = 120, H = 60, n = 12;
+    ctx.save();
+    ctx.translate(v.sx(x), v.sy(y)); ctx.scale(z, z);
+    function wave(u) { return Math.sin(t * 6 - u * 5) * 6 * u; }
+    function col(u0, u1, c) {
+      ctx.fillStyle = c; ctx.beginPath();
+      for (var i = 0; i <= n; i++) { var u = lerp(u0, u1, i / n); ctx.lineTo(u * W, wave(u)); }
+      for (i = n; i >= 0; i--) { u = lerp(u0, u1, i / n); ctx.lineTo(u * W, H + wave(u)); }
+      ctx.closePath(); ctx.fill();
+    }
+    col(0, 0.25, '#d52b1e'); col(0.25, 0.75, '#ffffff'); col(0.75, 1, '#d52b1e');
+    ctx.save(); ctx.translate(W * 0.5, H * 0.5 + wave(0.5)); ctx.scale(0.95, 0.95); mapleLeaf(ctx, '#d52b1e'); ctx.restore();
+    // shading folds
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    for (var f = 0; f < 3; f++) { var u = 0.2 + f * 0.3 + ((t * 0.95) % 0.3); ctx.fillRect(u * W, wave(u), 6, H); }
+    ctx.restore();
+  }
+
+  /* ================================================================ FOREGROUND */
+  var flakes = [];
+  (function () {
+    for (var i = 0; i < 110; i++) {
+      var d = i < 70 ? 0 : i < 100 ? 1 : 2;
+      flakes.push({ x: Math.random(), y: Math.random(), d: d, s: [1.2, 2.4, 4.5][d] * (0.7 + Math.random() * 0.6), sp: [0.35, 0.7, 1.2][d] * (0.8 + Math.random() * 0.4), ph: Math.random() * TAU });
+    }
+  })();
+  Sc.drawForeground = function (ctx, v) {
+    var alt = Math.max(0, v.y), sp = SKY.sp;
+    // clouds in front of the dog when flying through the deck
+    drawWorldClouds(ctx, v, true);
+    // snowfall: only below the cloud deck
+    var snow = 1 - ss(CFG.CLOUD_Y * 0.7, CFG.CLOUD_Y * 1.05, alt);
+    if (snow > 0.02) {
+      var W = v.w + 40, H = v.h + 40;
+      for (var d = 0; d < 3; d++) {
+        ctx.fillStyle = d === 2 ? 'rgba(255,255,255,' + (0.35 * snow) + ')' : 'rgba(255,255,255,' + ((d ? 0.85 : 0.7) * snow) + ')';
+        ctx.beginPath();
+        for (var i = 0; i < flakes.length; i++) {
+          var f = flakes[i];
+          if (f.d !== d) continue;
+          var par = [0.12, 0.35, 0.8][d];
+          var x = ((f.x * W - v.x * v.z * par + Math.sin(v.t * 0.9 + f.ph) * 14) % W + W) % W - 20;
+          var y = ((f.y * H + v.t * 46 * f.sp + v.y * v.z * par) % H + H) % H - 20;
+          ctx.moveTo(x + f.s, y); ctx.arc(x, y, f.s, 0, TAU);
+        }
+        ctx.fill();
+      }
+    }
+    // vignette
+    var g = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.42, v.w / 2, v.h / 2, Math.max(v.w, v.h) * 0.78);
+    var va = lerp(0.22, 0.4, sp);
+    g.addColorStop(0, 'rgba(6,10,30,0)'); g.addColorStop(1, 'rgba(6,10,30,' + va + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, v.w, v.h);
+  };
+})();
