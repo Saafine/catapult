@@ -84,6 +84,7 @@
     bounce: '<svg viewBox="0 0 24 24"><path d="M2 20h20" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".6"/><path d="M3 19c1.5-9 3.5-9 5 0 1.2-6 2.8-6 4 0 1-4 2-4 3 0 .8-2.4 1.6-2.4 2.4 0" stroke="#ffc078" stroke-width="2.2" fill="none" stroke-linecap="round"/><circle cx="21" cy="17.5" r="1.8" fill="#ffc078"/></svg>',
     paw: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="5.2" ry="4.4" fill="currentColor"/><ellipse cx="5.4" cy="10.4" rx="2.2" ry="2.8" fill="currentColor"/><ellipse cx="9.4" cy="6.4" rx="2.2" ry="2.9" fill="currentColor"/><ellipse cx="14.6" cy="6.4" rx="2.2" ry="2.9" fill="currentColor"/><ellipse cx="18.6" cy="10.4" rx="2.2" ry="2.8" fill="currentColor"/></svg>',
     trophy: '<svg viewBox="0 0 24 24"><path d="M7 3h10v6a5 5 0 0 1-10 0z" fill="#ffd60a"/><path d="M7 5H3.5a3.5 3.5 0 0 0 3.8 4.4M17 5h3.5a3.5 3.5 0 0 1-3.8 4.4" stroke="#ffd60a" stroke-width="1.8" fill="none"/><rect x="10.8" y="13" width="2.4" height="4" fill="#e0b400"/><rect x="7.5" y="17" width="9" height="3.2" rx="1" fill="#e0b400"/></svg>',
+    hardhat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16.5a8.5 8.5 0 0 1 17 0z" fill="#ffd60a"/><path d="M10 8.3h4v8.2h-4z" fill="#f0b400"/><rect x="1.6" y="15.6" width="20.8" height="3.4" rx="1.6" fill="#ffc300"/><path d="M6 16a6.5 6.5 0 0 1 3-5.6" stroke="#fff6b0" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>',
     snow: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9.5 3.8 12 6l2.5-2.2M9.5 20.2 12 18l2.5 2.2M4 10.3l3.2-.3-1-3M20 13.7l-3.2.3 1 3M4 13.7l3.2.3-1 3M20 10.3l-3.2-.3 1-3"/></g></svg>'
   };
   var ENDING_ICON = { landed: '✔', splat: '✖', kaboom: '✹', timeout: '⏱' };
@@ -115,6 +116,7 @@
       hud.dogBest = DL.Storage.getDogBest(e.dogId);
       hud.toasts.length = 0; hud.timerMax = {}; hud.tutFlapUntil = -1; hud.gaugeTrail.length = 0;
       hud.beatShown = false; hud.beatFlash = 0; hud.lockFlash = 0;
+      hud.warpShow = 0; hud.warpLvl = 0; hud.warpLast = 0; hud.warpPop = 0;
       DL.Dogs.list.forEach(function (d, i) { if (d.id === e.dogId) selIndex = i; });
       try { DL.Storage.setLastDog(e.dogId); } catch (err) {}
     });
@@ -191,12 +193,17 @@
   };
 
   /* ------------------------------------------------------------ title */
-  function lightsSVG() {
+  // logo roof: snowy gable eave with a string of festive lights along it (the dogs launch off this roof)
+  function roofSVG() {
     var cols = ['#ff4d6d', '#ffd60a', '#4cc9f0', '#80ed99', '#c77dff'];
-    var s = '<svg class="lights" viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 8 Q125 58 250 14 T500 14 T750 14 T1000 8" stroke="#1b2a4a" stroke-width="3" fill="none"/>';
-    for (var i = 0; i < 24; i++) {
-      var x = 20 + i * 41.5, t = (x % 250) / 250, y = 8 + Math.sin(t * Math.PI) * 26 + 6;
-      s += '<g class="bulb" style="animation-delay:' + (-(i * 0.37) % 1.6).toFixed(2) + 's"><rect x="' + (x - 3) + '" y="' + (y - 7) + '" width="6" height="6" rx="1" fill="#2b3a5a"/><ellipse cx="' + x + '" cy="' + (y + 4) + '" rx="5" ry="7.5" fill="' + cols[i % cols.length] + '"/></g>';
+    var s = '<svg viewBox="0 0 1000 150" preserveAspectRatio="none">' +
+      '<path d="M30 132 L500 22 L970 132 L940 140 L500 46 L60 140 Z" fill="#1c3566" stroke="#0e1d3d" stroke-width="6" stroke-linejoin="round"/>' +
+      '<path d="M44 128 Q120 104 160 103 Q170 118 186 98 L500 30 L814 98 Q830 118 842 103 Q890 104 956 128 L500 20 Z" fill="#fff"/>' +
+      '<path d="M210 92 q8 18 14 0 M330 64 q7 15 12 0 M650 64 q7 15 12 0 M770 92 q8 18 14 0" fill="#fff"/>' +
+      '<path d="M60 142 Q200 164 280 117 T500 52 T720 117 T940 142" fill="none" stroke="#1b2a4a" stroke-width="3"/>';
+    for (var i = 0; i < 17; i++) {
+      var k = i / 16, x = 70 + k * 860, y = 140 - (1 - Math.abs(k - 0.5) * 2) * 88 + 10;
+      s += '<g class="bulb" style="animation-delay:' + (-(i * 0.37) % 1.6).toFixed(2) + 's"><ellipse cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" rx="7" ry="10" fill="' + cols[i % cols.length] + '"/></g>';
     }
     return s + '</svg>';
   }
@@ -206,20 +213,22 @@
     var s = el('div', 'screen title');
     s.appendChild(el('div', 'title-vignette'));
     var hero = el('div', 'hero');
-    hero.appendChild(el('div', 'lights-wrap', lightsSVG()));
     var logo = el('h1', 'logo');
-    logo.setAttribute('aria-label', 'Woof West');
-    var html = '';
-    'WOOF'.split('').forEach(function (c, i) { html += '<span class="ch w1" style="--i:' + i + '">' + c + '</span>'; });
-    html += '<span class="gap"></span>';
-    'WEST'.split('').forEach(function (c, i) { html += '<span class="ch w2" style="--i:' + (i + 4) + '">' + c + '</span>'; });
-    logo.innerHTML = html;
+    logo.setAttribute('aria-label', 'Falk Off the Roof');
+    var html = '<span class="roofline" aria-hidden="true">' + roofSVG() + '</span><span class="l1">', n = 0;
+    'FALK'.split('').forEach(function (c) { html += '<span class="ch w1" style="--i:' + (n++) + '">' + c + '</span>'; });
+    html += '</span><span class="l2">';
+    'OFF THE ROOF!'.split('').forEach(function (c) {
+      html += c === ' ' ? '<span class="gap"></span>' : '<span class="ch w2' + (c === '!' ? ' bang' : '') + '" style="--i:' + (n++) + '">' + c + '</span>';
+    });
+    logo.innerHTML = html + '</span>';
     hero.appendChild(logo);
-    hero.appendChild(el('div', 'ribbon', '<span>The Great Calgary Dog Launch</span>'));
+    hero.appendChild(el('div', 'ribbon', '<span>Calgary Dog Launch</span>'));
+    hero.appendChild(el('div', 'tagline', 'The newest Falkers on the crew are launching off the Falkbuilt factory roof. What could possibly get <b>falked up</b>?'));
     s.appendChild(hero);
 
     var how = el('div', 'howto');
-    [['1', 'PUSH', keyHint('SPACE') + ' in the gold zone'], ['2', 'JUMP', keyHint('SPACE') + ' at the ramp lip'], ['3', 'FLY', keyHint('SPACE') + ' flap &middot; ' + (touchMode ? 'tap low to stomp' : '<span class="kbd">&darr;</span> stomp')]].forEach(function (h) {
+    [['1', 'PUSH', keyHint('SPACE') + ' in the gold zone'], ['2', 'JUMP', keyHint('SPACE') + ' at the ramp lip'], ['3', 'FLY', touchMode ? keyHint('TAP') + ' flap &middot; tap low to stomp' : '<span class="kbd">SPACE</span> <span class="kbd">&uarr;</span> click: flap &middot; <span class="kbd">&darr;</span> right-click: stomp']].forEach(function (h) {
       how.appendChild(el('div', 'step', '<b class="num">' + h[0] + '</b><div><div class="st">' + h[1] + '</div><div class="sd">' + h[2] + '</div></div>'));
     });
     s.appendChild(how);
@@ -236,7 +245,7 @@
     info.appendChild(el('div', 'chip gold', '<span class="ico">' + SVG.trophy + '</span>' + (best > 0 ? 'Best <b>' + U.fmtKm(best) + '</b>' : 'No record yet')));
     info.appendChild(el('div', 'chip', '<span class="ico paw">' + SVG.paw + '</span><b>' + today + '</b>&nbsp;flight' + (today === 1 ? '' : 's') + ' today'));
     s.appendChild(info);
-    s.appendChild(el('div', 'hint', touchMode ? 'Tap PLAY to start' : '<span class="kbd">SPACE</span> start &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> pause'));
+    s.appendChild(el('div', 'hint', touchMode ? 'Tap PLAY to start' : '<span class="kbd">SPACE</span> start &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> pause &middot; a Falkbuilt crew production'));
 
     // a dog that loops across the sky
     var dc = el('canvas', 'title-dog');
@@ -254,8 +263,8 @@
   function buildSelect() {
     var s = el('div', 'screen select');
     var head = el('div', 'sel-head');
-    head.appendChild(el('h2', 'h', 'Choose your dog'));
-    head.appendChild(el('div', 'sub', 'Every pup flies a little differently'));
+    head.appendChild(el('h2', 'h', 'Pick your Falker'));
+    head.appendChild(el('div', 'sub', 'Meet the newest Falkers on the crew &mdash; every pup flies a little differently'));
     s.appendChild(head);
     var wrap = el('div', 'dog-wrap');
     var grid = el('div', 'dog-grid');
@@ -363,9 +372,27 @@
     kaboom: ['KABOOM!', 'Meteor impact crater'],
     timeout: ['STILL FLYING!', 'Out of time']
   };
+  // Falker rank (Falkbuilt employees are "Falkers") by distance, plus a crew quip per ending
+  var FALKER_RANKS = [[0, 'Falker Intern'], [12, 'Apprentice Falker'], [30, 'Journeyman Falker'], [60, 'Senior Falker'], [110, 'Falker Legend'], [182, 'Chief Falker of the Rockies']];
+  function falkerRank(dist) {
+    var km = U.toKm(dist || 0), i = 0;
+    while (i + 1 < FALKER_RANKS.length && km >= FALKER_RANKS[i + 1][0]) i++;
+    return { title: FALKER_RANKS[i][1], level: i, next: FALKER_RANKS[i + 1] || null, km: km };
+  }
+  UI.falkerRank = falkerRank;
+  var QUIPS = {
+    landed: ['Stuck the landing. Nothing got falked up today &mdash; the crew is suspicious.', 'Clean touchdown. The Falkers on the roof want that on the safety poster.', 'Smooth landing. Somebody check the dog for a hard-hat sticker.'],
+    splat: ['Ice hole 1, Falker 0. That run got thoroughly falked up.', 'Face-first, tail up. A classic Falker move.', 'Splash! Maintenance says the hole was there before the dog. Probably.'],
+    kaboom: ['That is not a landing, that is a renovation. Gloriously falked up.', 'The crater has been added to the site plan.', 'Meteor-grade arrival. The incident report needs a second page.'],
+    timeout: ['Still flying! Someone tell HR this dog is technically still on the clock.', 'Out of time, not out of altitude. Falkers never really land.']
+  };
+  function quipFor(r) {
+    var list = QUIPS[r.ending] || QUIPS.landed, h = Math.floor((r.dist || 0) * 7 + (r.presents || 0) * 13 + (r.runTime || 0) * 31);
+    return list[Math.abs(h) % list.length];
+  }
   function townTrack(dist) {
     var km = U.toKm(dist), P = CFG.SIGNPOSTS, prev = { km: 0, name: 'Falkbuilt' }, next = null;
-    for (var i = 0; i < P.length; i++) { if (P[i].km <= km) prev = P[i]; else { next = P[i]; break; } }
+    for (var i = 0; i < P.length; i++) { if (P[i].home) continue; if (P[i].km <= km) prev = P[i]; else { next = P[i]; break; } }
     return { prev: prev, next: next, km: km, k: next ? U.clamp((km - prev.km) / (next.km - prev.km), 0, 1) : 1 };
   }
   function buildResults(r) {
@@ -373,6 +400,7 @@
     var s = el('div', 'screen results');
     var card = el('div', 'card result-card end-' + r.ending);
     card.appendChild(el('div', 'snowcap'));
+    card.appendChild(el('div', 'brand-tag', 'FALK OFF THE ROOF'));
     var head = el('div', 'rc-head');
     var pc = el('canvas', 'rc-dog');
     head.appendChild(pc);
@@ -388,7 +416,10 @@
     if (r.isBest) badges.appendChild(el('div', 'newbest stamp', '&#9733; NEW BEST! &#9733;'));
     else if (r.rank) badges.appendChild(el('div', 'rankpill stamp', 'Rank <b>#' + r.rank + '</b> in your Top 10'));
     else badges.appendChild(el('div', 'rankpill muted stamp', 'Not in the Top 10 yet'));
+    var fr = falkerRank(r.dist);
+    badges.appendChild(el('div', 'falker-rank stamp lv' + fr.level, '<span class="hh">' + SVG.hardhat + '</span><span><small>Falker rank</small><b>' + fr.title + '</b></span>'));
     card.appendChild(badges);
+    card.appendChild(el('div', 'quip', '&ldquo;' + quipFor(r) + '&rdquo;'));
 
     var tt = townTrack(r.dist);
     var town = el('div', 'town-track');
@@ -479,14 +510,14 @@
     card.appendChild(el('h2', 'h', '<span class="ico big">' + SVG.trophy + '</span>Top 10 Flights'));
     var scores = DL.Storage.getScores();
     var t = el('table', 'board');
-    var thead = '<thead><tr><th class="c-rank">#</th><th>Pilot</th><th>Dog</th><th class="c-num">Distance</th><th class="c-num c-alt">Altitude</th><th class="c-end">End</th><th class="c-date">Date</th></tr></thead>';
+    var thead = '<thead><tr><th class="c-rank">#</th><th>Falker</th><th>Dog</th><th class="c-num">Distance</th><th class="c-num c-alt">Altitude</th><th class="c-end">End</th><th class="c-date">Date</th></tr></thead>';
     var body = '<tbody>';
     if (!scores.length) body += '<tr><td colspan="7" class="empty">No flights yet &mdash; go launch a dog!</td></tr>';
     scores.forEach(function (sc, i) {
       var mine = DL.Storage.lastEntryTs && sc.ts === DL.Storage.lastEntryTs;
       var dog = DL.Dogs.get(sc.dogId);
       var medal = i < 3 ? '<span class="medal m' + (i + 1) + '">' + (i + 1) + '</span>' : (i + 1);
-      body += '<tr class="' + (mine ? 'mine' : '') + '" style="--d:' + (i * 0.04).toFixed(2) + 's"><td class="c-rank">' + medal + '</td><td class="c-name">' + (sc.name ? esc(sc.name) : '<span class="anon">Pilot</span>') + '</td><td class="c-dog"><span class="dot" style="background:' + (dog.cape || '#fff') + '"></span>' + esc(sc.dogName || dog.name) + '</td><td class="c-num"><b>' + U.fmtKm(sc.dist) + '</b></td><td class="c-num c-alt">' + U.fmtAlt(sc.alt || 0) + '</td><td class="c-end"><span class="end-tag ' + esc(sc.ending || 'landed') + '" title="' + esc(sc.ending || '') + '">' + (ENDING_ICON[sc.ending] || '') + '</span></td><td class="c-date">' + fmtDate(sc.date) + '</td></tr>';
+      body += '<tr class="' + (mine ? 'mine' : '') + '" style="--d:' + (i * 0.04).toFixed(2) + 's"><td class="c-rank">' + medal + '</td><td class="c-name">' + (sc.name ? esc(sc.name) : '<span class="anon">Falker</span>') + '</td><td class="c-dog"><span class="dot" style="background:' + (dog.cape || '#fff') + '"></span>' + esc(sc.dogName || dog.name) + '</td><td class="c-num"><b>' + U.fmtKm(sc.dist) + '</b></td><td class="c-num c-alt">' + U.fmtAlt(sc.alt || 0) + '</td><td class="c-end"><span class="end-tag ' + esc(sc.ending || 'landed') + '" title="' + esc(sc.ending || '') + '">' + (ENDING_ICON[sc.ending] || '') + '</span></td><td class="c-date">' + fmtDate(sc.date) + '</td></tr>';
     });
     t.innerHTML = thead + body + '</tbody>';
     var tw = el('div', 'board-wrap'); tw.appendChild(t);
@@ -533,6 +564,7 @@
     var s = el('div', 'screen pause');
     var card = el('div', 'card pause-card');
     card.appendChild(el('div', 'snowcap'));
+    card.appendChild(el('div', 'pause-brand', 'Falk Off the Roof &middot; Calgary Dog Launch'));
     card.appendChild(el('h2', 'h', '<span class="flake">' + SVG.snow + '</span>Paused'));
     var w = G.world;
     if (w && (G.state === 'flight' || G.state === 'end')) card.appendChild(el('div', 'pause-run', esc(w.dog.name) + ' &middot; <b>' + U.fmtKm(Math.max(0, w.player.x)) + '</b> &middot; ' + U.fmtAlt(w.player.y) + ' up'));
@@ -549,7 +581,7 @@
     pauseMenu = setMenu(items, 0);
     var ctl = el('div', 'controls');
     ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> flap / jump / push</div><div>Tap while falling low: stomp</div>'
-      : '<div><span class="kbd">SPACE</span> push &middot; jump &middot; flap</div><div><span class="kbd">&darr;</span> stomp &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
+      : '<div><span class="kbd">SPACE</span> push &middot; jump</div><div>Flap: <span class="kbd">SPACE</span> / <span class="kbd">&uarr;</span> / click</div><div>Stomp: <span class="kbd">&darr;</span> / right-click &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
     card.appendChild(ctl);
     s.appendChild(card);
     s.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
@@ -605,7 +637,14 @@
     ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
     ctx.fillStyle = color || '#fff'; ctx.fillText(s, x, y);
   }
+  // HUD keep-out zones (screen rects of every HUD element drawn this frame): FX nudges world popups out of them.
+  // tag: 'top' = the top HUD strip (stats / distance / best panels, narrow chips, WARP pill) that banners sit below;
+  // 'side' = a tall vertical strip (altitude meter) that popups dodge sideways; 'toast' / 'timers' / 'bottom' others.
+  var zones = [], zoneOn = false, zoneTag = null;
+  function zone(x, y, w, h, tag) { if (zoneOn) zones.push({ x0: x, y0: y, x1: x + w, y1: y + h, tag: tag || zoneTag || 'hud' }); }
+  UI.hudZones = function () { return zones; };
   function panel(ctx, x, y, w, h, r, tint) {
+    zone(x, y, w, h);
     ctx.save();
     rr(ctx, x, y, w, h, r);
     ctx.fillStyle = tint || 'rgba(10,22,50,0.72)';
@@ -779,11 +818,15 @@
 
   UI.drawHUD = function (ctx, v, w, game) {
     var st = game.state, L = layout(v);
+    zones.length = 0; zoneOn = true;
     ctx.save();
     if (st === 'gauge') drawGauge(ctx, v, w, L);
     else if (st === 'ramp') drawRampHud(ctx, v, w, L);
     else if (st === 'flight' || st === 'end') drawFlightHud(ctx, v, w, L, st);
     ctx.restore();
+    zoneOn = false;
+    // DOM mute / pause buttons (bottom-right during the HUD)
+    if (current === 'hud') zones.push({ x0: v.w - (v.w <= 680 ? 108 : 118) - 8, y0: v.h - 14 - 48 - 8, x1: v.w, y1: v.h, tag: 'bottom' });
   };
 
   /* ---------------------------------------------------------- dog badge (gauge/ramp) */
@@ -928,10 +971,10 @@
     }
     if (!(r.cue && !r.jumped)) return;
     // ---- jump cue
-    var CUE = CFG.JUMP_CUE_TIME, PT = CFG.JUMP_PERFECT_TIME, GT = CFG.JUMP_GOOD_TIME;
+    var CUE = CFG.JUMP_CUE_TIME, PT = CFG.JUMP_PERFECT_TIME, GT = CFG.JUMP_GOOD_TIME, LT = CFG.JUMP_LATE_TIME || 0;
     var kk = U.clamp(1 - r.ttl / CUE, 0, 1);
     var x = U.clamp(v.sx(p.x) + 20 * S, 170 * S, v.w - 170 * S), y = U.clamp(v.sy(p.y) - 175 * S, 150 * S, v.h - 140 * S);
-    var zone = r.ttl <= PT ? 'perfect' : r.ttl <= GT ? 'good' : 'early';
+    var zone = r.ttl <= PT && r.ttl >= LT ? 'perfect' : r.ttl <= GT ? 'good' : 'early';
     var zc = zone === 'perfect' ? '#ffd60a' : zone === 'good' ? '#8ce99a' : '#ffffff';
     var sc = S * (1 + kk * 0.22);
     var cw = capWidth(1.15 * sc), label = 'JUMP!';
@@ -948,7 +991,7 @@
     var pressed = (t * 8 % 1) < 0.35;
     actionCap(ctx, capX, y, 1.15 * sc, t, pressed);
     // approach ring: closes onto the key cap at the perfect moment
-    var ttlC = Math.max(0, r.ttl - PT * 0.5);
+    var ttlC = Math.max(0, r.ttl - (PT + LT) * 0.5); // closes at the centre of the (narrow) PERFECT band
     var ring = 1 + 2.2 * U.clamp(ttlC / CUE, 0, 1);
     ctx.save();
     ctx.strokeStyle = zc; ctx.globalAlpha = 0.35 + 0.65 * kk; ctx.lineWidth = 4 * S;
@@ -963,7 +1006,9 @@
     rr(ctx, mx, my, mw, mh, mh / 2); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill();
     ctx.save(); rr(ctx, mx, my, mw, mh, mh / 2); ctx.clip();
     ctx.fillStyle = '#5ab869'; ctx.fillRect(gx, my, px0 - gx, mh);
-    ctx.fillStyle = '#ffd60a'; ctx.fillRect(px0, my, mx + mw - px0, mh);
+    var px1 = mx + mw * (1 - LT / CUE); // PERFECT band ends just before the lip; a late press is GOOD
+    ctx.fillStyle = '#ffd60a'; ctx.fillRect(px0, my, px1 - px0, mh);
+    ctx.fillStyle = '#5ab869'; ctx.fillRect(px1, my, mx + mw - px1, mh);
     ctx.restore();
     plain(ctx, 'EARLY', mx + 4 * S, my - 10 * S, 10 * S, '#9fb4d8', 'left', 900);
     plain(ctx, 'GOOD', (gx + px0) / 2, my - 10 * S, 10 * S, '#8ce99a', 'center', 900);
@@ -977,7 +1022,7 @@
   /* ---------------------------------------------------------- flight HUD */
   function signInfo(dist) {
     var P = CFG.SIGNPOSTS, prev = { km: 0, name: 'Falkbuilt' }, next = null, km = U.toKm(dist);
-    for (var i = 0; i < P.length; i++) { if (P[i].km <= km) prev = P[i]; else { next = P[i]; break; } }
+    for (var i = 0; i < P.length; i++) { if (P[i].home) continue; if (P[i].km <= km) prev = P[i]; else { next = P[i]; break; } }
     return { prev: prev, next: next, km: km, k: next ? U.clamp((km - prev.km) / (next.km - prev.km), 0, 1) : 1 };
   }
 
@@ -1022,6 +1067,7 @@
     hud.beatFlash = Math.max(0, hud.beatFlash - 0.012);
     var toastY;
 
+    zoneTag = 'top';
     if (!L.narrow) {
       // ---- top centre: distance + next signpost
       var cw = 330 * S, cx = v.w / 2, top = pad;
@@ -1035,6 +1081,7 @@
       statRow(ctx, 'speed', UI.fmtSpeed(speed), 'SPEED', pad + 14 * S, pad + 56 * S, S, lw);
       statRow(ctx, 'gift', String(w.stats.presents), 'GIFTS', pad + 14 * S, pad + 90 * S, S, lw, '#ffd60a');
       toastY = pad + lh + 12 * S;
+      drawWarpCallout(ctx, v, L, pad + lw + 10 * S, pad + 56 * S, 'left', t);
       // ---- top right: best / next target
       var rw = 220 * S, rh = 74 * S, rx = v.w - pad - rw;
       panel(ctx, rx, pad, rw, rh, 16 * S, ti.kind === 'beat' ? 'rgba(90,70,0,0.7)' : null);
@@ -1051,15 +1098,56 @@
       chip(ctx, 'alt', U.fmtAlt(v.player.y), pad, cy, chw, chh, S);
       chip(ctx, 'speed', UI.fmtSpeed(speed), pad + chw + 8 * S, cy, chw, chh, S);
       chip(ctx, 'gift', String(w.stats.presents), pad + (chw + 8 * S) * 2, cy, chw, chh, S, '#ffd60a');
+      drawWarpCallout(ctx, v, L, v.w / 2, cy + chh + 22 * S, 'center', t);
       toastY = v.h - 250 * S; // narrow: newest toast sits above the FLAP hint / stamina bar, older ones stack upward
       drawAltimeter(ctx, v, w, L, v.w - pad - 6 * S, cy + chh + 40 * S, v.h - 110 * S, false);
     }
+    zoneTag = null;
 
     drawToasts(ctx, v, L, toastY, t);
     var stamTop = drawStamina(ctx, v, w, L, t);
     if (st === 'flight') drawTimers(ctx, v, w, L, stamTop - 12 * S, t);
     if (st !== 'flight') return;
     drawPrompts(ctx, v, w, L, t);
+  }
+
+  // WARP n callout (speed easter egg, FX decides the level): a glowing pill next to the speed readout
+  function drawWarpCallout(ctx, v, L, x, y, align, t) {
+    var wp = DL.FX && DL.FX.warp ? DL.FX.warp() : null, lvl = wp ? wp.level : 0, S = L.S;
+    if (lvl > 0) { if (lvl > (hud.warpLvl || 0)) hud.warpPop = 1; hud.warpLvl = lvl; hud.warpShow = Math.min(1, (hud.warpShow || 0) + 0.2); }
+    else { hud.warpLvl = 0; hud.warpShow = Math.max(0, (hud.warpShow || 0) - 0.05); }
+    hud.warpPop = Math.max(0, (hud.warpPop || 0) - 0.045);
+    if (hud.warpShow <= 0.01) return;
+    var show = hud.warpLvl || hud.warpLast || 1;
+    if (lvl) hud.warpLast = lvl;
+    var red = show >= 9, label = 'WARP ' + show;
+    var h = 32 * S, fs = 17 * S;
+    ctx.font = font(fs, 900);
+    var tw = ctx.measureText(label).width, w = tw + 54 * S;
+    var x0 = align === 'center' ? x - w / 2 : x, y0 = y - h / 2;
+    var sc = 1 + 0.35 * hud.warpPop * hud.warpPop;
+    zone(x0 + w / 2 - w * sc / 2 - 4, y - h * sc / 2 - 4, w * sc + 8, h * sc + 8, 'top');
+    zoneOn = false; // the pill's own panel() call is covered by the zone above
+    ctx.save();
+    ctx.globalAlpha = hud.warpShow;
+    ctx.translate(x0 + w / 2, y); ctx.scale(sc, sc); ctx.translate(-(x0 + w / 2), -y);
+    var pulse = 0.5 + 0.5 * Math.sin(t * (red ? 14 : 6));
+    ctx.shadowColor = red ? 'rgba(255,60,60,0.9)' : 'rgba(120,190,255,0.9)'; ctx.shadowBlur = (10 + 10 * pulse) * S;
+    panel(ctx, x0, y0, w, h, h / 2, red ? 'rgba(120,10,20,0.82)' : 'rgba(14,40,96,0.82)');
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2; ctx.strokeStyle = red ? 'rgba(255,120,120,' + (0.5 + 0.5 * pulse) + ')' : 'rgba(165,216,255,' + (0.45 + 0.4 * pulse) + ')';
+    rr(ctx, x0, y0, w, h, h / 2); ctx.stroke();
+    // animated chevrons (speed)
+    for (var i = 0; i < 3; i++) {
+      var ph = ((t * 3 + i / 3) % 1), cxv = x0 + 12 * S + i * 7 * S;
+      ctx.globalAlpha = hud.warpShow * (0.35 + 0.65 * (1 - ph));
+      ctx.strokeStyle = red ? '#ffb3b3' : '#cfe6ff'; ctx.lineWidth = 2.4 * S; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(cxv, y - 6 * S); ctx.lineTo(cxv + 5 * S, y); ctx.lineTo(cxv, y + 6 * S); ctx.stroke();
+    }
+    ctx.globalAlpha = hud.warpShow;
+    plain(ctx, label, x0 + 38 * S, y + 1, fs, red ? '#ffe3e3' : '#ffffff', 'left', 900);
+    ctx.restore();
+    zoneOn = true;
   }
 
   function statRow(ctx, ic, val, lbl, x, y, S, lw, col) {
@@ -1107,7 +1195,9 @@
     if (bot - top < 80) return;
     var maxA = CFG.MILESTONES[CFG.MILESTONES.length - 1].y * 1.12;
     function ay(alt) { return bot - (bot - top) * Math.sqrt(U.clamp(alt, 0, maxA) / maxA); }
-    var tw = 8 * S;
+    var tw = 8 * S, lblW = 0;
+    if (labels) { ctx.font = font(11 * S, 800); CFG.MILESTONES.forEach(function (m) { lblW = Math.max(lblW, ctx.measureText(m.label).width + 4 * S); }); }
+    zone(x - 16 * S - lblW - 4, top - 12 * S, 16 * S + lblW + 4 + 26 * S, bot - top + 34 * S, 'side');
     var g = ctx.createLinearGradient(0, bot, 0, top);
     g.addColorStop(0, 'rgba(220,235,255,0.55)');
     g.addColorStop(Math.sqrt(CFG.CLOUD_Y / maxA), 'rgba(116,192,252,0.55)');
@@ -1149,10 +1239,13 @@
       if (L.narrow) y = y0 - (list.length - 1 - j) * (th + 8 * S);
       var x = L.narrow ? (v.w - tw2) / 2 : L.pad;
       var dx = (1 - inK) * -(tw2 + 40);
+      zone(x + Math.min(0, dx) - 4, y - 4, tw2 + 8, th + 8, 'toast');
       ctx.save();
       ctx.globalAlpha = outK;
       ctx.translate(dx, 0);
+      zoneOn = false; // recorded above (incl. the slide-in offset)
       panel(ctx, x, y, tw2, th, 14 * S, 'rgba(30,40,100,0.82)');
+      zoneOn = true;
       ctx.strokeStyle = 'rgba(255,214,10,0.8)'; ctx.lineWidth = 2; rr(ctx, x, y, tw2, th, 14 * S); ctx.stroke();
       var sp = 1 + 0.12 * Math.sin(a * 8) * Math.max(0, 1 - a);
       ctx.save(); ctx.translate(x + 26 * S, y + th / 2 + 1); ctx.scale(sp, sp); icon(ctx, 'medal', 0, 0, 28 * S); ctx.restore();
@@ -1206,7 +1299,7 @@
     if (p.boost) add('boost', p.boost.kind === 'rocket' ? 'rocket' : 'rocket', p.boost.t, '#ff922b', 'BOOST');
     else add('boost', 'rocket', 0);
     add('wings', 'wings', p.wings, '#fff3bf', 'WINGS');
-    if (p.tow) add('tow', p.tow.kind === 'ufo' ? 'ufo' : 'sleigh', p.tow.t, p.tow.kind === 'ufo' ? '#8ce99a' : '#ff6b6b', p.tow.kind === 'ufo' ? 'UFO' : 'SLEIGH');
+    if (p.tow) add('tow', p.tow.kind === 'ufo' ? 'ufo' : p.tow.kind === 'heli' ? 'updraft' : 'sleigh', p.tow.t, p.tow.kind === 'ufo' ? '#8ce99a' : p.tow.kind === 'heli' ? '#ff922b' : '#ff6b6b', p.tow.kind === 'ufo' ? 'UFO' : p.tow.kind === 'heli' ? 'CHOPPER' : 'SLEIGH');
     else add('tow', 'sleigh', 0);
     add('updraft', 'updraft', p.updraft ? 1 : 0, '#ffc078', 'CHINOOK', true);
     add('stun', 'bolt', p.stun, '#ffe066', 'ZAPPED');
@@ -1214,6 +1307,7 @@
     else { delete hud.timerMax.frozen; add('cold', 'snow', p.cold > 0.04 && !(p.heat > 0.3) && !p.meteor ? p.cold : 0, '#74c0fc', 'COLD', true); }
     if (!items.length) return;
     var r = 22 * S, x = L.pad + r + 2, y = bottom - r - 14 * S;
+    zone(L.pad - 4, y - r - 6 * S, items.length * (r * 2 + 12 * S) + 8, r * 2 + 22 * S, 'timers');
     items.forEach(function (it) {
       ctx.save();
       ctx.fillStyle = 'rgba(10,22,50,0.72)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
@@ -1256,10 +1350,11 @@
       text(ctx, 'OVERHEATING \u2014 FLAP!', px + shake, hy, 22 * S, '#ff922b', 'center', 900);
       bar(ctx, px - 90 * S, hy + 20 * S, 180 * S, 10 * S, p.heat, p.heat > 0.7 ? '#ff4d4d' : '#ff922b', 'rgba(10,22,50,0.7)');
     }
-    if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping) prompt('STOMP!', '#74c0fc', next(56 * S), 32);
+    if (p.holeRisk && (p.stomping || p.stamina >= CFG.FLAP_COST)) prompt('HOP!', '#ffa8a8', next(56 * S), 32); // hole below: SPACE hops (↓ still stomps)
+    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping) prompt('STOMP!', '#74c0fc', next(56 * S), 32);
     if (p.tow) {
-      var lbl = (p.tow.kind === 'ufo' ? 'UFO TOW ' : 'SLEIGH RIDE ') + Math.max(0, p.tow.t).toFixed(1) + 's';
-      text(ctx, lbl, px, next(30 * S), 17 * S, p.tow.kind === 'ufo' ? '#8ce99a' : '#ffc9c9', 'center', 900);
+      var lbl = (p.tow.kind === 'ufo' ? 'UFO TOW ' : p.tow.kind === 'heli' ? 'CHOPPER RIDE ' : 'SLEIGH RIDE ') + Math.max(0, p.tow.t).toFixed(1) + 's';
+      text(ctx, lbl, px, next(30 * S), 17 * S, p.tow.kind === 'ufo' ? '#8ce99a' : p.tow.kind === 'heli' ? '#ffc078' : '#ffc9c9', 'center', 900);
     }
     if (hud.tutFlapUntil > 0 && w.runTime < hud.tutFlapUntil && w.stats.flaps === 0 && !p.frozen) {
       var a = U.clamp((hud.tutFlapUntil - w.runTime) / 0.4, 0, 1);
@@ -1270,7 +1365,7 @@
       var bx = v.w / 2, by = v.h - (L.narrow ? 140 : 96) * S + Math.sin(t * 6) * 4 * S;
       actionCap(ctx, bx - tot2 / 2 + cw2 / 2, by, sc2, t, Math.sin(t * 8) > 0);
       text(ctx, lbl2, bx - tot2 / 2 + cw2 + 14 * S, by + 3 * S, 30 * S, '#fff', 'left', 900);
-      text(ctx, touchMode ? 'tap to flap · uses stamina' : 'flap to climb · ↓ to stomp', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
+      text(ctx, touchMode ? 'tap to flap · uses stamina' : 'flap: SPACE / ↑ / click  ·  stomp: ↓ / right-click', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
       ctx.restore();
     }
   }

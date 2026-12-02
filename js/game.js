@@ -209,15 +209,18 @@
     var pressed = Input.consume('action');
     if (w.debugJump && r.cue && !r.jumped) {
       var q = w.debugJump;
-      if ((q === 'perfect' && r.ttl < CFG.JUMP_PERFECT_TIME * 0.6) ||
+      if ((q === 'perfect' && r.ttl < G.jumpPerfectMid()) ||
           (q === 'good' && r.ttl < CFG.JUMP_GOOD_TIME * 0.7) ||
           (q === 'early' && r.ttl < CFG.JUMP_CUE_TIME * 0.95)) pressed = true;
       if (q === 'missed') pressed = false;
     }
     if (pressed && r.cue && !r.jumped) {
-      var quality = r.ttl <= CFG.JUMP_PERFECT_TIME ? 'perfect' : r.ttl <= CFG.JUMP_GOOD_TIME ? 'good' : 'early';
+      // PERFECT is a narrow band just before the lip (~80 ms real); a hair later is a forgiving
+      // late GOOD rather than a miss; before JUMP_GOOD_TIME it's EARLY
+      var LATE = CFG.JUMP_LATE_TIME || 0;
+      var quality = r.ttl > CFG.JUMP_GOOD_TIME ? 'early' : (r.ttl <= CFG.JUMP_PERFECT_TIME && r.ttl >= LATE) ? 'perfect' : 'good';
       placeOnRamp(r.s);
-      doJump(quality, a);
+      doJump(quality, a, quality === 'good' && r.ttl < LATE);
       return;
     }
     if (r.s >= L) {
@@ -239,7 +242,7 @@
     setState('flight');
   }
 
-  function doJump(quality, a) {
+  function doJump(quality, a, late) {
     var w = G.world, p = w.player, r = w.ramp, dog = w.dog.stats, sl = w.sled;
     var speed = r.v * CFG.JUMP_MULT[quality];
     var nx = -Math.sin(a.angle), ny = Math.cos(a.angle);
@@ -249,10 +252,12 @@
     p.y += 10;
     sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
     takeoffCommon(quality);
-    E.emit('jump', { quality: quality, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
+    E.emit('jump', { quality: quality, late: !!late, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
     if (quality === 'perfect') E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
-    E.emit('takeoff', { quality: quality, x: p.x, y: p.y, vx: p.vx, vy: p.vy });
+    E.emit('takeoff', { quality: quality, late: !!late, x: p.x, y: p.y, vx: p.vx, vy: p.vy });
   }
+  /** ttl (game s) at the centre of the PERFECT band (autopilot / debug jumps aim here). */
+  G.jumpPerfectMid = function () { return (CFG.JUMP_PERFECT_TIME + (CFG.JUMP_LATE_TIME || 0)) / 2; };
 
   function doMissed() {
     var w = G.world, p = w.player, r = w.ramp, sl = w.sled;
@@ -296,6 +301,65 @@
     return true;
   }
   G.stomp = stomp;
+
+  // ---- hole safety (SPLAT fix). Predicted touchdown x falling from p.y with vertical speed vy.
+  function touchdownX(p, vy, g) {
+    var t = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * Math.max(0, p.y)))) / Math.max(1, g);
+    return p.x + p.vx * t;
+  }
+  /** Hole checks for the landing path. A STOMP that touches down on solid ground, even just short of
+   *  a hole, is allowed: its big bounce (>= ~1000 u/s up) carries the dog over or gives the player a
+   *  whole bounce to react (HOP! cue on the way down). So the stomp check only flags a hole the stomp
+   *  itself would land in (measured: also blocking stomps whose bounce *might* come down in a hole
+   *  raised autopilot SPLATs 9% -> 24%, flaps are much weaker than stomp bounces). The plain fall
+   *  (normal bounce / slide) is checked more cautiously: touching down just before a hole slides you in.
+   *  Returns { stomp: hole|null, fall: hole|null }. */
+  function holeCheck(w, p) {
+    var out = { stomp: null, fall: null };
+    var list = w.objects;
+    if (!list || !list.length || p.onGround) return out;
+    var dog = w.dog.stats;
+    var g = CFG.GRAVITY * gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
+    var xs = touchdownX(p, Math.min(p.vy, CFG.STOMP_VY), g), xb = touchdownX(p, p.vy, g);
+    var before = 70 + 0.1 * Math.max(0, p.vx), after = 40;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o.type !== 'hole') continue;
+      var h0 = o.x - o.w / 2, h1 = o.x + o.w / 2;
+      if (h1 + after < p.x) continue;
+      var over = p.x > h0 - 20 && p.x < h1;
+      if (!out.stomp && (over || (xs > h0 - 12 && xs < h1 + after))) out.stomp = o;
+      if (!out.fall && (over || (xb > h0 - before && xb < h1 + after))) out.fall = o;
+    }
+    return out;
+  }
+  /** Sliding on the ground: the hole the slide reaches within ~0.7 s, else null. */
+  function holeAheadOnGround(w, p) {
+    var list = w.objects || [], reach = 60 + p.vx * 0.7;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o.type === 'hole' && o.x + o.w / 2 > p.x && o.x - o.w / 2 - p.x < reach) return o;
+    }
+    return null;
+  }
+  /** The hole a stomp (or the current fall) would come down in, else null (debug/tests). */
+  function holeInPath(w, p) { var h = holeCheck(w, p); return h.stomp || h.fall; }
+  G.holeInPath = function () { var w = G.world; return w && w.player ? holeInPath(w, w.player) : null; };
+
+  /** A flap during a stomp over (or just before) a hole: cancel the stomp with a small hop. Always
+   *  works (it's a rescue): costs up to half a flap of stamina, whatever is left. */
+  function stompRescue(hole) {
+    var w = G.world, p = w.player, dog = w.dog.stats;
+    p.stomping = false;
+    p.stamina -= Math.min(p.stamina, CFG.FLAP_COST * 0.5 * dog.flapCost);
+    p.vy = CFG.HOP_VY * dog.flap;
+    p.vx = Math.max(p.vx + CFG.FLAP_VX, 260);   // enough carry to clear the hole
+    p.flapCd = CFG.FLAP_COOLDOWN; p.flapT = 0; p.fallT = 0;
+    w.stats.flaps++;
+    E.emit('stompCancel', { x: p.x, y: p.y, hole: hole });
+    E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: p.wings > 0, hop: true });
+  }
+  G.stompRescue = function () { var w = G.world; if (w && w.player.stomping) stompRescue(holeInPath(w, w.player)); };
 
   function crash(kind) {
     var w = G.world, p = w.player;
@@ -355,17 +419,30 @@
     p.squash = Math.max(0, p.squash - dt * 4);
     if (p.tumble > 0) { p.tumble -= dt; p.spin *= Math.exp(-1.2 * dt); }
     if (p.frozen > 0) { p.frozen -= dt; if (p.frozen <= 0) thaw(true); }
+    else if (p.frozen < 0) p.frozen = 0; // never leave a negative freeze behind (it disabled the stomp zone + hole checks)
 
     // ---- input
-    var act = Input.consume('action'), dn = Input.consume('down');
+    // action = SPACE / ↑ / W / left click / tap; 'up' marks ↑/W (pure flap, never auto-stomp);
+    // down = ↓ / S / right click (explicit stomp, allowed anywhere, holes included)
+    var act = Input.consume('action'), dn = Input.consume('down'), upKey = Input.consume('up');
     p.inStompZone = !p.onGround && p.y < CFG.STOMP_ZONE && p.vy < -250 && !p.meteor && !p.frozen && !p.tow;
+    // hole check whenever the dog is coming down low (also slow, low bounces that aren't in the stomp zone)
+    var low = p.inStompZone || p.stomping || (!p.onGround && p.y < CFG.STOMP_ZONE && p.vy < 0 && !p.frozen);
+    var hc = low && !p.meteor && !p.tow ? holeCheck(w, p) : null;
+    // p.holeRisk (HUD "HOP!", autopilot): SPACE here should hop/flap rather than stomp, or the fall needs help
+    var hole = hc ? (p.stomping ? hc.stomp : (hc.fall || (p.inStompZone ? hc.stomp : null))) : null;
+    // sliding along the ground toward a hole: SPACE hops (flap) out of it
+    if (p.onGround && !p.meteor && !p.tow && p.vx > 40) hole = holeAheadOnGround(w, p);
+    p.holeRisk = !!hole;
     if (!p.meteor && !p.tow) {
       if (p.frozen > 0) {
-        if (act || dn) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); }
+        if (act || dn) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); if (p.frozen <= 0) thaw(true); } // mashed free: shatter
       } else if (dn && !p.onGround) {
         stomp();
       } else if (act) {
-        if (p.inStompZone) stomp(); else flap();
+        if (p.stomping && hole) stompRescue(hole);                 // flap cancels a stomp heading into a hole
+        else if (p.inStompZone && !upKey && !(hc && hc.stomp)) stomp(); // SPACE near the ground = stomp, unless it would land in a hole
+        else flap();
       }
     }
 
@@ -657,13 +734,13 @@
 
     switch (G.state) {
       case 'title': case 'select': case 'results': case 'boot':
-        Input.consume('action'); Input.consume('down');
+        Input.consume('action'); Input.consume('down'); Input.consume('up');
         break;
       case 'gauge': stepGauge(dt); break;
       case 'ramp': stepRamp(dt); break;
       case 'flight': stepFlight(dt); break;
       case 'end':
-        Input.consume('action'); Input.consume('down');
+        Input.consume('action'); Input.consume('down'); Input.consume('up');
         if (DL.Objects && DL.Objects.update) DL.Objects.update(dt, w);
         break;
     }

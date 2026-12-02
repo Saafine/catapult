@@ -77,7 +77,7 @@
     ready = true;
     buildStars(); buildEarth(); buildMoon(); buildClouds();
     buildTrees(); buildProps(); buildSkyline(); buildCloudRow();
-    try { buildFactory(); } catch (e) { console.error('[scenery] factory cache', e); C.factory = null; }
+    try { buildFactory(); } catch (e) { console.error('[scenery] factory cache', e); C.factoryTiles = null; }
   };
 
   /* ================================================================ SKY */
@@ -1240,8 +1240,9 @@
       x.font = '800 30px system-ui, sans-serif'; x.fillText('WELCOME TO', 0, top + 44);
       x.font = '900 64px system-ui, sans-serif'; x.fillText(label, 0, top + 98);
       // distance pill
-      var pill = post.km + ' km';
-      x.font = '900 34px system-ui, sans-serif';
+      // the home sign gets a tagline instead (a distance makes no sense where you start)
+      var pill = post.home ? 'HOME OF THE FALKERS' : post.km + ' km';
+      x.font = post.home ? '900 26px system-ui, sans-serif' : '900 34px system-ui, sans-serif';
       var pw = x.measureText(pill).width + 40;
       x.fillStyle = '#ffffff'; rr(x, -pw / 2, top + 140, pw, 46, 23); x.fill();
       x.fillStyle = '#126b3d'; x.fillText(pill, 0, top + 164);
@@ -1259,6 +1260,17 @@
     s.label = label;
     signCache[post.name] = s;
     return s;
+  }
+  // white Stetson (Calgary's hat), centred on the origin, ~100u wide
+  function stetson(x, col, band) {
+    x.fillStyle = col;
+    x.beginPath();
+    x.moveTo(-50, 6); x.quadraticCurveTo(-46, -8, -30, 2); x.quadraticCurveTo(0, 12, 30, 2); x.quadraticCurveTo(46, -8, 50, 6);
+    x.quadraticCurveTo(40, 22, 0, 22); x.quadraticCurveTo(-40, 22, -50, 6); x.closePath(); x.fill();
+    x.beginPath();
+    x.moveTo(-26, 6); x.quadraticCurveTo(-30, -24, -16, -30); x.quadraticCurveTo(-6, -24, 0, -30); x.quadraticCurveTo(6, -24, 16, -30);
+    x.quadraticCurveTo(30, -24, 26, 6); x.quadraticCurveTo(0, 12, -26, 6); x.closePath(); x.fill();
+    x.fillStyle = band; x.beginPath(); x.moveTo(-27, -2); x.quadraticCurveTo(0, 5, 27, -2); x.lineTo(26, 5); x.quadraticCurveTo(0, 12, -26, 5); x.closePath(); x.fill();
   }
   function mapleLeaf(x, col) {
     x.fillStyle = col;
@@ -1529,10 +1541,295 @@
     x.fillStyle = '#ffd60a'; x.fillRect(lip.x - 4, -lip.y - 70, 8, 72);
     x.fillStyle = '#e63946';
     x.beginPath(); x.moveTo(lip.x + 4, -lip.y - 70); x.lineTo(lip.x + 44, -lip.y - 58); x.lineTo(lip.x + 4, -lip.y - 46); x.fill();
+    drawFalkerProps(x, roof, start);
 
-    C.factory = c;
     C.factoryS = S;
+    C.factoryTiles = tileCanvas(c, S);
+    c.canvas.width = c.canvas.height = 1;     // release the big backing store
   }
+  // Split a big cached canvas into small tiles. One ~3000x2000 px canvas costs 11-40 ms per draw on HiDPI
+  // (too big to stay GPU-resident, so it is re-uploaded every frame); 512 px tiles stay resident, off-screen
+  // tiles are skipped and fully transparent ones are dropped. Each tile carries a 1 px bleed from its
+  // neighbours so bilinear sampling at the seams never pulls in transparent pixels.
+  var TILE_PX = 512;
+  function tileCanvas(c, S) {
+    var src = c.canvas, W = src.width, H = src.height, tiles = [], sx = src.getContext('2d');
+    for (var ty = 0; ty < H; ty += TILE_PX) for (var tx = 0; tx < W; tx += TILE_PX) {
+      var tw = Math.min(TILE_PX, W - tx), th = Math.min(TILE_PX, H - ty), empty = true;
+      try {
+        var d = sx.getImageData(tx, ty, tw, th).data;
+        for (var i = 3; i < d.length; i += 4) if (d[i]) { empty = false; break; }
+      } catch (e) { empty = false; }
+      if (empty) continue;
+      var cv = document.createElement('canvas');
+      cv.width = tw + 2; cv.height = th + 2;
+      cv.getContext('2d').drawImage(src, tx - 1, ty - 1, tw + 2, th + 2, 0, 0, tw + 2, th + 2);
+      tiles.push({ c: cv, px: tw, py: th, x: tx / S, y: ty / S, x1: (tx + tw) / S, y1: (ty + th) / S });
+    }
+    return tiles;
+  }
+  /* ---------------------------------------------------------- Falker props (baked into the factory cache) */
+  // A hand-painted plywood safety board on the roof and a FALKERS ONLY plate on the start tower.
+  // Local coords = (worldX, -worldY).
+  var BOARD = { cx: -684, w: 150, y0: 24, y1: 124 };   // y above the roof
+  var HAND_FONT = '"Comic Sans MS", "Chalkboard SE", "Marker Felt", "Trebuchet MS", system-ui, sans-serif';
+  function handText(x, str, px, py, size, col, rot) {
+    x.save(); x.translate(px, py); x.rotate(rot || 0);
+    x.font = '900 ' + size + 'px ' + HAND_FONT;
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = col; x.fillText(str, 0, 0);
+    x.restore();
+  }
+  function fitFont(x, str, weight, size, maxW, fam) {
+    x.font = weight + ' ' + size + 'px ' + fam;
+    var w = x.measureText(str).width;
+    if (w > maxW) { size = Math.floor(size * maxW / w); x.font = weight + ' ' + size + 'px ' + fam; }
+    return size;
+  }
+  function drawFalkerProps(x, roof, start) {
+    var B = BOARD, l = B.cx - B.w / 2, r = B.cx + B.w / 2, top = -(roof + B.y1), bot = -(roof + B.y0);
+    // 2x4 legs + a sandbag
+    x.fillStyle = '#8a6239';
+    x.fillRect(l + 18, bot - 6, 9, B.y0 + 4); x.fillRect(r - 27, bot - 6, 9, B.y0 + 4);
+    x.fillStyle = 'rgba(0,0,0,0.25)'; x.fillRect(l + 24, bot - 6, 3, B.y0 + 4); x.fillRect(r - 21, bot - 6, 3, B.y0 + 4);
+    x.fillStyle = '#a88a5a'; rr(x, r - 44, -roof - 22, 36, 15, 7); x.fill();
+    x.strokeStyle = 'rgba(60,40,20,0.5)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(r - 26, -roof - 21); x.lineTo(r - 26, -roof - 8); x.stroke();
+    // plywood panel, a little crooked
+    x.save(); x.translate(B.cx, (top + bot) / 2); x.rotate(-0.025);
+    var hw = B.w / 2, hh = (bot - top) / 2;
+    x.fillStyle = 'rgba(0,0,0,0.3)'; x.fillRect(-hw + 4, -hh + 5, B.w, hh * 2);
+    var pg = x.createLinearGradient(0, -hh, 0, hh); pg.addColorStop(0, '#ecd09b'); pg.addColorStop(1, '#cfa767');
+    x.fillStyle = pg; x.fillRect(-hw, -hh, B.w, hh * 2);
+    x.strokeStyle = 'rgba(140,96,48,0.32)'; x.lineWidth = 1.2;
+    for (var g = 0; g < 7; g++) { var gy = -hh + 8 + g * 13; x.beginPath(); x.moveTo(-hw + 3, gy); x.bezierCurveTo(-hw * 0.3, gy - 4, hw * 0.2, gy + 5, hw - 3, gy + (g % 3) - 1); x.stroke(); }
+    x.strokeStyle = '#7a5530'; x.lineWidth = 3; x.strokeRect(-hw, -hh, B.w, hh * 2);
+    x.fillStyle = '#5d6470';
+    [[-hw + 6, -hh + 6], [hw - 6, -hh + 6], [-hw + 6, hh - 6], [hw - 6, hh - 6]].forEach(function (n) { x.beginPath(); x.arc(n[0], n[1], 2, 0, TAU); x.fill(); });
+    handText(x, 'DAYS SINCE WE', 0, -hh + 15, 15, '#2a2a33', 0.02);
+    handText(x, 'FALKED UP', 0, -hh + 35, 23, '#c1121f', -0.03);
+    x.fillStyle = '#c1121f'; x.fillRect(-31, -hh + 45, 2, 7); x.fillRect(22, -hh + 45, 2, 4);   // paint drips
+    // crossed-out old tallies + the freshly repainted zero
+    handText(x, '3', -46, 23, 21, '#3a3a44', 0.1); handText(x, '1', -22, 25, 21, '#3a3a44', -0.08);
+    x.strokeStyle = '#c1121f'; x.lineWidth = 3; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(-56, 32); x.lineTo(-36, 14); x.moveTo(-31, 33); x.lineTo(-13, 17); x.stroke();
+    x.fillStyle = '#fffdf6'; rr(x, 6, 4, 50, 40, 5); x.fill();
+    x.strokeStyle = '#2a2a33'; x.lineWidth = 2; rr(x, 6, 4, 50, 40, 5); x.stroke();
+    handText(x, '0', 31, 25, 36, '#1a1a22', 0.06);
+    // snow cap
+    x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(-hw - 3, -hh + 3);
+    for (var k = -hw - 3; k < hw + 3; k += 25) x.quadraticCurveTo(k + 12, -hh - 9 - ((k * 3) & 3), k + 25, -hh + 1);
+    x.lineTo(hw + 3, -hh + 4); x.lineTo(-hw - 3, -hh + 4); x.fill();
+    x.restore();
+
+    // FALKERS ONLY plate wired to the start tower lattice
+    var px = start.x - 66, py = -(roof + 70), pw = 136, ph = 52;
+    x.save(); x.translate(px, py); x.rotate(0.03);
+    x.strokeStyle = '#2b3342'; x.lineWidth = 3;
+    x.beginPath(); x.moveTo(-pw / 2 + 14, -ph / 2); x.lineTo(-pw / 2 + 26, -ph / 2 - 16); x.moveTo(pw / 2 - 14, -ph / 2); x.lineTo(pw / 2 - 26, -ph / 2 - 16); x.stroke();
+    x.fillStyle = 'rgba(0,0,0,0.3)'; rr(x, -pw / 2 + 3, -ph / 2 + 4, pw, ph, 6); x.fill();
+    x.fillStyle = '#111317'; rr(x, -pw / 2, -ph / 2, pw, ph, 6); x.fill();
+    x.save(); rr(x, -pw / 2 + 3, -ph / 2 + 3, pw - 6, ph - 6, 4); x.clip();
+    x.fillStyle = '#ffd60a'; x.fillRect(-pw / 2, -ph / 2, pw, ph);
+    x.fillStyle = '#111317';
+    for (var hs = -pw; hs < pw; hs += 16) { x.beginPath(); x.moveTo(hs, -ph / 2); x.lineTo(hs + 8, -ph / 2); x.lineTo(hs + 8 + ph, ph / 2); x.lineTo(hs + ph, ph / 2); x.fill(); }
+    x.restore();
+    x.fillStyle = '#ffd60a'; rr(x, -pw / 2 + 9, -ph / 2 + 9, pw - 18, ph - 18, 3); x.fill();
+    x.fillStyle = '#111317'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    fitFont(x, 'FALKERS ONLY', 900, 16, pw - 28, 'system-ui, sans-serif'); x.fillText('FALKERS ONLY', 0, -3);
+    fitFont(x, 'HARD HATS PAST THIS POINT', 800, 8, pw - 30, 'system-ui, sans-serif'); x.fillText('HARD HATS PAST THIS POINT', 0, 10);
+    x.restore();
+  }
+
+  /* ---------------------------------------------------------- Falker crew (live) */
+  // Hard-hat Falkbuilt workers ("Falkers") on the roof by the lip. They idle (coffee, clipboard, shovel, radio),
+  // wave the launch off, cheer a PERFECT jump and facepalm / shrug when the jump gets falked up.
+  var CREW = [
+    { x: -584, s: 1.05, skin: '#f1c7a1', hair: '#6b4426', vest: '#d4ff2a', hat: '#ffffff', prop: 'clipboard', ph: 0.3 },
+    { x: -482, s: 0.97, skin: '#8d5a3b', hair: '#1f1a17', vest: '#ff7a1a', hat: '#ffd60a', prop: 'coffee', beard: true, ph: 1.9 },
+    { x: -388, s: 1.0, skin: '#e8b48c', hair: '#c9a15a', vest: '#d4ff2a', hat: '#ff7a1a', prop: 'shovel', ph: 3.1 },
+    { x: -292, s: 0.93, skin: '#c98e62', hair: '#3b2a20', vest: '#ff7a1a', hat: '#ffffff', prop: 'radio', ph: 4.4 }
+  ];
+  var CREW_X0 = -640, CREW_X1 = -250, INK = '#1d2230';
+  var crewMood = { kind: 'idle', t0: -99, until: -99, line: '', who: 0 };
+  function nowS() { return performance.now() / 1000; }
+  var LINES = {
+    launch: ['Send it!', 'Go go go!', 'Hold my coffee!'],
+    perfect: ['NAILED IT!', 'Falk yeah!', 'Textbook, Falker!'],
+    good: ['Nice one!', 'Not bad, bud!'],
+    early: ['Bit early, eh?', 'Close enough!'],
+    missed: ['Ope.', 'Welp... falked up.', 'Who greased the lip?', 'Classic Falker.']
+  };
+  function crewReact(kind, dur, key, who) {
+    var n = nowS(), a = LINES[key];
+    crewMood = { kind: kind, t0: n, until: n + dur, line: a ? a[(Math.random() * a.length) | 0] : '', who: who || 0 };
+  }
+  Sc.crewMood = function () { return crewMood.until > nowS() ? crewMood.kind : 'idle'; };   // (debug / tests)
+  DL.events.on('launch', function () { crewReact('wave', 2.4, 'launch', 2); });
+  DL.events.on('jump', function (e) {
+    var q = e && e.quality;
+    if (q === 'perfect') crewReact('cheer', 3.2, 'perfect', 0);
+    else if (q === 'good') crewReact('clap', 2.4, 'good', 1);
+    else crewReact('shrug', 2.4, 'early', 3);
+  });
+  DL.events.on('missedJump', function () { crewReact('facepalm', 3.4, 'missed', 1); });
+  DL.events.on('state', function (e) { if (e && (e.to === 'title' || e.to === 'gauge')) crewMood.until = -99; });
+
+  function crewEll(ctx, x, y, rx, ry) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); }
+  // two-bone arm; a1 = shoulder angle from straight down (+ = outward), a2 = elbow bend. Returns the hand.
+  function crewArm(ctx, sx, sy, side, a1, a2) {
+    var ex = sx + side * Math.sin(a1) * 10.5, ey = sy + Math.cos(a1) * 10.5;
+    var hx = ex + side * Math.sin(a1 + a2) * 10, hy = ey + Math.cos(a1 + a2) * 10;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy);
+    ctx.strokeStyle = INK; ctx.lineWidth = 8.4; ctx.stroke();
+    ctx.strokeStyle = '#33415e'; ctx.lineWidth = 5.6; ctx.stroke();
+    crewEll(ctx, hx, hy, 3.7, 3.7); ctx.fillStyle = INK; ctx.fill();
+    crewEll(ctx, hx, hy, 2.6, 2.6); ctx.fillStyle = '#e9c46a'; ctx.fill();
+    return [hx, hy];
+  }
+  function drawWorker(ctx, w, pose, tt, look) {
+    var ph = w.ph, hop = 0, tilt = 0, headDy = 0, shUp = 0, mouth = 'smile', eyes = 'open';
+    var sw = Math.sin(tt * 1.3 + ph) * 0.04;
+    var R = [0.14 + sw, -0.12], L = [0.14 - sw, -0.12];
+    if (w.prop === 'clipboard') L = [0.4, -1.7];
+    else if (w.prop === 'coffee') R = [0.35, -1.9];
+    else if (w.prop === 'shovel') R = [0.55, -0.35];
+    else if (w.prop === 'radio' && pose === 'idle' && Math.sin(tt * 0.6 + ph) > 0.6) { R = [2.35, 1.95]; tilt = 0.1; }
+    switch (pose) {
+      case 'wave': R = [2.5, 0.35 + Math.sin(tt * 11 + ph) * 0.45]; mouth = 'open'; break;
+      case 'cheer':
+        R = [2.72 + Math.sin(tt * 9 + ph) * 0.12, 0.15]; L = [2.72 + Math.sin(tt * 9 + ph + 1) * 0.12, 0.15];
+        hop = Math.abs(Math.sin(tt * 7 + ph)) * 9; mouth = 'open'; eyes = 'happy'; break;
+      case 'clap': var cl = (Math.sin(tt * 16 + ph) * 0.5 + 0.5) * 0.35; R = [0.55, -2.6 - cl]; L = [0.55, -2.6 - cl]; mouth = 'open'; eyes = 'happy'; break;
+      case 'facepalm':
+        if (w.prop === 'coffee') L = [2.35, 1.95]; else { R = [2.35, 1.95]; L = [0.95, -2.05]; }   // (keeps the mug off the face)
+        tilt = w.prop === 'coffee' ? -0.2 : 0.2; headDy = 1.5; mouth = 'flat'; eyes = 'shut'; break;
+      case 'shrug': R = [0.45, 1.35]; L = [0.45, 1.35]; shUp = 2.5; tilt = 0.12 + Math.sin(tt * 2 + ph) * 0.1; mouth = 'flat'; break;
+    }
+    // shadow on the roof snow
+    crewEll(ctx, 0, 0, 13 - hop * 0.4, 3); ctx.fillStyle = 'rgba(30,40,70,0.22)'; ctx.fill();
+    ctx.save();
+    ctx.translate(0, -hop);
+    // planted shovel (stays in the snow whatever the pose)
+    if (w.prop === 'shovel') {
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(18, -6); ctx.lineTo(15, -42); ctx.strokeStyle = INK; ctx.lineWidth = 4.4; ctx.stroke();
+      ctx.strokeStyle = '#c08a4a'; ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(11, -43); ctx.lineTo(19, -43); ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(12, -8); ctx.lineTo(24, -8); ctx.lineTo(23, hop + 1); ctx.lineTo(13, hop + 1); ctx.closePath();
+      ctx.fillStyle = '#9aa7b8'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+    // legs + boots
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-4.5, -25); ctx.lineTo(-5.5, -5); ctx.moveTo(4.5, -25); ctx.lineTo(5.5, -5);
+    ctx.strokeStyle = INK; ctx.lineWidth = 9.4; ctx.stroke(); ctx.strokeStyle = '#2b3552'; ctx.lineWidth = 6.8; ctx.stroke();
+    for (var sd = -1; sd <= 1; sd += 2) { crewEll(ctx, sd * 7, -2.6, 6, 3.6); ctx.fillStyle = INK; ctx.fill(); crewEll(ctx, sd * 7, -2.9, 4.7, 2.4); ctx.fillStyle = '#7a4f26'; ctx.fill(); }
+    // torso: navy jacket under a hi-vis vest with reflective stripes
+    var sy = -44 - shUp, top = sy - 3.5;
+    rr(ctx, -11, top, 22, -22 - top, 6);
+    ctx.fillStyle = '#33415e'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.save(); rr(ctx, -11, top, 22, -22 - top, 6); ctx.clip();
+    ctx.fillStyle = w.vest; ctx.fillRect(-12, top, 9.6, 30); ctx.fillRect(2.4, top, 9.6, 30);
+    ctx.fillStyle = '#eef3f7'; ctx.fillRect(-12, -35, 9.6, 2.6); ctx.fillRect(2.4, -35, 9.6, 2.6); ctx.fillRect(-12, -29.5, 9.6, 2.6); ctx.fillRect(2.4, -29.5, 9.6, 2.6);
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(-11, top, 22, 3);
+    ctx.restore();
+    // head
+    ctx.save();
+    ctx.translate(0, sy - 11 + headDy); ctx.rotate(tilt);
+    crewEll(ctx, 0, 0, 8, 8.6); ctx.fillStyle = w.skin; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.fillStyle = w.hair; ctx.fillRect(-7.8, -4, 2.4, 4.5); ctx.fillRect(5.4, -4, 2.4, 4.5);
+    if (w.beard) { ctx.beginPath(); ctx.moveTo(-7.4, 1); ctx.quadraticCurveTo(-6, 9.5, 0, 9.4); ctx.quadraticCurveTo(6, 9.5, 7.4, 1); ctx.quadraticCurveTo(0, 5.5, -7.4, 1); ctx.fillStyle = w.hair; ctx.fill(); }
+    var lx = clamp(look, -1, 1) * 1.5;
+    ctx.fillStyle = INK; ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+    if (eyes === 'open') { crewEll(ctx, -2.8 + lx, -0.6, 1.2, 1.4); ctx.fill(); crewEll(ctx, 2.8 + lx, -0.6, 1.2, 1.4); ctx.fill(); }
+    else if (eyes === 'happy') { ctx.beginPath(); ctx.arc(-2.8, 0.2, 1.6, Math.PI * 1.1, Math.PI * 1.9); ctx.moveTo(4.4, 0.2); ctx.arc(2.8, 0.2, 1.6, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.moveTo(-4.2, 0); ctx.lineTo(-1.6, 0.4); ctx.moveTo(1.6, 0.4); ctx.lineTo(4.2, 0); ctx.stroke(); }
+    if (mouth === 'open') { crewEll(ctx, lx * 0.5, 4.2, 2.2, 1.9); ctx.fillStyle = '#5a1e24'; ctx.fill(); }
+    else if (mouth === 'flat') { ctx.beginPath(); ctx.moveTo(-2.2, 4.6); ctx.lineTo(2.2, 4.2); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(lx * 0.5, 2.6, 2.6, 0.35, Math.PI - 0.35); ctx.stroke(); }
+    crewEll(ctx, -4.6, 2.6, 1.6, 1); crewEll(ctx, 4.6, 2.6, 1.6, 1); ctx.fillStyle = 'rgba(255,110,110,0.3)'; ctx.fill();
+    // hard hat with a little F badge
+    if (!w.hat2) w.hat2 = DL.Dogs && DL.Dogs.shade ? DL.Dogs.shade(w.hat, -0.18) : w.hat;
+    ctx.beginPath(); ctx.moveTo(-9.6, -3); ctx.bezierCurveTo(-9.8, -14, 9.8, -14, 9.6, -3); ctx.closePath();
+    ctx.fillStyle = w.hat; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(-1.3, -11.6, 2.6, 8.4);
+    crewEll(ctx, 0, -3, 12.6, 2.5); ctx.fillStyle = w.hat2; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-3.5, -8, 3.2, Math.PI * 1.05, Math.PI * 1.45); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.fillStyle = '#c1121f'; ctx.font = '900 5px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('F', 4.4, -6.6);
+    ctx.restore();
+    // arms (after the head so a facepalm lands on the face)
+    var hR = crewArm(ctx, 8.5, sy, 1, R[0], R[1]);
+    var hL = crewArm(ctx, -8.5, sy, -1, L[0], L[1]);
+    if (w.prop === 'clipboard') {
+      ctx.save(); ctx.translate(hL[0] - 1, hL[1] - 2); ctx.rotate(pose === 'cheer' ? 0.5 : -0.15);
+      rr(ctx, -6, -8, 12, 15, 1.5); ctx.fillStyle = '#9b6a3c'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(-4.5, -5.5, 9, 11);
+      ctx.fillStyle = '#9aa7b8'; ctx.fillRect(-2.5, -9.5, 5, 3);
+      ctx.fillStyle = 'rgba(40,50,70,0.6)'; for (var li = 0; li < 4; li++) ctx.fillRect(-3.5, -3.5 + li * 2.4, li === 3 ? 4 : 7, 0.9);
+      ctx.restore();
+    } else if (w.prop === 'coffee') {
+      var mx = hR[0], my = hR[1] - 3;
+      rr(ctx, mx - 3.2, my - 4, 6.4, 7.5, 1.4); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#c1121f'; ctx.fillRect(mx - 3.2, my - 1, 6.4, 2);
+      ctx.beginPath(); ctx.arc(mx + 4, my, 2, -1.3, 1.3); ctx.stroke();
+      if (pose === 'idle') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.2;
+        for (var st = 0; st < 2; st++) {
+          var sp = (tt * 0.8 + st * 0.5) % 1;
+          ctx.globalAlpha = 1 - sp;
+          ctx.beginPath(); ctx.moveTo(mx - 1 + st * 2, my - 5 - sp * 10); ctx.quadraticCurveTo(mx + 2 + st * 2, my - 8 - sp * 10, mx - 1 + st * 2, my - 11 - sp * 10); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+    } else if (w.prop === 'radio') {
+      rr(ctx, hR[0] - 2.4, hR[1] - 5, 4.8, 8, 1); ctx.fillStyle = '#2a2f3a'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(hR[0] + 1, hR[1] - 5); ctx.lineTo(hR[0] + 1.5, hR[1] - 10); ctx.stroke();
+      ctx.fillStyle = (tt * 2 | 0) % 2 ? '#ff4d4d' : '#5a1e24'; ctx.fillRect(hR[0] - 1.2, hR[1] - 3.6, 2, 1.4);
+    }
+    ctx.restore();
+  }
+  function drawCrew(ctx, v) {
+    var roof = DL.Ramp.factory.roofY, z = v.z;
+    var gy = v.sy(roof + 8);
+    if (v.sx(CREW_X1) < -40 || v.sx(CREW_X0) > v.w + 40 || gy < -10 || gy - 90 * z > v.h) return;
+    var tt = v.t, n = nowS(), active = crewMood.until > n, st = v.state;
+    var px = v.player ? v.player.x : 0;
+    for (var i = 0; i < CREW.length; i++) {
+      var w = CREW[i], pose = 'idle';
+      if (active && n > crewMood.t0 + Math.abs(i - crewMood.who) * 0.08) pose = crewMood.kind;
+      else if (st === 'title' || st === 'select') { var cyc = tt % 5; if (((tt / 5) | 0) % CREW.length === i && cyc < 1.8) pose = 'wave'; }
+      ctx.save();
+      ctx.translate(v.sx(w.x), gy);
+      ctx.scale(z * w.s, z * w.s);
+      drawWorker(ctx, w, pose, tt, (px - w.x) / 260);
+      ctx.restore();
+    }
+    // speech bubble over whoever reacts first
+    if (active && crewMood.line) {
+      var age = n - crewMood.t0, left = crewMood.until - n;
+      var a = clamp(Math.min((age - 0.12) / 0.15, left / 0.35), 0, 1);
+      if (a > 0.01) {
+        var wk = CREW[crewMood.who] || CREW[0];
+        var fs = clamp(14 * Math.sqrt(z / 0.7), 11, 17);
+        ctx.save();
+        ctx.font = '900 ' + fs.toFixed(1) + 'px system-ui, "Segoe UI", sans-serif';
+        var tw = ctx.measureText(crewMood.line).width, bw = tw + fs * 1.3, bh = fs * 1.75;
+        var hx = v.sx(wk.x), hy = gy - 82 * z * wk.s;
+        var pop = U.easeOutBack(clamp((age - 0.12) / 0.25, 0, 1));
+        var bx = clamp(hx - bw * 0.3, 8, v.w - bw - 8), by = hy - bh - 10 - (1 - pop) * 6;
+        ctx.globalAlpha = a;
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+        rr(ctx, bx, by, bw, bh, bh * 0.45); ctx.fill(); ctx.stroke();
+        var tx = clamp(hx, bx + 12, bx + bw - 12);
+        ctx.beginPath(); ctx.moveTo(tx - 6, by + bh - 1); ctx.lineTo(hx, hy - 2); ctx.lineTo(tx + 6, by + bh - 1); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(tx - 6, by + bh); ctx.lineTo(hx, hy - 2); ctx.lineTo(tx + 6, by + bh); ctx.stroke();
+        ctx.fillStyle = crewMood.kind === 'facepalm' || crewMood.kind === 'shrug' ? '#c1121f' : '#1d2230';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(crewMood.line, bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+      }
+    }
+  }
+
   // lit FALKBUILT rooftop sign on a steel frame, standing on the roof under the in-run (local coords = (worldX, -worldY))
   var RSIGN = { cx: -1060, w: 560, y0: 92, y1: 222 };   // y relative to the roof
   function drawRoofSign(x, roof, name) {
@@ -1582,15 +1879,15 @@
     var R = DL.Ramp, F = R.factory;
     if (v.right < FX0 || v.left > FX1 || v.bottom > FY1) return;
     var z = v.z;
-    if (C.factory) {
-      var fc = C.factory;
-      var dx = v.sx(FX0), dy = v.sy(FY1), dw = fc.w * z, dh = fc.h * z;
-      // draw only the visible portion
-      var sx0 = Math.max(0, -dx / z), sy0 = Math.max(0, -dy / z);
-      var sx1 = Math.min(fc.w, (v.w - dx) / z), sy1 = Math.min(fc.h, (v.h - dy) / z);
-      if (sx1 > sx0 && sy1 > sy0) {
-        var S = C.factoryS;
-        ctx.drawImage(fc.canvas, sx0 * S, sy0 * S, (sx1 - sx0) * S, (sy1 - sy0) * S, dx + sx0 * z, dy + sy0 * z, (sx1 - sx0) * z, (sy1 - sy0) * z);
+    if (C.factoryTiles) {
+      // visible tiles only; edges snapped to device pixels so neighbouring tiles meet without seams
+      var TL = C.factoryTiles, dx = v.sx(FX0), dy = v.sy(FY1), dp = v.dpr || 1;
+      for (var ti = 0; ti < TL.length; ti++) {
+        var tl = TL[ti];
+        var X0 = dx + tl.x * z, X1 = dx + tl.x1 * z, Y0 = dy + tl.y * z, Y1 = dy + tl.y1 * z;
+        if (X1 < 0 || X0 > v.w || Y1 < 0 || Y0 > v.h) continue;
+        X0 = Math.round(X0 * dp) / dp; X1 = Math.round(X1 * dp) / dp; Y0 = Math.round(Y0 * dp) / dp; Y1 = Math.round(Y1 * dp) / dp;
+        if (X1 > X0 && Y1 > Y0) ctx.drawImage(tl.c, 1, 1, tl.px, tl.py, X0, Y0, X1 - X0, Y1 - Y0);
       }
     }
     var t = v.t;
@@ -1667,6 +1964,7 @@
     sgl.addColorStop(0, 'rgba(255,230,120,' + (0.5 + tw * 0.4) + ')'); sgl.addColorStop(1, 'rgba(255,230,120,0)');
     ctx.fillStyle = sgl; ctx.fillRect(stx - 40 * z, sty - 40 * z, 80 * z, 80 * z);
     ctx.restore();
+    drawCrew(ctx, v);
   };
 
   function drawFlag(ctx, v, x, y, t) {

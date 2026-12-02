@@ -6,7 +6,9 @@
  * stream in the wind, expressions, goggles, scarf, flowing cape, sled,
  * and every visual state: glide, flap, stomp, slide, sit, tumble, towed
  * (UFO / Santa's sleigh), angel wings + halo, cold shiver, frozen in an
- * ice block, zapped (skeleton flash), heating up, fireball, splat, crater.
+ * ice block, zapped (skeleton flash), heating up, fireball, splat, crater,
+ * astronaut bubble helmet high in space (pops on/off with hysteresis, emits
+ * helmetOn / helmetOff) and a muddy coat + falling crumbs while player.dirty > 0.
  *
  * API:
  *   DL.Dogs.list                      -> [dog]
@@ -87,8 +89,39 @@
   var Dogs = (DL.Dogs = {
     list: list,
     get: function (id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return list[0]; },
-    init: function () {}
+    init: function () {
+      // helmet visibility is decided in the simulation (postStep) so helmetOn/helmetOff fire even headless
+      if (hooked || !DL.Game || !DL.Game.hooks) return;
+      hooked = true;
+      DL.Game.hooks.postStep.push(helmetUpdate);
+      DL.events.on('runStart', resetHelmet);
+    }
   });
+  var hooked = false;
+
+  /* ================================================================ astronaut helmet state */
+  // On at/above the SPACE milestone, off again once back below 84% of it (hysteresis so it doesn't flicker).
+  var HELMET_ON_Y = DL.CFG.SPACE_Y, HELMET_OFF_Y = DL.CFG.SPACE_Y * 0.84, HELMET_POP = 0.42, HELMET_LIFT = 0.5;
+  var helm = { on: false, onAt: -99, offAt: -99 };
+  function resetHelmet() { helm.on = false; helm.onAt = helm.offAt = -99; }
+  function helmetUpdate(dt, w) {
+    var st = DL.Game.state, p = w && w.player;
+    if (!p || (st !== 'flight' && st !== 'end')) { if (helm.on || helm.offAt > -99) resetHelmet(); return; }
+    if (!helm.on && p.y >= HELMET_ON_Y && !p.crashed) {
+      helm.on = true; helm.onAt = w.time;
+      DL.events.emit('helmetOn', { x: p.x, y: p.y });
+    } else if (helm.on && p.y < HELMET_OFF_Y) {
+      helm.on = false; helm.offAt = w.time;
+      DL.events.emit('helmetOff', { x: p.x, y: p.y });
+    }
+  }
+  // -> null | { k: 0..1 put-on progress, off: 0..1 lift-off progress }
+  function helmetPose(t) {
+    if (helm.on) return { k: clamp((t - helm.onAt) / HELMET_POP, 0, 1), off: 0 };
+    if (t - helm.offAt >= 0 && t - helm.offAt < HELMET_LIFT) return { k: 1, off: (t - helm.offAt) / HELMET_LIFT };
+    return null;
+  }
+  Dogs.helmet = function () { return { on: helm.on, onAt: helm.onAt, offAt: helm.offAt }; };   // (debug / tests)
 
   /* ================================================================ colour */
   function parseHex(h) {
@@ -326,6 +359,8 @@
   /* ---------------------------------------------------------- head */
   function drawEar(ctx, lk, R, P, far) {
     var t = P.t, sp = clamp((P.speed || 0) / 2200, 0, 1), lift = P.earLift || 0;
+    var zg = P.zeroG || 0;          // inside the space helmet: no wind, ears squash a little and float
+    if (zg) { sp *= 1 - zg; lift *= 1 - zg; }
     ctx.save();
     var base = far ? 0.85 : 1;
     var furC = far ? shade(lk.fur2, -0.15) : (lk.marks === 'saint' ? lk.fur2 : lk.marks === 'husky' ? lk.fur2 : lk.fur);
@@ -333,8 +368,8 @@
       case 'pointy': case 'big': case 'tiny': {
         var eh = lk.ear === 'big' ? 1.35 : lk.ear === 'tiny' ? 0.62 : 1.1, ew = lk.ear === 'big' ? 0.62 : lk.ear === 'tiny' ? 0.4 : 0.5;
         ctx.translate(far ? -R * 0.5 : -R * 0.18, -R * 0.72);
-        ctx.rotate(-0.25 - sp * 0.55 + lift * 0.3 + Math.sin(t * 9) * 0.05 * (P.flap || 0));
-        ctx.scale(base, base);
+        ctx.rotate(-0.25 - sp * 0.55 + lift * 0.3 + Math.sin(t * 9) * 0.05 * (P.flap || 0) - zg * (0.2 + Math.sin(t * 1.7 + (far ? 1 : 0)) * 0.08));
+        ctx.scale(base, base * (1 - zg * (lk.ear === 'big' ? 0.3 : 0.18)));
         ctx.beginPath(); ctx.moveTo(-R * ew, R * 0.25); ctx.quadraticCurveTo(-R * ew * 0.6, -R * eh * 0.6, -R * 0.05, -R * eh);
         ctx.quadraticCurveTo(R * ew * 0.5, -R * eh * 0.5, R * ew * 0.9, R * 0.2); ctx.closePath();
         fillStroke(ctx, T(furC));
@@ -349,8 +384,9 @@
         var lng = lk.ear === 'long' ? 1.55 : 1.15, wd = lk.ear === 'long' ? 0.5 : 0.62;
         ctx.translate(far ? -R * 0.45 : -R * 0.2, -R * 0.45);
         var swing = 0.15 + sp * 1.05 + lift + Math.sin(t * (6 + sp * 10)) * (0.1 + sp * 0.12);
+        if (zg) swing = lerp(swing, 2.6 + Math.sin(t * 1.6 + (far ? 1.2 : 0)) * 0.14, zg);   // zero-g: ears drift up
         ctx.rotate(swing);
-        ctx.scale(base, base);
+        ctx.scale(base * (1 - zg * 0.12), base * (1 - zg * 0.3));
         ctx.beginPath(); ctx.moveTo(-R * wd * 0.5, 0);
         ctx.bezierCurveTo(-R * wd * 1.1, R * lng * 0.5, -R * wd * 0.6, R * lng, 0, R * lng);
         ctx.bezierCurveTo(R * wd * 0.7, R * lng, R * wd * 0.8, R * lng * 0.4, R * wd * 0.5, 0);
@@ -474,6 +510,7 @@
       ell(ctx, R * 0.5, R * 0.45, R * 0.6, R * 0.35); ctx.fillStyle = T(lk.light); ctx.fill();
       ell(ctx, R * 0.45, -R * 0.5, R * 0.1, R * 0.08); ctx.fill();
     }
+    if (P.dirt > 0.02) drawMud(ctx, HEAD_MUD, R, R, R, P.dirt, -R * 1.1, -R * 1.1, R * 2.2, R * 2.2);
     ctx.restore();
     // muzzle
     var mx = R * 0.62 + sn * 0.45, my = R * 0.3, rx = sn * 0.62 + R * 0.2, ry = sh;
@@ -482,6 +519,7 @@
     ell(ctx, mx, my, rx, ry, 0.05); fillStroke(ctx, T(muzC));
     // cover the muzzle/skull seam
     ell(ctx, mx - rx * 0.62, my - ry * 0.1, ry * 0.9, ry * 0.85); ctx.fillStyle = T(muzC); ctx.fill();
+    if (P.dirt > 0.02) { mudBlob(ctx, mx - rx * 0.25, my - ry * 0.3, ry * 0.42, 1); ctx.fillStyle = 'rgba(96,64,36,' + (0.7 * P.dirt).toFixed(3) + ')'; ctx.fill(); }
     drawMouth(ctx, lk, R, P, mx, my, rx, ry);
     // nose
     ctx.beginPath();
@@ -518,6 +556,175 @@
     ctx.lineWidth = R * 0.13; ctx.strokeStyle = T('#3b4252'); ctx.stroke();
     ctx.lineWidth = 1.6; ctx.strokeStyle = T(OL); ell(ctx, gx, gy, gr + R * 0.07, gr * 1.02 + R * 0.07); ctx.stroke();
     ctx.beginPath(); ctx.arc(gx, gy, gr * 0.7, -2.6, -1.6); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  /* ---------------------------------------------------------- astronaut bubble helmet */
+  // Dome fitted per breed (head-local coords): wide enough for the muzzle tip and the back of the skull,
+  // tall enough for the (squashed, floating) ears.
+  var geoCache = {};
+  function helmetGeo(lk) {
+    var key = lk.head + ':' + lk.snL, g = geoCache[key];
+    if (g) return g;
+    var R = lk.head, sn = lk.snL;
+    var mx = R * 0.62 + sn * 0.45, rx = sn * 0.62 + R * 0.2;
+    var front = mx + rx + 6, back = -R * 1.1;
+    g = { cx: (front + back) / 2, cy: -R * 0.2, r: Math.max((front - back) / 2, R * 1.4) + 3 };
+    return (geoCache[key] = g);
+  }
+  // angle (head-local) from the dome centre toward the neck, where the collar ring sits
+  function neckAngle(hx, hy, hr, g, nx, ny) {
+    var bx = nx - hx, by = ny - hy, c = Math.cos(-hr), s = Math.sin(-hr);
+    return Math.atan2(bx * s + by * c - g.cy, bx * c - by * s - g.cx);
+  }
+  function helmetLook(P) {
+    var H = P.helmet, k = H.k, off = H.off || 0;
+    return { sc: (k < 1 ? U.easeOutBack(k) : 1) * (1 + off * 0.25), al: clamp(k * 2.2, 0, 1) * (1 - off), off: off, k: k };
+  }
+  function drawHelmet(ctx, P, g, nAng) {
+    var hl = helmetLook(P), t = P.t || 0, r = g.r;
+    if (hl.al < 0.01 || hl.sc < 0.02) return;
+    ctx.save();
+    ctx.translate(g.cx + hl.off * 8, g.cy - hl.off * 38);     // lifts off up and away when descending
+    ctx.rotate(hl.off * 0.6);
+    ctx.scale(hl.sc, hl.sc);
+    ctx.globalAlpha = hl.al;
+    // glass: faint tint, denser toward the edge
+    var gg = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
+    gg.addColorStop(0, 'rgba(215,238,255,0.05)'); gg.addColorStop(0.72, 'rgba(165,210,255,0.13)'); gg.addColorStop(1, 'rgba(120,180,255,0.36)');
+    ell(ctx, 0, 0, r, r); ctx.fillStyle = gg; ctx.fill();
+    ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(22,32,66,0.6)'; ctx.stroke();      // ink edge: reads on bright cloud tops
+    ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(228,244,255,0.95)'; ctx.stroke();   // pale glass edge: reads against space
+    // collar ring where the neck goes in (in front of the glass edge)
+    ctx.save();
+    ctx.rotate(nAng);
+    ctx.translate(r * 0.98, 0);
+    ell(ctx, 0, 0, r * 0.13, r * 0.46);
+    var cg = ctx.createLinearGradient(0, -r * 0.46, 0, r * 0.46);
+    cg.addColorStop(0, '#f2f5fa'); cg.addColorStop(0.45, '#b3bdcc'); cg.addColorStop(1, '#6c778a');
+    fillStroke(ctx, cg, 2);
+    ctx.fillStyle = '#4a5363';
+    for (var b = -1; b <= 1; b++) { ell(ctx, r * 0.02, b * r * 0.26, 1.2, 1.2); ctx.fill(); }
+    ctx.restore();
+    // reflections: big window glint, a dot, and the blue Earth glow along the lower edge
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.8, -2.8, -1.98); ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = r * 0.11; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.8, -1.8, -1.62); ctx.stroke();
+    ell(ctx, -r * 0.52, -r * 0.08, r * 0.055, r * 0.055); ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0.3, 1.1); ctx.strokeStyle = 'rgba(120,200,255,0.5)'; ctx.lineWidth = r * 0.07; ctx.stroke();
+    // antenna with a blinking tip
+    var aa = -1.2, ax = Math.cos(aa) * r, ay = Math.sin(aa) * r, ad = aa - 0.3;
+    var tx = ax + Math.cos(ad) * 13, ty = ay + Math.sin(ad) * 13, on = (t * 2.2) % 1 < 0.5;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(tx, ty);
+    ctx.strokeStyle = T(OL); ctx.lineWidth = 3.4; ctx.stroke(); ctx.strokeStyle = '#c3ccd9'; ctx.lineWidth = 1.6; ctx.stroke();
+    if (on && !P.noGlow) {
+      var ag = ctx.createRadialGradient(tx, ty, 0, tx, ty, 9);
+      ag.addColorStop(0, 'rgba(255,80,80,0.7)'); ag.addColorStop(1, 'rgba(255,80,80,0)');
+      ctx.fillStyle = ag; ctx.fillRect(tx - 9, ty - 9, 18, 18);
+    }
+    ell(ctx, tx, ty, 3, 3); fillStroke(ctx, on ? '#ff4040' : '#8a1f1f', 1.4);
+    // "pop" ring as it snaps on
+    if (hl.k < 1 && !P.noGlow) {
+      ctx.globalAlpha = (1 - hl.k) * 0.85;
+      ell(ctx, 0, 0, r * (1 + hl.k * 0.55), r * (1 + hl.k * 0.55));
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.5 + 3 * (1 - hl.k); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // little oxygen tank on the back + corrugated hose up to the collar (body coords)
+  function drawO2Tank(ctx, P, L, D, hx, hy, hr, g, nAng) {
+    var hl = helmetLook(P);
+    if (hl.off > 0 || hl.al < 0.05) return;
+    var cr = g.r * 0.98 * hl.sc, lx = g.cx + Math.cos(nAng) * cr, ly = g.cy + Math.sin(nAng) * cr;
+    var cx = hx + lx * Math.cos(hr) - ly * Math.sin(hr), cy = hy + lx * Math.sin(hr) + ly * Math.cos(hr);
+    var tx = -L * 0.12, ty = -D * 1.08;
+    ctx.save();
+    ctx.globalAlpha = hl.al;
+    // strap
+    ctx.beginPath(); ctx.moveTo(tx + 2, ty); ctx.lineTo(tx + 6, D * 0.7);
+    ctx.strokeStyle = T(OL); ctx.lineWidth = 4.6; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.strokeStyle = T('#3b4252'); ctx.lineWidth = 2.6; ctx.stroke();
+    // hose
+    ctx.beginPath(); ctx.moveTo(tx + 13, ty - 1); ctx.quadraticCurveTo((tx + cx) / 2 + 4, Math.min(ty, cy) - 14, cx, cy);
+    ctx.strokeStyle = T(OL); ctx.lineWidth = 5.6; ctx.stroke();
+    ctx.strokeStyle = T('#d9dee6'); ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.setLineDash([1.6, 2.4]); ctx.strokeStyle = T('#8892a3'); ctx.lineWidth = 3.2; ctx.stroke(); ctx.setLineDash([]);
+    // tank
+    rrPath(ctx, tx - 13, ty - 6, 26, 12, 6);
+    var tg = ctx.createLinearGradient(0, ty - 6, 0, ty + 6);
+    tg.addColorStop(0, T('#f4f6fa')); tg.addColorStop(0.5, T('#b9c3d2')); tg.addColorStop(1, T('#7b8699'));
+    fillStroke(ctx, tg, 2);
+    ctx.fillStyle = T('#d7263d'); ctx.fillRect(tx + 9, ty - 6, 4, 12);
+    ctx.fillStyle = T(OL); ctx.fillRect(tx + 13, ty - 2.5, 3, 5);
+    ctx.save(); ctx.translate(tx - 3, ty); maple(ctx, 0.17); ctx.fillStyle = T('#d7263d'); ctx.fill(); ctx.restore();
+    ctx.restore();
+  }
+  function rrPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  /* ---------------------------------------------------------- dirt (helicopter dump) */
+  // [u * L, v * D, radius * L]
+  var BODY_MUD = [[-0.72, -0.5, 0.17], [-0.34, 0.36, 0.21], [0.06, -0.74, 0.15], [0.32, 0.22, 0.22], [0.62, -0.36, 0.15],
+    [-0.88, 0.28, 0.13], [0.08, 0.78, 0.17], [-0.2, -0.18, 0.11], [0.75, 0.5, 0.12]];
+  var HEAD_MUD = [[-0.42, -0.5, 0.24], [0.18, 0.4, 0.17], [-0.62, 0.32, 0.15], [0.3, -0.75, 0.12]];
+  // a mud splat: lobed blob + flung droplets
+  function mudBlob(ctx, x, y, r, i) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.moveTo(x + r * 1.2, y + r * 0.3); ctx.arc(x + r * 0.6, y + r * 0.3, r * 0.6, 0, TAU);
+    ctx.moveTo(x - r * 0.05, y + r * (i % 2 ? -0.5 : 0.45)); ctx.arc(x - r * 0.55, y + r * (i % 2 ? -0.5 : 0.45), r * 0.5, 0, TAU);
+    for (var k = 0; k < 5; k++) {
+      var a = i * 1.7 + k * 1.31, d = r * (1.35 + ((i * 3 + k * 7) % 5) * 0.17), q = r * (0.14 + ((i + k) % 3) * 0.08);
+      var px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
+      ctx.moveTo(px + q, py); ctx.arc(px, py, q, 0, TAU);
+    }
+  }
+  function drawMud(ctx, spots, sx, sy, sr, dirt, x0, y0, w, h) {
+    // dusty film, heavier on top (it was dumped from above)
+    var fg = ctx.createLinearGradient(0, y0, 0, y0 + h);
+    fg.addColorStop(0, 'rgba(104,72,42,' + (0.5 * dirt).toFixed(3) + ')'); fg.addColorStop(0.55, 'rgba(132,96,60,' + (0.3 * dirt).toFixed(3) + ')'); fg.addColorStop(1, 'rgba(150,114,76,' + (0.14 * dirt).toFixed(3) + ')');
+    ctx.fillStyle = fg; ctx.fillRect(x0, y0, w, h);
+    for (var i = 0; i < spots.length; i++) {
+      var m = spots[i];
+      mudBlob(ctx, m[0] * sx, m[1] * sy, m[2] * sr, i);
+      ctx.fillStyle = 'rgba(78,50,26,' + (0.88 * dirt).toFixed(3) + ')'; ctx.fill();
+      ell(ctx, m[0] * sx - m[2] * sr * 0.25, m[1] * sy - m[2] * sr * 0.3, m[2] * sr * 0.38, m[2] * sr * 0.2, -0.3);
+      ctx.fillStyle = 'rgba(160,122,80,' + (0.55 * dirt).toFixed(3) + ')'; ctx.fill();
+    }
+    // dry dust specks
+    ctx.fillStyle = 'rgba(214,186,146,' + (0.6 * dirt).toFixed(3) + ')';
+    for (var j = 0; j < 10; j++) ctx.fillRect(x0 + w * (((j * 0.618) % 1) * 0.8 + 0.1), y0 + h * (((j * 0.37) % 1) * 0.7 + 0.12), 1.6, 1.6);
+  }
+  function drawBodyDirt(ctx, L, D, dirt) {
+    ctx.save();
+    bodyPath(ctx, L, D); ctx.clip();
+    drawMud(ctx, BODY_MUD, L, D, L, dirt, -L * 1.2, -D * 1.2, L * 2.4, D * 2.4);
+    ctx.restore();
+    // drips hanging off the belly
+    ctx.fillStyle = 'rgba(92,60,32,' + (0.85 * dirt).toFixed(3) + ')';
+    for (var i = 0; i < 3; i++) {
+      var dx = L * (-0.45 + i * 0.42), dy = D * (0.95 - Math.abs(i - 1) * 0.08);
+      ctx.beginPath(); ctx.moveTo(dx - 3, dy - 2); ctx.quadraticCurveTo(dx, dy + 9 + i * 2, dx + 3, dy - 2); ctx.fill();
+    }
+  }
+  function drawCrumbs(ctx, SX, SY, zk, t, dirt) {
+    ctx.save();
+    for (var j = 0; j < 3; j++) {
+      var q = (t * 0.9 + j / 3) % 1;
+      ctx.globalAlpha = dirt * 0.2 * (1 - q);
+      ctx.fillStyle = '#9b7a55';
+      ctx.beginPath(); ctx.arc(SX - (40 + q * 80) * zk, SY + (q * 30 - 4) * zk, (10 + q * 24) * zk, 0, TAU); ctx.fill();
+    }
+    for (var i = 0; i < 14; i++) {
+      var ph = (t * 1.25 + i * 0.383) % 1, hx = (((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1 - 0.5;
+      var x = SX + (hx * 90 - ph * 50) * zk, y = SY + (10 + ph * ph * 90) * zk, s = (1.8 + (i % 4) * 0.8) * zk;
+      ctx.globalAlpha = dirt * (1 - ph);
+      ctx.fillStyle = i % 3 ? '#5b3d22' : '#86603a';
+      ctx.fillRect(x - s / 2, y - s / 2, s, s * 0.85);
+    }
+    ctx.restore();
   }
 
   /* ---------------------------------------------------------- wings */
@@ -618,6 +825,10 @@
 
     if (P.skeleton) {
       drawSkeleton(ctx, dog, P, L, D, [[hipF[0], hipF[1], fa, l1, fk, l2], [hipB[0], hipB[1], ba, l1, bk, l2]]);
+      if (P.helmet) {
+        var sg = helmetGeo(lk), shx = L * 0.72 + lk.head * 0.5, shy = -D * 0.6 - lk.head * 0.3;
+        ctx.save(); ctx.translate(shx, shy); drawHelmet(ctx, P, sg, neckAngle(shx, shy, 0, sg, L * 0.74, -D * 0.45)); ctx.restore();
+      }
       setTint(null);
       return;
     }
@@ -633,6 +844,7 @@
     fillStroke(ctx, T(lk.fur));
     drawMarkings(ctx, lk, L, D);
     if (lk.fluff) drawFluffBack(ctx, lk, L, D);
+    if (P.dirt > 0.02) drawBodyDirt(ctx, L, D, P.dirt);
     // haunch + shoulder contour lines
     ctx.strokeStyle = T(OL); ctx.lineWidth = 1.6; ctx.globalAlpha = 0.45; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(hipB[0] + 4, hipB[1] - 4, D * 0.62, -2.5, -0.9); ctx.stroke();
@@ -660,19 +872,22 @@
       ctx.fillStyle = T('#5b3b20'); ctx.fillRect(-7, 3, 14, 2); ctx.fillRect(-7, 11, 14, 2);
       ctx.restore();
     }
-    // head
+    // head (+ astronaut helmet: O2 tank on the back, dome over the head)
     var R = lk.head;
-    ctx.save();
     var hx = L * 0.72 + R * 0.5, hy = -D * 0.62 - R * 0.32;
     if (mode === 'curl') { hx = L * 0.55; hy = D * 0.1; }
-    ctx.translate(hx, hy);
     var hr = P.headRot || 0;
     if (mode === 'sit' || mode === 'stopped') hr += Math.sin(t * 2.5) * 0.08 + 0.15;
     if (mode === 'curl') hr += 0.9;
+    var hg = P.helmet ? helmetGeo(lk) : null, nAng = 0;
+    if (hg) { nAng = neckAngle(hx, hy, hr, hg, L * 0.74, -D * 0.45); drawO2Tank(ctx, P, L, D, hx, hy, hr, hg, nAng); }
+    ctx.save();
+    ctx.translate(hx, hy);
     ctx.rotate(hr);
     drawHead(ctx, dog, P);
+    if (hg) drawHelmet(ctx, P, hg, nAng);
     ctx.restore();
-    if (P.wings) drawHalo(ctx, P, hx + 2, hy - R * 1.45);
+    if (P.wings) drawHalo(ctx, P, hx + 2, hg ? hy + hg.cy - hg.r * helmetLook(P).sc - 8 : hy - R * 1.45);
     // heat glow overlay (warming up before the meteor)
     var heat = P.heat || 0;
     if (heat > 0.05) {
@@ -774,7 +989,10 @@
     var dog = world.dog, x = view.player.x, y = view.player.y, a = view.player.angle, t = world.time;
     var speed = Math.hypot(p.vx, p.vy);
     var P = { t: t, speed: speed, mode: 'fly', flap: clamp(1 - p.flapT / 0.45, 0, 1), wings: p.wings > 0, heat: p.heat || 0,
-      expr: 'open', mouth: 'grin', brow: 0, blink: blinkAt(t), goggles: 'on', earLift: 0 };
+      expr: 'open', mouth: 'grin', brow: 0, blink: blinkAt(t), goggles: 'on', earLift: 0,
+      dirt: p.dirty > 0 ? clamp(p.dirty / 1.5, 0, 1) : 0 };   // mud fades out over the last 1.5 s
+    var hp = p.mode === 'sled' ? null : helmetPose(t);
+    if (hp) { P.helmet = hp; P.zeroG = hp.off ? 1 - hp.off : clamp((hp.k - 0.3) / 0.5, 0, 1); }
 
     // ---- sled on the ramp
     if (p.mode === 'sled') {
@@ -833,6 +1051,9 @@
     } else if (p.tow && p.tow.kind === 'ufo') {
       P.mode = 'ufo'; P.expr = 'wide'; P.mouth = 'o'; P.brow = -0.8; P.speed = 500; P.earLift = -0.6;
       angle = Math.sin(t * 1.5) * 0.35;
+    } else if (p.tow && p.tow.kind === 'heli') {
+      P.mode = 'ufo'; P.expr = 'happy'; P.mouth = 'grin'; P.speed = 700;      // dangling from the skids, loving it
+      angle = Math.sin(t * 2.2) * 0.2;
     } else if (p.tow && p.tow.kind === 'sleigh') {
       P.mode = 'sleigh'; P.expr = 'happy'; P.mouth = 'grin';
     } else if (p.stomping) {
@@ -853,6 +1074,7 @@
       if (!frozen && cold > 0.4) { P.mouth = 'grit'; P.expr = 'wide'; }
     }
     if (frozen) { P.t = frozenAt; P.expr = 'wide'; P.mouth = 'o'; P.flap = 0; P.blink = false; }
+    if (P.dirt > 0.02 && !P.tint) P.tint = { c: [112, 80, 48], a: 0.2 * P.dirt };
     // zapped: skeleton flash, then frazzled + dizzy
     if (p.stun > 0) {
       var since = stunMax - p.stun;
@@ -896,6 +1118,7 @@
     if (frozen) drawIceBlock(ctx, p.frozen, t);
     if (p.mode === 'crater') drawSmoke(ctx, t);
     ctx.restore();
+    if (P.dirt > 0.02 && !frozen) drawCrumbs(ctx, SX, SY, zk, t, P.dirt);
   };
 
   // silhouette of the dog rendered offscreen, then stamped round the dog as a thin rim + soft glow

@@ -32,7 +32,7 @@ async function oneRun(idx) {
   await page.keyboard.press('Space');
   await page.waitForFunction(() => DL.Game.state === 'ramp', null, { timeout: 3000 });
   await page.waitForFunction(() => DL.Game.world.ramp.cue, null, { timeout: 10000, polling: 16 });
-  await page.waitForFunction(() => DL.Game.world.ramp.ttl < 0.12 || DL.Game.state !== 'ramp', null, { timeout: 5000, polling: 8 });
+  await page.waitForFunction(() => DL.Game.world.ramp.ttl < (DL.Game.jumpPerfectMid ? DL.Game.jumpPerfectMid() + 0.012 : 0.12) || DL.Game.state !== 'ramp', null, { timeout: 5000, polling: 8 }); // aim at the PERFECT band
   await page.keyboard.press('Space');
   await page.waitForFunction(() => DL.Game.state !== 'ramp', null, { timeout: 3000 });
   const t0 = Date.now();
@@ -51,7 +51,7 @@ async function oneRun(idx) {
       }
       const tl = p.vy < 0 ? p.y / -p.vy : 99, landX = p.x + p.vx * Math.min(tl, 3);
       const hole = w.objects.some((o) => o.type === 'hole' && o.x > p.x - 100 && Math.abs(o.x - landX) < o.w / 2 + 160);
-      return { state: G.state, x: p.x, y: p.y, vx: p.vx, vy: p.vy, st: p.stamina, frozen: p.frozen, heat: p.heat, zone: p.inStompZone, ground: p.onGround, tow: !!p.tow, meteor: p.meteor, lane, hole, cost: C.FLAP_COST };
+      return { risk: !!p.holeRisk, state: G.state, x: p.x, y: p.y, vx: p.vx, vy: p.vy, st: p.stamina, frozen: p.frozen, heat: p.heat, zone: p.inStompZone, ground: p.onGround, tow: !!p.tow, meteor: p.meteor, lane, hole, cost: C.FLAP_COST };
     }, POL);
     if (s.state !== 'flight') break;
     let key = null;
@@ -60,6 +60,7 @@ async function oneRun(idx) {
     else if (s.heat > 0.25 && s.st > 11) key = 'Space';
     else if (POL === 'aim' && s.lane && !s.zone) { const tt = Math.min(0.35, (s.lane.x - s.x) / Math.max(300, s.vx)); if (s.y + s.vy * tt < s.lane.y - 30 && s.st > 12 && s.vy < 450) key = 'Space'; }
     else if (POL === 'aim' && s.hole && s.vy < 0 && s.y < 900 && !s.zone && s.st > s.cost) key = 'Space';
+    else if (s.risk && s.st > s.cost) key = 'Space'; // the HUD says HOP! over a hole (game sets p.holeRisk)
     else if (s.zone && s.st > 20) key = POL === 'aim' ? (s.hole ? null : 'ArrowDown') : 'Space';
     else if (s.vy < -300 && s.y > 300 && s.y < 900 && s.st > 45) key = 'Space';
     else if (s.ground && s.st > 30) key = 'Space';
@@ -82,6 +83,8 @@ console.table(rows);
 const ok = rows.filter((r) => r.km != null), km = ok.map((r) => r.km).sort((a, b) => a - b), t = ok.map((r) => r.t).sort((a, b) => a - b);
 const q = (a, p) => a[Math.min(a.length - 1, Math.floor(a.length * p))];
 console.log(`${POL} real-keyboard x${ok.length}: km p25/med/p75 ${q(km, .25)}/${q(km, .5)}/${q(km, .75)} | t med ${q(t, .5)} | clouds ${ok.filter((r) => r.ms.includes('clouds')).length} space ${ok.filter((r) => r.ms.includes('space')).length}`);
+const ends = {}; ok.forEach((r) => { ends[r.end] = (ends[r.end] || 0) + 1; });
+console.log('endings', Object.entries(ends).map(([k, v]) => `${k} ${v} (${Math.round(100 * v / ok.length)}%)`).join(' | '), '| jumps', JSON.stringify(ok.reduce((m, r) => { m[r.jump] = (m[r.jump] || 0) + 1; return m; }, {})));
 console.log('errors', errs);
 await browser.close();
 if (errs.length) process.exit(1);

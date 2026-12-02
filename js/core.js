@@ -30,10 +30,13 @@
 
     // ramp / jump
     RAMP_FRICTION: 0.035,
-    JUMP_CUE_TIME: 0.85,         // s (game time) before the lip the cue appears
-    JUMP_PERFECT_TIME: 0.11,     // s before lip counts as PERFECT
-    JUMP_GOOD_TIME: 0.40,        // s before lip counts as GOOD (else EARLY)
-    CUE_SLOWMO: 0.45,            // dramatic slow-mo while the cue is visible
+    // Jump timing is judged on r.ttl (game s to the lip). Real ms = game s / CUE_SLOWMO.
+    // Measured (tools/qa_jump.mjs): PERFECT ~80 ms real (was ~245 ms), GOOD ~560 ms + ~50 ms late grace.
+    JUMP_CUE_TIME: 0.95,         // s (game time) before the lip the cue appears (~1.4 s real)
+    JUMP_PERFECT_TIME: 0.078,    // PERFECT if JUMP_LATE_TIME <= ttl <= this (was 0.11 @ 0.45 slow-mo)
+    JUMP_LATE_TIME: 0.03,        // ttl below this = a hair late: counts as GOOD (jump event late:true), not a miss
+    JUMP_GOOD_TIME: 0.42,        // s before lip counts as GOOD (else EARLY)
+    CUE_SLOWMO: 0.6,             // gentle slow-mo while the cue is visible (was 0.45, which made PERFECT trivial)
     JUMP_MULT: { perfect: 1.22, good: 1.06, early: 0.94, missed: 0.55 },
     JUMP_KICK: { perfect: 780, good: 480, early: 260, missed: 0 },
 
@@ -49,6 +52,7 @@
     STOMP_COST: 12,
     STOMP_BOUNCE_VY: 1050,
     STOMP_BOUNCE_VX_MULT: 0.96,
+    HOP_VY: 560,                 // rescue hop when a flap cancels a stomp over / just before a hole
 
     // ground
     BOUNCE_REST: 0.52,
@@ -79,7 +83,7 @@
 
     // signposts (km from the Falkbuilt factory, Calgary)
     SIGNPOSTS: [
-      { km: 0.6, name: 'Calgary' },
+      { km: 0.6, name: 'Calgary', home: true },   // "Welcome to Calgary": you start here, so no km pill and not a HUD target
       { km: 12, name: 'Canada Olympic Park' },
       { km: 22, name: 'Bearspaw' },
       { km: 35, name: 'Cochrane' },
@@ -162,8 +166,10 @@
   };
 
   /* ------------------------------------------------------------------ input */
-  // Logical buttons: 'action' (Space / ArrowUp / W / tap), 'down' (ArrowDown / S),
-  // 'pause' (Esc / P), 'left'/'right' (menus), 'confirm' (Enter), 'mute' (M).
+  // Logical buttons: 'action' (Space / ArrowUp / W / left click / tap), 'down' (ArrowDown / S /
+  // right click in flight), 'pause' (Esc / P), 'left'/'right' (menus), 'confirm' (Enter), 'mute' (M).
+  // ArrowUp / W also set the silent 'up' flag alongside 'action': in flight that press is a pure
+  // FLAP (never SPACE's auto-stomp near the ground).
   var KEYMAP = {
     Space: 'action', ArrowUp: 'action', KeyW: 'action',
     ArrowDown: 'down', KeyS: 'down',
@@ -187,24 +193,48 @@
     if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
     if (e.repeat) return;
     down[b] = true;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') pending.up = 1;
     Input.press(b);
     if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
   }, { passive: false });
   window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; });
   window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
   DL.bindPointer = function (el) {
+    // right mouse button = dash down / stomp (the ↓ key), only while flying and unpaused so it
+    // never steers menus; left button / touch / pen = action as before; middle button ignored
+    function rightDown() {
+      var G = DL.Game;
+      down.down = true;
+      if (G && G.state === 'flight' && !G.paused) Input.press('down');
+    }
     el.addEventListener('pointerdown', function (e) {
       e.preventDefault();
+      if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
+      if (e.pointerType === 'mouse' && e.button === 2) { rightDown(); return; }
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       down.action = true;
       Input.pointerActive = true;
       Input.press('action');
-      if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
     }, { passive: false });
-    var up = function () { down.action = false; };
+    // chorded buttons (right click while the left is held) arrive as pointermove, not pointerdown
+    el.addEventListener('pointermove', function (e) {
+      if (e.pointerType === 'mouse' && e.button === 2 && (e.buttons & 2)) rightDown();
+    });
+    var up = function (e) {
+      if (e && e.pointerType === 'mouse' && e.button === 2) { down.down = false; return; }
+      down.action = false;
+    };
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointercancel', function () { down.action = false; down.down = false; });
     el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   };
+  // no browser context menu anywhere on the game stage (the DOM HUD/menus sit over the canvas);
+  // text fields (pilot name) keep theirs for paste
+  window.addEventListener('contextmenu', function (e) {
+    var t = e.target, stage = document.getElementById('stage');
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+    if (!stage || stage.contains(t)) e.preventDefault();
+  });
 
   /* -------------------------------------------------------- canvas & viewport */
   DL.screen = { w: 960, h: 540, dpr: 1, canvas: null, ctx: null, dprScale: 1 };

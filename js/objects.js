@@ -31,7 +31,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -52,8 +52,18 @@
     lane: { launchKm: 3, launchMinY: 1100, minY: 2700, maxY: 4800, minVy: -900, gapKm: [5, 7], growKm: 2.5, max: 3, n: 7, dx: 230, climb: 520, launchClimb: 560, riseMin: 30, riseMax: 95, magnetR: 150, rocketMagnetR: 220 },
     // stomp-bounce chains: each consecutive stomp landing (no plain landing in between) adds
     // `step` to the horizontal speed multiplier (cap `max`) and `vyStep` to the bounce height.
-    chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 }
+    chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 },
+    // spawn-rate multipliers. rocket: applied to every random rocket/firework placement (+15% rockets per run).
+    spawn: { rocket: 1.16 },
+    // Falkbuilt heavy-lift helicopter hauling a bucket of dirt (rare: `chance` per run, appears between km[0]..km[1]
+    // once the dog is below maxY; gives up past deadlineKm). Skids = hitch a ride (tow), bucket = dirt dump (p.dirty).
+    heli: { scale: 1.2, chance: 0.22, km: [4, 18], deadlineKm: 40, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
+            ride: { t: 1.7, vx: 1800, rise: 650, releaseVy: 420, releaseVx: 120 },
+            dirty: 4, dirtyVxMul: 0.86, dirtyVy: 220, dirtyDrag: 0.05 },
+    // hole warnings: holes in the landing path pulse once the dog is this low (and descending) or sliding
+    holeWarn: { alt: 470, slideT: 1.3 }
   });
+  function RM() { return (T.spawn && T.spawn.rocket) || 1; }
 
   O.reset = function (w) {
     w.objects = [];
@@ -62,6 +72,8 @@
     w.cold = 0;
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
+    w.heli = null;
+    if (w.player) w.player.dirty = 0;
     parts.length = 0; shells.length = 0;
   };
 
@@ -83,7 +95,8 @@
     lane: { w: 2000, h: 800 },
     hole: { w: 240, y: 0 },
     crater: { w: 340, y: 0 },
-    ufo: { r: 150 }
+    ufo: { r: 150 },
+    helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -232,7 +245,7 @@
     // ---- low sky
     var arcs = r.int(1, 2);
     for (var k = 0; k < arcs; k++) c.randomGifts(r.next() < 0.65 ? 200 : 1200, r.next() < 0.65 ? 1300 : 2100, 0.06);
-    if (r.chance(0.30)) c.place('rocket', 300, 2200, 120, { variant: r.chance(0.4) ? 'firework' : 'rocket' });
+    if (r.chance(0.30 * RM())) c.place('rocket', 300, 2200, 120, { variant: r.chance(0.4) ? 'firework' : 'rocket' });
     if (r.chance(0.08)) c.place('wings', 500, 2200, 120);
     if (r.chance(0.07)) c.place('sleigh', 1400, 2300, 260);
     if (km > 2 && r.chance(0.06)) c.place('reindeer', 700, 2000, 200, { variant: 'flying', vx: 260 });
@@ -241,7 +254,7 @@
     if (r.chance(0.07)) {
       // ring of gifts around a prize
       var ringX = r.range(x0 + 300, x1 - 300), ringY = r.range(700, 1900);
-      if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); O.spawn(w, r.chance(0.6) ? 'rocket' : 'wings', ringX, ringY, r.chance(0.5) ? { variant: 'firework' } : null); }
+      if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); O.spawn(w, r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings', ringX, ringY, r.chance(0.5) ? { variant: 'firework' } : null); }
     }
   }
 
@@ -254,13 +267,13 @@
     if (y0 >= CFG.SPACE_Y) {
       // space: sparse, golden gifts, a rare rocket
       if (r.chance(0.4)) c.randomGifts(lo, hi, 0.35);
-      if (r.chance(0.06)) c.place('rocket', lo, hi, 120, { variant: 'rocket' });
+      if (r.chance(0.06 * RM())) c.place('rocket', lo, hi, 120, { variant: 'rocket' });
       return;
     }
     var low = b === 1;
     var arcs = r.chance(low ? 0.75 : 0.5) ? 1 : 0;
     for (var k = 0; k < arcs; k++) c.randomGifts(lo, hi, low ? 0.12 : 0.2);
-    if (r.chance(low ? 0.18 : 0.10)) c.place('rocket', lo, hi, 120, { variant: r.chance(0.45) ? 'firework' : 'rocket' });
+    if (r.chance((low ? 0.18 : 0.10) * RM())) c.place('rocket', lo, hi, 120, { variant: r.chance(0.45) ? 'firework' : 'rocket' });
     if (r.chance(low ? 0.07 : 0.05)) c.place('wings', lo, hi, 120);
     if (r.chance(low ? 0.12 : 0.06)) c.place('sleigh', lo, hi, 260);
     if (low && r.chance(0.05)) c.place('reindeer', lo, hi, 200, { variant: 'flying', vx: 260 });
@@ -268,6 +281,9 @@
     if (km > 3 && r.chance(0.12)) c.place('storm', lo, hi, 330);
     if (km > 6 && r.chance(low ? 0.2 : 0.26)) c.place('wind', lo, hi, 700);
   }
+
+  // debug / QA: generate one cell directly (b = 0 -> ground cell)
+  O._genCell = function (w, i, b) { if (b) genSky(w, i, b); else genGround(w, i); };
 
   function generate(w) {
     var p = w.player;
@@ -286,7 +302,89 @@
       }
     }
     laneDirector(w, p);
+    heliDirector(w, p);
   }
+
+  /* ------------------------------------------------------------ helicopter */
+  // Once per run (TUNE.heli.chance, decided from the seed) a Falkbuilt heavy-lift helicopter crosses the
+  // low sky with a bucket of dirt on a long cable. It enters just off-screen ahead (right-edge cue first),
+  // placed so the dog's no-input path runs somewhere between the skids (ride) and the bucket (dirt dump).
+  function heliDirector(w, p) {
+    var H = T.heli, hz = w.heli;
+    if (!hz) {
+      var r0 = cellRng(w, 911, 93);
+      hz = w.heli = { armed: r0.chance(H.chance), x: U.fromKm(r0.range(H.km[0], H.km[1])), off: r0.range(60, 560), done: false };
+    }
+    if (!hz.armed || hz.done || p.x < hz.x) return;
+    if (U.toKm(p.x) > H.deadlineKm) { hz.done = true; return; }
+    if (p.tow || p.meteor || p.boost || p.crashed || p.onGround || p.vx < 600 || p.y > H.maxY || p.y < 120) return;
+    var view = viewRect(w, 0);
+    var x = Math.max(view ? view.r + 420 : p.x + 2400, p.x + 1600);
+    var vh = Math.min(H.vx, p.vx * 0.3);
+    var meet = x + vh * (x - p.x) / Math.max(300, p.vx - vh);
+    var y0 = U.clamp(predictPath(w, p, [meet])[0] + hz.off, H.minY, H.topY), y = null, fallback = null;
+    // keep clear of an active boost lane (its gifts / prize firework + label) and of loose rockets/fireworks/wings:
+    // try the planned height, then nudge it; if every height sits on a lane, wait until the dog is past it
+    var tries = [0, 280, -280, 560, -560];
+    for (var t = 0; t < tries.length && y == null; t++) {
+      var cy = U.clamp(y0 + tries[t], H.minY, H.topY), laneHit = false, pickHit = false;
+      for (var i = 0; i < w.objects.length && !laneHit; i++) {
+        var lo = w.objects[i];
+        if (lo.type === 'lane') {
+          if (laneActive(lo, p) && heliLaneClash(x, cy, vh, p, lo.x - lo.w / 2, lo.x + lo.w / 2, lo.y - lo.h / 2, lo.y + lo.h / 2)) laneHit = true;
+        } else if ((lo.type === 'rocket' || lo.type === 'wings') && !lo.used && !pickHit) {
+          if (heliLaneClash(x, cy, vh, p, lo.x - 90, lo.x + 90, lo.y - 90, lo.y + 190)) pickHit = true;
+        }
+      }
+      if (laneHit) continue;
+      if (!pickHit) y = cy; else if (fallback == null) fallback = cy;
+    }
+    if (y == null && fallback != null) {
+      // only loose pickups in the way at every height: lift/drop the off-screen ones clear of rotor and bucket
+      y = fallback;
+      for (var j = 0; j < w.objects.length; j++) {
+        var po = w.objects[j];
+        if ((po.type !== 'rocket' && po.type !== 'wings') || po.used || po.lane || (view && po.x < view.r + 100)) continue;
+        if (!heliLaneClash(x, y, vh, p, po.x - 90, po.x + 90, po.y - 90, po.y + 190)) continue;
+        var up = y + 200 + 300, dn = y - 720 - 330;
+        po.y = dn > 260 && Math.abs(dn - po.y) < Math.abs(up - po.y) ? dn : up;
+      }
+    }
+    if (y == null) return;
+    hz.done = true;
+    hz.obj = O.spawn(w, 'helicopter', x, y, { vx: vh });
+  }
+  // a lane still matters until its prize is taken or the dog is well past it
+  function laneActive(lo, p) { return !(lo.rocket && (lo.rocket.used || p.x > lo.rocket.x + 300)); }
+  // would a flying helicopter at (hx, hy) moving at vh overlap the box [lx0..lx1]x[ly0..ly1] before the dog
+  // has flown past it? Covers the rotor/body (+-380 x, +200 up) and the bucket on its cable (~700 below).
+  function heliLaneClash(hx, hy, vh, p, lx0, lx1, ly0, ly1) {
+    var k = T.heli.scale / 1.2, pad = 140;
+    if (hy + 200 * k + pad < ly0 || hy - 720 * k - pad > ly1) return false;
+    var tPass = Math.max(0, lx1 + 600 - p.x) / Math.max(300, p.vx);
+    var hx0 = hx - 380 * k - pad, hx1 = hx + vh * tPass + 380 * k + pad;
+    return hx1 > lx0 && hx0 < lx1;
+  }
+  // a new lane is about to be placed over [x0..x1]x[y0..y1]: if the flying helicopter would sit on it, move it
+  // out of the way (still off-screen: remove it and re-arm it for after the lane) or hold the lane back (in view).
+  function laneClearOfHeli(w, p, x0, x1, y0, y1, view) {
+    var hz = w.heli, o = hz && hz.obj;
+    if (!o || o.phase !== 'fly' || w.objects.indexOf(o) < 0) return true;
+    if (!heliLaneClash(o.x, o.y, o.vx, p, x0 - 200, x1 + 200, y0 - 200, y1 + 200)) return true;
+    if (view && o.x - 380 * T.heli.scale / 1.2 > view.r) {
+      w.objects.splice(w.objects.indexOf(o), 1);
+      hz.obj = null; hz.done = false; hz.x = x1 + 600;
+      return true;
+    }
+    return false;
+  }
+  // bucket centre (world) for a given swing angle: hook under the belly, cable, then the sling chains
+  function heliBucket(o) {
+    var k = T.heli.scale, a = o.swing || 0, L = (T.heli.cable + 105) * k;
+    return [o.x + 40 * k + Math.sin(a) * L, o.y - 50 * k - Math.cos(a) * L];
+  }
+  // where the helicopter sits while the dog hangs from its front skid
+  function heliTowPos(px, py) { var k = T.heli.scale; return [px - 80 * k, py + 105 * k + 20]; }
 
   /* ------------------------------------------------------------ boost lanes */
   // Lanes of glowing gifts that lead to a guaranteed rocket/firework, so a skilled
@@ -338,8 +436,10 @@
     var pts = [];
     for (k = 0; k < L.n; k++) pts.push([xs[k], ys + k * rise + Math.sin(k / (L.n - 1) * Math.PI) * 30]);
     var ry = pts[L.n - 1][1] + rise * (rx - xs[L.n - 1]) / L.dx + 30;
-    // clear the lane of storms / arctic wind that are still off-screen
     var y0 = Math.min(pts[0][1], ry), y1 = Math.max(pts[0][1], ry);
+    // never put a lane under the Falkbuilt helicopter (rotor over the FIREWORK! label): move it or wait
+    if (!laneClearOfHeli(w, p, x0, rx, y0, y1, viewRect(w, 0))) return;
+    // clear the lane of storms / arctic wind that are still off-screen
     for (var i = w.objects.length - 1; i >= 0; i--) {
       var o = w.objects[i];
       if (o.type !== 'storm' && o.type !== 'wind') continue;
@@ -428,6 +528,22 @@
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
 
+    // covered in dirt (helicopter bucket): a modest drag until it shakes off
+    if (p.dirty > 0) {
+      p.dirty = flying && !p.crashed ? Math.max(0, p.dirty - dt) : p.dirty;
+      if (flying && !p.tow && !p.crashed) p.vx -= p.vx * T.heli.dirtyDrag * dt;
+    }
+    // hole warnings: where would the dog touch down from here?
+    var hwX0 = 0, hwX1 = -1, hwLand = null;
+    if (flying && !p.crashed && !p.tow) {
+      if (p.onGround) { hwX0 = p.x - 40; hwX1 = p.x + p.vx * T.holeWarn.slideT; hwLand = null; }
+      else if (p.y < T.holeWarn.alt && (p.vy < 0 || p.stomping || p.meteor)) {
+        var gW = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * dog.weight;
+        var tl = (p.vy + Math.sqrt(Math.max(0, p.vy * p.vy + 2 * gW * Math.max(0, p.y)))) / Math.max(1, gW);
+        hwLand = p.x + p.vx * tl; hwX0 = p.x - 40; hwX1 = hwLand + 260;
+      }
+    }
+
     var inWind = false, inUpdraft = false;
     var list = w.objects;
     for (var i = list.length - 1; i >= 0; i--) {
@@ -465,7 +581,8 @@
           if (o.lane && !o.used && flying && !p.meteor && !p.tow) {
             // lane rockets home in on a dog that made it close: "within reach"
             var lr = T.lane.rocketMagnetR, ld2 = U.dist2(p.x, p.y, o.x, o.y);
-            if (ld2 < lr * lr) { var lk = Math.min(1, dt * 6); o.x += (p.x - o.x) * lk; o.y += (p.y - o.y) * lk; }
+            // (carried along at the dog's own velocity, so it closes in instead of trailing ~180 u behind forever)
+            if (ld2 < lr * lr) { var lk = Math.min(1, dt * 6); o.x += (p.x - o.x) * lk + p.vx * dt; o.y += (p.y - o.y) * lk + p.vy * dt; }
           }
           if (!o.used && flying && !p.meteor && touch(p, o, 55)) {
             o.used = true;
@@ -601,8 +718,58 @@
           // fades out once the dog is past the rocket (or grabbed it)
           if (o.rocket && (o.rocket.used || p.x > o.rocket.x + 300)) o.done = Math.min(1, (o.done || 0) + dt * 2.5);
           break;
-        case 'hole':
+        case 'hole': {
+          var inPath = hwX1 > hwX0 && o.x + o.w / 2 > hwX0 && o.x - o.w / 2 < hwX1;
+          o.danger = inPath && (hwLand == null || Math.abs(hwLand - o.x) < o.w / 2 + 90);
+          o.warn = U.clamp((o.warn || 0) + (inPath && !o.splat ? dt * 7 : -dt * 3), 0, 1);
           break;
+        }
+        case 'helicopter': {
+          var H = T.heli;
+          if (o.phase === 'fly') {
+            o.x += o.vx * dt; o.y += Math.sin(o.t * 1.1 + o.seed) * 22 * dt;
+          } else if (o.phase === 'tow') {
+            var tp = heliTowPos(p.x, p.y); o.x = tp[0]; o.y = tp[1];
+            if (!p.tow || p.tow.obj !== o) { o.phase = 'leave'; o.t = 0; o.vx = Math.max(900, p.vx * 0.8); }
+          } else if (o.phase === 'leave') {
+            o.x += o.vx * dt; o.y += 420 * dt;
+            if (o.t > 6) { list.splice(i, 1); break; }
+          }
+          // the bucket swings on its cable (damped spring toward a speed-dependent trailing angle)
+          var sTarget = (o.phase === 'tow' ? -0.7 : o.phase === 'leave' ? -0.4 : -0.05) + Math.sin(o.t * 1.25 + o.seed) * 0.13;
+          o.swingV += (-(o.swing - sTarget) * 5 - o.swingV * 0.9) * dt;
+          o.swing += o.swingV * dt;
+          var B = heliBucket(o);
+          if (o.phase === 'fly' && !o.dumped && Math.random() < dt * 9) part('dirt', B[0] + rnd(-45, 45), B[1] - 40, o.vx * 0.6 + rnd(-30, 30), rnd(-80, 0), rnd(1, 1.6), rnd(5, 9), Math.random() < 0.5 ? '#6b4a2b' : '#8a6239', { g: 900, drag: 0.4 });
+          if (o.dumped && o.dumpT < 1.1) {
+            o.dumpT += dt;
+            for (var dd = 0; dd < 3; dd++) part('dirt', B[0] + rnd(-30, 30), B[1] - 30, o.vx * 0.5 + rnd(-90, 90), rnd(-260, -60), rnd(0.9, 1.5), rnd(7, 13), dd % 2 ? '#5a3d22' : '#8a6239', { g: 1000, drag: 0.4 });
+          }
+          if (flying && !p.meteor && !p.tow && !p.crashed && o.phase === 'fly') {
+            var hk = H.scale, hx = (p.x - (o.x + 50 * hk)) / (230 * hk), hy = (p.y - (o.y - 30 * hk)) / (105 * hk);
+            if (!o.used && hx * hx + hy * hy < 1) {
+              // hitch a ride on the skids: a short tow up and forward
+              var HR = H.ride;
+              o.used = true; o.phase = 'tow'; o.t = 0;
+              p.tow = { kind: 'heli', t: HR.t, vx: Math.max(p.vx, HR.vx), vy: 0, ty: p.y + HR.rise, releaseVy: HR.releaseVy, releaseVx: HR.releaseVx, obj: o };
+              p.stomping = false; p.onGround = false; p.fallT = 0;
+              if (p.frozen > 0) DL.Game.thaw(false);
+              E.emit('tow', { kind: 'heli', phase: 'start', x: p.x, y: p.y });
+              E.emit('heliRide', { x: p.x, y: p.y, obj: o });
+            } else if (!o.dumped && U.dist2(p.x, p.y, B[0], B[1]) < (H.bucketR * hk + 40) * (H.bucketR * hk + 40)) {
+              // straight into the dirt bucket: falked up
+              o.dumped = true; o.dumpT = 0; o.swingV += p.vx > 0 ? 2.4 : -2.4;
+              p.dirty = H.dirty;
+              p.vx *= H.dirtyVxMul; p.vy -= H.dirtyVy; p.stomping = false;
+              for (var dk = 0; dk < 36; dk++) part('dirt', p.x + rnd(-50, 50), p.y + rnd(-30, 60), p.vx * rnd(0.55, 0.95) + rnd(-380, 380), p.vy * 0.5 + rnd(-200, 520), rnd(0.7, 1.4), rnd(6, 14), dk % 3 ? '#6b4a2b' : '#3f2a17', { g: 1100, drag: 0.6 });
+              for (var dp = 0; dp < 8; dp++) part('dust', p.x + rnd(-60, 60), p.y + rnd(-40, 40), p.vx * rnd(0.6, 0.9) + rnd(-120, 120), p.vy * 0.4 + rnd(-40, 160), rnd(0.8, 1.3), rnd(60, 110), '150,112,72', { drag: 1.2 });
+              if (DL.FX) { DL.FX.burst('debris', p.x, p.y, { n: 12, speed: 520, vx: p.vx * 0.3 }); DL.FX.shake(0.25); }
+              E.emit('dirtDump', { x: p.x, y: p.y, obj: o });
+              E.emit('falkedUp', { reason: 'dirt', x: p.x, y: p.y });
+            }
+          }
+          break;
+        }
         case 'ufo':
           if (o.phase === 'approach') {
             // swoop toward the player, matching speed
@@ -802,21 +969,71 @@
     ng.addColorStop(0, '#c99700'); ng.addColorStop(0.4, '#fff1a8'); ng.addColorStop(1, '#b07d00');
     c.fillStyle = ng; c.beginPath(); c.moveTo(x - wdt / 2 - 2, -len * 0.5); c.quadraticCurveTo(x - wdt * 0.2, -len * 0.82, x, -len * 0.9); c.quadraticCurveTo(x + wdt * 0.2, -len * 0.82, x + wdt / 2 + 2, -len * 0.5); c.closePath(); c.fill(); c.stroke();
   }
+  // festive firework rocket: long striped paper tube, star-tipped nose cone, gold foil fins, a long
+  // guide stick and a twisted fuse. Magenta/gold spiral paper (the plain rocket is red/white with blue fins).
+  var FW = { tubeTop: -74, tubeBot: 40, half: 17, tip: -128, fuseX: -3, fuseY: 66 };
+  function fireworkRocket(c) {
+    var h = FW.half, t0 = FW.tubeTop, t1 = FW.tubeBot, k;
+    // guide stick (lashed to the side of the tube, trailing far behind)
+    c.lineCap = 'round';
+    c.strokeStyle = '#7a5530'; c.lineWidth = 6; c.beginPath(); c.moveTo(h + 4, -24); c.lineTo(h + 4, 150); c.stroke();
+    c.strokeStyle = '#c9a06b'; c.lineWidth = 2; c.beginPath(); c.moveTo(h + 3, -22); c.lineTo(h + 3, 148); c.stroke();
+    // gold foil fins
+    var fg = c.createLinearGradient(-h - 22, 0, h + 22, 0);
+    fg.addColorStop(0, '#b07d00'); fg.addColorStop(0.5, '#fff1a8'); fg.addColorStop(1, '#b07d00');
+    c.fillStyle = fg; c.strokeStyle = '#7a5200'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(-h, t1 - 34); c.lineTo(-h - 22, t1 + 14); c.lineTo(-h - 18, t1 + 20); c.lineTo(-h, t1 + 4); c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(h, t1 - 34); c.lineTo(h + 22, t1 + 14); c.lineTo(h + 18, t1 + 20); c.lineTo(h, t1 + 4); c.closePath(); c.fill(); c.stroke();
+    // twisted green fuse out of the nozzle
+    c.strokeStyle = '#2f9e44'; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(0, t1 + 4); c.bezierCurveTo(8, t1 + 12, -10, t1 + 18, FW.fuseX, FW.fuseY); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 1.2; c.setLineDash([3, 3]);
+    c.beginPath(); c.moveTo(0, t1 + 4); c.bezierCurveTo(8, t1 + 12, -10, t1 + 18, FW.fuseX, FW.fuseY); c.stroke(); c.setLineDash([]);
+    // nozzle
+    c.fillStyle = '#495057'; rr(c, -h * 0.6, t1 - 2, h * 1.2, 9, 3); c.fill();
+    // the tube: magenta paper with gold + white spiral stripes and little stars
+    c.save();
+    rr(c, -h, t0, h * 2, t1 - t0, 5); c.clip();
+    c.fillStyle = '#c2255c'; c.fillRect(-h, t0, h * 2, t1 - t0);
+    for (k = -6; k < 12; k++) {
+      var y0 = t0 + k * 22;
+      c.fillStyle = '#ffd43b'; c.beginPath(); c.moveTo(-h, y0); c.lineTo(h, y0 - 16); c.lineTo(h, y0 - 7); c.lineTo(-h, y0 + 9); c.closePath(); c.fill();
+      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-h, y0 + 11); c.lineTo(h, y0 - 5); c.lineTo(h, y0 - 2); c.lineTo(-h, y0 + 14); c.closePath(); c.fill();
+    }
+    c.fillStyle = '#ffffff';
+    star4(c, -6, t0 + 30, 4.5); star4(c, 7, t0 + 62, 4); star4(c, -5, t0 + 92, 4.5);
+    var cg = c.createLinearGradient(-h, 0, h, 0);
+    cg.addColorStop(0, 'rgba(40,0,30,0.55)'); cg.addColorStop(0.32, 'rgba(255,255,255,0.28)'); cg.addColorStop(0.5, 'rgba(255,255,255,0)'); cg.addColorStop(1, 'rgba(40,0,30,0.6)');
+    c.fillStyle = cg; c.fillRect(-h, t0, h * 2, t1 - t0);
+    c.restore();
+    c.strokeStyle = '#6b0f35'; c.lineWidth = 2.5; rr(c, -h, t0, h * 2, t1 - t0, 5); c.stroke();
+    // silver foil collars
+    var sg = c.createLinearGradient(-h, 0, h, 0);
+    sg.addColorStop(0, '#868e96'); sg.addColorStop(0.4, '#f8f9fa'); sg.addColorStop(1, '#868e96');
+    c.fillStyle = sg; c.fillRect(-h - 1, t0 - 2, h * 2 + 2, 8); c.fillRect(-h - 1, t1 - 10, h * 2 + 2, 8);
+    // nose cone: gold paper with a red ring and a star on the tip
+    var ng = c.createLinearGradient(-h, 0, h, 0);
+    ng.addColorStop(0, '#c99700'); ng.addColorStop(0.4, '#fff1a8'); ng.addColorStop(1, '#b07d00');
+    c.fillStyle = ng; c.strokeStyle = '#7a5200'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(-h - 3, t0 - 1); c.quadraticCurveTo(-h * 0.3, t0 - 34, 0, FW.tip); c.quadraticCurveTo(h * 0.3, t0 - 34, h + 3, t0 - 1); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#e03131'; c.beginPath(); c.moveTo(-h * 0.62, t0 - 18); c.lineTo(h * 0.62, t0 - 18); c.lineTo(h * 0.5, t0 - 25); c.lineTo(-h * 0.5, t0 - 25); c.closePath(); c.fill();
+    c.fillStyle = '#ffffff'; star4(c, 0, FW.tip - 2, 9);
+    // painted sparkle accents around it
+    c.fillStyle = '#fff3bf'; star4(c, -34, -70, 7); star4(c, 36, -104, 6); star4(c, -30, 6, 5);
+  }
   function rocketSprite(variant) {
+    if (variant === 'firework') {
+      return sprite('rocket-firework', 170, 330, 85, 160, function (c) {
+        glowDisc(c, 0, -30, 92, '255,150,220', 0.6);
+        fireworkRocket(c);
+      });
+    }
     return sprite('rocket-' + variant, 170, 260, 85, 130, function (c) {
-      glowDisc(c, 0, 0, 82, variant === 'firework' ? '255,170,230' : '255,190,110', 0.55);
+      glowDisc(c, 0, 0, 82, '255,190,110', 0.55);
       c.strokeStyle = '#8d6e4a'; c.lineWidth = 4; c.lineCap = 'round';
-      if (variant === 'firework') {
-        c.beginPath(); c.moveTo(0, 30); c.lineTo(0, 110); c.stroke();
-        rocketBody(c, -20, '#2b9348', 70, 16);
-        rocketBody(c, 20, '#3a86ff', 70, 16);
-        rocketBody(c, 0, '#d62828', 92, 20);
-        c.fillStyle = '#ffd43b'; c.fillRect(-30, 18, 60, 7);
-      } else {
-        c.beginPath(); c.moveTo(0, 40); c.lineTo(0, 112); c.stroke();
-        rocketBody(c, 0, '#d62828', 100, 28);
-        c.fillStyle = '#ffd43b'; star4(c, 0, 0, 7);
-      }
+      c.beginPath(); c.moveTo(0, 40); c.lineTo(0, 112); c.stroke();
+      rocketBody(c, 0, '#d62828', 100, 28);
+      c.fillStyle = '#ffd43b'; star4(c, 0, 0, 7);
     });
   }
 
@@ -1000,6 +1217,102 @@
     });
   }
 
+  /* ------------------------------------------------------------ Falkbuilt helicopter */
+  // heavy-lift helicopter facing west (+x), body centre at the origin, y down. Skids at y=+80,
+  // cargo hook at (40,+50), main rotor mast top at (41,-76), tail rotor hub at (-252,-58).
+  function heliSprite() {
+    return sprite('heli', 600, 300, 300, 150, function (c) {
+      var orange = '#ff7a1a', dk = '#9a3412';
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      // skids + struts
+      c.strokeStyle = '#343a40'; c.lineWidth = 7;
+      c.beginPath(); c.moveTo(-6, 36); c.lineTo(-18, 80); c.moveTo(118, 36); c.lineTo(128, 80); c.stroke();
+      c.lineWidth = 8; c.beginPath(); c.moveTo(-60, 81); c.lineTo(170, 81); c.quadraticCurveTo(196, 81, 198, 66); c.stroke();
+      c.strokeStyle = '#868e96'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(-56, 78); c.lineTo(168, 78); c.stroke();
+      // tail fin + stabiliser
+      c.fillStyle = orange; c.strokeStyle = dk; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(-222, -6); c.lineTo(-262, -92); c.lineTo(-238, -96); c.lineTo(-200, -12); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-232, -40); c.lineTo(-248, -76); c.lineTo(-240, -78); c.lineTo(-224, -42); c.closePath(); c.fill();
+      c.fillStyle = '#e8590c'; c.beginPath(); c.moveTo(-214, 6); c.lineTo(-262, 14); c.lineTo(-262, 22); c.lineTo(-208, 16); c.closePath(); c.fill();
+      // tail boom
+      var bg = c.createLinearGradient(0, -32, 0, 24);
+      bg.addColorStop(0, '#ffa94d'); bg.addColorStop(0.5, orange); bg.addColorStop(1, '#d9480f');
+      c.fillStyle = bg; c.strokeStyle = dk; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(-20, -32); c.lineTo(-256, -16); c.lineTo(-256, 8); c.lineTo(-20, 26); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-20, 12); c.lineTo(-256, 2); c.lineTo(-256, 6); c.lineTo(-20, 18); c.closePath(); c.fill();
+      c.save(); c.translate(-132, -6); c.rotate(-0.04);
+      c.font = '900 22px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 3; c.strokeStyle = dk; c.strokeText('FALKBUILT', 0, 0); c.fillStyle = '#ffffff'; c.fillText('FALKBUILT', 0, 0);
+      c.restore();
+      // engine hump + exhaust
+      c.fillStyle = '#e9ecef'; c.strokeStyle = '#495057'; c.lineWidth = 2.5;
+      rr(c, -30, -66, 150, 26, 12); c.fill(); c.stroke();
+      c.fillStyle = '#495057'; rr(c, -44, -60, 18, 14, 4); c.fill();
+      c.fillStyle = '#343a40'; c.fillRect(36, -80, 10, 16);
+      // fuselage
+      var fg = c.createLinearGradient(0, -48, 0, 46);
+      fg.addColorStop(0, '#ffb066'); fg.addColorStop(0.35, orange); fg.addColorStop(1, '#c2410c');
+      c.fillStyle = fg; c.strokeStyle = dk; c.lineWidth = 3.5;
+      c.beginPath();
+      c.moveTo(-44, -40); c.lineTo(130, -46); c.bezierCurveTo(186, -46, 226, -18, 230, 6);
+      c.bezierCurveTo(232, 30, 196, 44, 150, 44); c.lineTo(-30, 40); c.quadraticCurveTo(-56, 30, -56, 0); c.quadraticCurveTo(-56, -36, -44, -40);
+      c.closePath(); c.fill(); c.stroke();
+      // white belly band + stripe
+      c.save(); c.clip();
+      c.fillStyle = '#f8f9fa'; c.fillRect(-60, 16, 300, 40);
+      c.fillStyle = '#212529'; c.fillRect(-60, 12, 300, 5);
+      c.restore();
+      // cockpit glass with a Falker pilot in a yellow hard hat
+      var gg = c.createLinearGradient(130, -44, 210, 0);
+      gg.addColorStop(0, '#d0ebff'); gg.addColorStop(1, '#4dabf7');
+      c.fillStyle = gg; c.strokeStyle = '#1c3d5a'; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(126, -40); c.bezierCurveTo(176, -42, 208, -24, 220, -2); c.lineTo(150, -2); c.lineTo(126, -10); c.closePath(); c.fill();
+      c.fillStyle = '#ffd6a5'; c.beginPath(); c.arc(166, -16, 11, 0, TAU); c.fill();
+      c.fillStyle = '#212529'; c.beginPath(); c.arc(171, -18, 2, 0, TAU); c.fill();
+      c.fillStyle = '#ffd43b'; c.beginPath(); c.arc(166, -22, 13, Math.PI, TAU); c.fill(); c.fillRect(150, -23, 32, 4);
+      c.fillStyle = 'rgba(255,255,255,0.45)'; c.beginPath(); c.moveTo(140, -36); c.lineTo(176, -36); c.lineTo(160, -26); c.lineTo(136, -28); c.closePath(); c.fill();
+      c.strokeStyle = '#1c3d5a'; c.beginPath(); c.moveTo(126, -40); c.bezierCurveTo(176, -42, 208, -24, 220, -2); c.lineTo(150, -2); c.lineTo(126, -10); c.closePath(); c.stroke();
+      // cabin door + windows
+      c.strokeStyle = 'rgba(120,40,0,0.7)'; c.lineWidth = 2.5; rr(c, 40, -34, 62, 62, 6); c.stroke();
+      c.fillStyle = '#a5d8ff'; c.strokeStyle = '#1c3d5a'; c.lineWidth = 2;
+      rr(c, 50, -28, 40, 22, 5); c.fill(); c.stroke();
+      rr(c, -16, -30, 36, 20, 5); c.fill(); c.stroke();
+      // cargo hook
+      c.fillStyle = '#343a40'; rr(c, 32, 38, 18, 10, 3); c.fill();
+      // anti-collision beacon
+      c.fillStyle = '#ff3b3b'; c.beginPath(); c.arc(60, -68, 5, 0, TAU); c.fill();
+    });
+  }
+  // the dirt bucket hanging below (origin = bucket centre, y down)
+  function bucketSprite(full) {
+    return sprite(full ? 'bucket' : 'bucket-empty', 220, 240, 110, 150, function (c) {
+      // sling chains up to the ring
+      c.strokeStyle = '#495057'; c.lineWidth = 4; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(-64, -44); c.lineTo(0, -105); c.lineTo(64, -44); c.moveTo(-20, -46); c.lineTo(0, -105); c.lineTo(20, -46); c.stroke();
+      c.strokeStyle = '#212529'; c.lineWidth = 5; c.beginPath(); c.arc(0, -108, 8, 0, TAU); c.stroke();
+      // dirt heap
+      if (full) {
+        var dg = c.createLinearGradient(0, -86, 0, -36);
+        dg.addColorStop(0, '#9c6b3c'); dg.addColorStop(1, '#5a3d22');
+        c.fillStyle = dg;
+        c.beginPath(); c.moveTo(-66, -38); c.quadraticCurveTo(-50, -70, -20, -74); c.quadraticCurveTo(4, -90, 28, -72); c.quadraticCurveTo(56, -66, 66, -38); c.closePath(); c.fill();
+        c.fillStyle = '#3f2a17';
+        for (var k = 0; k < 7; k++) { c.beginPath(); c.arc(-44 + k * 15, -46 - (k % 3) * 9, 4 + (k % 2) * 2, 0, TAU); c.fill(); }
+      }
+      // bucket body (orange steel, dark rim, ribs)
+      var bg = c.createLinearGradient(-66, 0, 66, 0);
+      bg.addColorStop(0, '#a63e00'); bg.addColorStop(0.35, '#ff922b'); bg.addColorStop(1, '#8f3500');
+      c.fillStyle = bg; c.strokeStyle = '#4a1e00'; c.lineWidth = 3.5;
+      c.beginPath(); c.moveTo(-70, -42); c.lineTo(70, -42); c.lineTo(52, 50); c.quadraticCurveTo(0, 62, -52, 50); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#343a40'; rr(c, -74, -48, 148, 12, 4); c.fill();
+      c.strokeStyle = 'rgba(70,25,0,0.6)'; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(-34, -36); c.lineTo(-28, 52); c.moveTo(0, -36); c.lineTo(0, 56); c.moveTo(34, -36); c.lineTo(28, 52); c.stroke();
+      c.fillStyle = '#ffffff'; c.font = '900 15px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('DIRT', 0, 8);
+      c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(-56, -32, 10, 70);
+    });
+  }
+
   /* ------------------------------------------------------------ wind face */
   function windFaceSprite() {
     return sprite('windface', 360, 300, 180, 150, function (c) {
@@ -1072,19 +1385,25 @@
     ctx.stroke();
     ctx.restore();
   }
-  // soft glow on the right screen edge for an arctic wind / chinook just beyond the view, so you can plan ahead
+  // soft glow on the right screen edge for an arctic wind / chinook / helicopter just beyond the view, so you
+  // can plan ahead. The glow hands off to the thing itself: it keeps glowing (fading) until the zone is
+  // clearly in view (the chinook column's soft edge needs ~150 px + its transparent fringe), so there is no gap.
   function drawEdgeCues(ctx, v, w) {
     var list = w.objects, S = 2600;
     for (var i = 0; i < list.length; i++) {
-      var o = list[i];
-      if (o.type !== 'wind' && o.type !== 'chinook') continue;
-      var d = (o.x - o.w / 2) - v.right;
-      if (d < 0 || d > S) continue;
-      var yt = o.type === 'wind' ? o.y + o.h / 2 : o.h, yb = o.type === 'wind' ? o.y - o.h / 2 : 0;
+      var o = list[i], ty = o.type;
+      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter') continue;
+      if (ty === 'helicopter' && o.phase !== 'fly') continue;
+      var hsk = T.heli.scale, left = ty === 'helicopter' ? o.x - 270 * hsk : o.x - o.w / 2;
+      var d = left - v.right, inPx = -d * v.z;
+      var hold = ty === 'chinook' ? 150 + 0.12 * o.w * v.z : ty === 'wind' ? 40 : 120;
+      if (d > S || inPx > hold) continue;
+      var yt = ty === 'wind' ? o.y + o.h / 2 : ty === 'chinook' ? o.h : o.y + 120 * hsk;
+      var yb = ty === 'wind' ? o.y - o.h / 2 : ty === 'chinook' ? 0 : o.y - 540 * hsk;
       var st = U.clamp(v.sy(yt), 0, v.h - 70), sb = U.clamp(v.sy(yb), 70, v.h);
       if (sb - st < 70) { var mid = (st + sb) / 2; st = mid - 35; sb = mid + 35; }
-      var a = 0.95 * (1 - d / S) + 0.05, wdt = 120;
-      var col = o.type === 'wind' ? '110,185,255' : '255,150,50';
+      var a = d >= 0 ? 0.95 * (1 - d / S) + 0.05 : 1 - U.smoothstep(hold * 0.35, hold, inPx), wdt = 120;
+      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : '255,212,60';
       var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
       g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
       ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
@@ -1094,6 +1413,19 @@
       for (var k = 0; k < 2; k++) {
         var ax = v.w - 52 - k * 13 + bob;
         ctx.beginPath(); ctx.moveTo(ax - 8, ay); ctx.lineTo(ax, ay - 8); ctx.lineTo(ax, ay + 8); ctx.closePath(); ctx.fill();
+      }
+      if (ty === 'helicopter') {
+        // tiny helicopter silhouette with a spinning rotor next to the arrows
+        var hx = v.w - 30, hy2 = ay - 30;
+        ctx.fillStyle = 'rgba(154,52,18,' + Math.min(1, a * 1.4) + ')';
+        ctx.beginPath(); ctx.ellipse(hx, hy2, 11, 7, 0, 0, TAU); ctx.fill();
+        ctx.fillRect(hx - 24, hy2 - 2, 14, 3);
+        ctx.fillRect(hx - 3, hy2 - 11, 2, 4);
+        var rw = 16 * Math.abs(Math.cos(v.t * 20));
+        ctx.fillRect(hx - 2 - rw, hy2 - 12, rw * 2, 2);
+        ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(hx, hy2 + 7); ctx.lineTo(hx, hy2 + 18); ctx.stroke();
+        ctx.fillRect(hx - 5, hy2 + 18, 10, 6);
       }
     }
   }
@@ -1141,14 +1473,25 @@
       var P = lerpPos(o, v);
       at(ctx, v, P[0], P[1] + Math.sin(v.t * 4 + o.seed) * 10);
       ctx.rotate(0.55 + Math.sin(v.t * 2.2 + o.seed) * 0.06);
-      blit(ctx, rocketSprite(o.variant === 'firework' ? 'firework' : 'rocket'));
+      var isFw = o.variant === 'firework';
+      blit(ctx, rocketSprite(isFw ? 'firework' : 'rocket'));
       // fizzing fuse
-      var fy = o.variant === 'firework' ? 112 : 114;
+      var fx = isFw ? FW.fuseX : 0, fy = isFw ? FW.fuseY + 4 : 114;
       ctx.globalCompositeOperation = 'lighter';
       for (var k = 0; k < 4; k++) {
         var a = v.t * 37 + k * 1.7;
         ctx.fillStyle = k % 2 ? '#ffd43b' : '#ff922b';
-        star4(ctx, Math.sin(a) * 10, fy + Math.cos(a * 1.3) * 8, 5 + 3 * Math.abs(Math.sin(a * 2)));
+        star4(ctx, fx + Math.sin(a) * 10, fy + Math.cos(a * 1.3) * 8, 5 + 3 * Math.abs(Math.sin(a * 2)));
+      }
+      if (isFw) {
+        // festive twinkles around the firework
+        for (var tw = 0; tw < 5; tw++) {
+          var ta = v.t * (1.3 + tw * 0.21) + tw * 1.9 + o.seed, tr = 58 + (tw % 3) * 14;
+          ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(v.t * 5 + tw * 2.3));
+          ctx.fillStyle = FIREWORK_COLS[(tw + o.seed) % FIREWORK_COLS.length];
+          star4(ctx, Math.cos(ta) * tr * 0.7, -30 + Math.sin(ta) * tr, 6 + (tw % 2) * 3);
+        }
+        ctx.globalAlpha = 1;
       }
     },
     wings: function (ctx, v, o) {
@@ -1311,6 +1654,45 @@
   };
 
   var DRAW_BACK = {
+    helicopter: function (ctx, v, o) {
+      var P = o.phase === 'tow' ? heliTowPos(v.player.x, v.player.y) : lerpPos(o, v);
+      at(ctx, v, P[0], P[1], T.heli.scale);
+      var tilt = o.phase === 'tow' ? 0.16 : o.phase === 'leave' ? 0.1 : 0.05 + Math.sin(v.t * 1.1 + o.seed) * 0.03;
+      // cable + bucket hang straight down from the hook (world-aligned, swinging)
+      var hx = 40 * Math.cos(tilt) - 50 * Math.sin(tilt), hy = 40 * Math.sin(tilt) + 50 * Math.cos(tilt);
+      var a = o.swing || 0, L = T.heli.cable, sa = Math.sin(a), ca = Math.cos(a);
+      var rx = hx + sa * L, ry = hy + ca * L;
+      ctx.strokeStyle = '#212529'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.quadraticCurveTo((hx + rx) / 2 - sa * 12, (hy + ry) / 2, rx, ry); ctx.stroke();
+      ctx.save(); ctx.translate(rx + sa * 105, ry + ca * 105); ctx.rotate(-a + (o.dumped ? Math.min(1, (o.dumpT || 0) * 3) * 0.5 : 0));
+      blit(ctx, bucketSprite(!o.dumped));
+      ctx.restore();
+      ctx.rotate(tilt);
+      // tail rotor disc
+      ctx.save(); ctx.translate(-252, -58);
+      ctx.fillStyle = 'rgba(220,225,235,0.28)'; ctx.beginPath(); ctx.arc(0, 0, 36, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(52,58,64,0.75)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      var tr = v.t * 47 + o.seed;
+      ctx.beginPath(); ctx.moveTo(Math.cos(tr) * 34, Math.sin(tr) * 34); ctx.lineTo(-Math.cos(tr) * 34, -Math.sin(tr) * 34); ctx.stroke();
+      ctx.fillStyle = '#343a40'; ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.fill();
+      ctx.restore();
+      blit(ctx, heliSprite());
+      // beacon blink
+      if ((v.t * 1.6 + o.seed * 0.01) % 1 < 0.15) glowDisc(ctx, 60, -68, 28, '255,60,60', 0.9);
+      // main rotor: a blurred disc + two swept blades (foreshortened)
+      ctx.save(); ctx.translate(41, -80);
+      var rg = ctx.createLinearGradient(-250, 0, 250, 0);
+      rg.addColorStop(0, 'rgba(200,205,215,0)'); rg.addColorStop(0.2, 'rgba(200,205,215,0.35)'); rg.addColorStop(0.8, 'rgba(200,205,215,0.35)'); rg.addColorStop(1, 'rgba(200,205,215,0)');
+      ctx.fillStyle = rg; ctx.beginPath(); ctx.ellipse(0, 0, 250, 14, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(33,37,41,0.8)'; ctx.lineCap = 'round';
+      for (var b = 0; b < 2; b++) {
+        var ra = v.t * 21 + b * Math.PI + o.seed, bx = Math.cos(ra) * 250, by = Math.sin(ra) * 10;
+        ctx.lineWidth = 7 - 3 * Math.abs(Math.sin(ra));
+        ctx.beginPath(); ctx.moveTo(-bx * 0.06, -by * 0.06); ctx.lineTo(bx, by); ctx.stroke();
+      }
+      ctx.fillStyle = '#212529'; rr(ctx, -12, -6, 24, 10, 4); ctx.fill();
+      ctx.restore();
+    },
     reindeer: function (ctx, v, o) {
       if (o.variant === 'flying') return;
       at(ctx, v, o.x, 0);
@@ -1614,6 +1996,29 @@
         ctx.fillStyle = 'rgba(33,37,41,0.75)'; ctx.fillText('THIN ICE', px, py - 78 * z);
       }
       ctx.textBaseline = 'alphabetic';
+      // landing-path warning: pulsing red rings + flashing THIN ICE! (stronger when the dog would land in it)
+      var wn = o.warn || 0;
+      if (wn > 0.01) {
+        var pulse = 0.5 + 0.5 * Math.sin(v.t * (o.danger ? 16 : 10)), hot = o.danger ? 1 : 0.7;
+        ctx.globalAlpha = wn;
+        for (var ring = 0; ring < 2; ring++) {
+          var ph = (v.t * 1.8 + ring * 0.5) % 1;
+          ctx.strokeStyle = 'rgba(255,40,40,' + (hot * (1 - ph)) + ')'; ctx.lineWidth = Math.max(2, 7 * z);
+          ctx.beginPath(); ctx.ellipse(cx, cy, rx * (1.1 + ph * 0.6), ry * (1.4 + ph * 1.2), 0, 0, TAU); ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(255,50,50,' + (0.55 + 0.45 * pulse) * hot + ')'; ctx.lineWidth = Math.max(3, 10 * z);
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.18, ry * 1.55, 0, 0, TAU); ctx.stroke();
+        // bobbing chevrons pointing down at the hole + the label
+        var fs = Math.max(14, Math.round(36 * z)), ly = cy - Math.max(54, 150 * z) - pulse * 8 * Math.max(0.5, z);
+        ctx.fillStyle = 'rgba(255,60,60,' + (0.7 + 0.3 * pulse) + ')';
+        var cw = Math.max(10, 26 * z);
+        ctx.beginPath(); ctx.moveTo(cx - cw, ly + fs * 0.55); ctx.lineTo(cx + cw, ly + fs * 0.55); ctx.lineTo(cx, ly + fs * 0.55 + cw * 0.9); ctx.closePath(); ctx.fill();
+        ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        var lbl = o.danger ? 'THIN ICE!' : 'THIN ICE';
+        ctx.lineWidth = Math.max(3, fs * 0.2); ctx.strokeStyle = '#ffffff'; ctx.strokeText(lbl, cx, ly);
+        ctx.fillStyle = o.danger && pulse > 0.5 ? '#ff1f1f' : '#c92a2a'; ctx.fillText(lbl, cx, ly);
+        ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
+      }
     },
     crater: function (ctx, v, o) {
       var z = v.z, cx = v.sx(o.x), cy = v.sy(0) + 4 * z, rx = o.w / 2 * z;
@@ -1673,15 +2078,26 @@
     ctx.rotate(-v.player.angle);
     ctx.translate(-22, -26);
     ctx.rotate(Math.PI / 2);
-    var spr = rocketSprite(p.boost.kind === 'firework' ? 'firework' : 'rocket');
-    blit(ctx, spr);
-    // exhaust flame
+    var fwk = p.boost.kind === 'firework';
+    if (fwk) ctx.translate(-40, 46); // ride high on the dog's back so the whole striped rocket reads
+    var spr = rocketSprite(fwk ? 'firework' : 'rocket');
+    // exhaust flame (behind the tube); fireworks burn with a sparkly white-pink-violet jet
     ctx.globalCompositeOperation = 'lighter';
-    var fl = 70 + Math.sin(v.t * 60) * 18;
-    var g = ctx.createLinearGradient(0, 50, 0, 50 + fl * 2);
-    g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.3, 'rgba(255,170,60,0.9)'); g.addColorStop(1, 'rgba(255,60,0,0)');
+    var f0 = fwk ? FW.tubeBot + 6 : 50, fl = 70 + Math.sin(v.t * 60) * 18;
+    var g = ctx.createLinearGradient(0, f0, 0, f0 + fl * 2);
+    if (fwk) { g.addColorStop(0, 'rgba(255,255,240,1)'); g.addColorStop(0.3, 'rgba(255,120,210,0.9)'); g.addColorStop(1, 'rgba(150,60,255,0)'); }
+    else { g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.3, 'rgba(255,170,60,0.9)'); g.addColorStop(1, 'rgba(255,60,0,0)'); }
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(-16, 50); ctx.quadraticCurveTo(0, 50 + fl * 2.4, 16, 50); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-16, f0); ctx.quadraticCurveTo(0, f0 + fl * 2.4, 16, f0); ctx.closePath(); ctx.fill();
+    if (fwk) {
+      for (var sk = 0; sk < 6; sk++) {
+        var sa = v.t * 23 + sk * 2.1;
+        ctx.fillStyle = FIREWORK_COLS[sk % FIREWORK_COLS.length];
+        star4(ctx, Math.sin(sa) * 22, f0 + 30 + ((v.t * 300 + sk * 37) % 120), 5 + 4 * Math.abs(Math.sin(sa * 1.7)));
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    blit(ctx, spr);
     ctx.restore();
   }
 
@@ -1720,6 +2136,16 @@
         case 'feather':
           ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#e0b84f'; ctx.lineWidth = 1;
           ctx.save(); ctx.translate(X, Y); ctx.rotate(Math.sin(q.rot) * 0.8); ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.32, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.restore();
+          break;
+        case 'dirt':
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2.5); ctx.fillStyle = q.color;
+          ctx.save(); ctx.translate(X, Y); ctx.rotate(q.rot);
+          ctx.beginPath(); ctx.moveTo(-s, -s * 0.3); ctx.lineTo(-s * 0.2, -s); ctx.lineTo(s * 0.9, -s * 0.5); ctx.lineTo(s, s * 0.4); ctx.lineTo(-s * 0.1, s); ctx.closePath(); ctx.fill();
+          ctx.restore();
+          break;
+        case 'dust':
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.5 * k; ctx.fillStyle = 'rgb(' + q.color + ')';
+          ctx.beginPath(); ctx.arc(X, Y, s * (1.6 - k * 0.8), 0, TAU); ctx.fill();
           break;
         case 'gift':
           ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;

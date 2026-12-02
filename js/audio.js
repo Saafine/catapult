@@ -20,7 +20,7 @@
  *   DL.Audio.setMuted(bool) / toggleMute() / isMuted()      (M key)
  *   DL.Audio.setVolume(0..1) / getVolume()                  (- / = keys) emits 'volume'
  *   DL.Audio.music(on)              enable/disable background music
- *   DL.Audio.loop(name, on)         force a sustained loop: sled air fire thrust beam arctic updraft
+ *   DL.Audio.loop(name, on)         force a sustained loop: sled air fire thrust beam arctic updraft rotor
  *   DL.Audio.names()                list of SFX names
  * ===================================================================== */
 (function () {
@@ -519,12 +519,71 @@
       for (var i = 0; i < 6; i++) jingle(t + 0.6 + i * 0.12, 0.05);
       firepop(t + 0.9, 0.25); firepop(t + 1.4, 0.22); firepop(t + 1.9, 0.2);
     },
+    // ---- warp easter egg (original synth design: no borrowed themes)
+    warpEngage: function () {
+      var t = ctx.currentTime;
+      // rising 3-note "engage" chime over a deep spool-up, then the whoosh into warp
+      [659.25, 987.77, 1318.5].forEach(function (f, i) { bell(f, 0.55, 0.09, t + i * 0.07, { ratio: 2.01, index: 0.9, rev: 0.5 }); });
+      tone('sine', 70, 220, 0.7, 0.22, t, { a: 0.25, rev: 0.3 });
+      tone('sawtooth', 110, 880, 0.75, 0.05, t + 0.05, { filter: 'lowpass', ff: 900, ff1: 5000, a: 0.3, rev: 0.4 });
+      whoosh(1.0, 0.42, 300, 5200, t + 0.2, 1.4);
+      noise(0.6, 0.12, 'highpass', 5000, 11000, t + 0.45, 0.7, { a: 0.05, rev: 0.6 });
+    },
+    warpUp: function (o) {
+      var lv = (o && o.level) || 2, t = ctx.currentTime, f = 300 + lv * 110;
+      whoosh(0.55, 0.3, f, f * 6, t, 1.6);
+      tone('sine', f * 0.5, f * 1.4, 0.35, 0.07, t, { a: 0.08, rev: 0.4 });
+      bell(880 * Math.pow(2, (lv - 1) / 12), 0.35, 0.05, t + 0.1, { ratio: 2.01, index: 0.7, rev: 0.5 });
+    },
+    redAlert: function () {
+      var t = ctx.currentTime;
+      // klaxon: two-tone swept whoop, three times
+      for (var i = 0; i < 3; i++) {
+        var st = t + i * 0.62;
+        tone('sawtooth', 420, 760, 0.46, 0.16, st, { filter: 'bandpass', ff: 1100, q: 1.2, a: 0.03, rev: 0.25, lin: true });
+        tone('square', 210, 380, 0.46, 0.06, st, { filter: 'lowpass', ff: 1400, a: 0.03, rev: 0.2, lin: true });
+      }
+    },
+    // ---- Falker crew: a reversing-truck beeper when something gets falked up
+    falked: function () {
+      var t = ctx.currentTime;
+      for (var i = 0; i < 3; i++) tone('square', 1046, null, 0.13, 0.07, t + i * 0.24, { filter: 'lowpass', ff: 2600, a: 0.004, rev: 0.12 });
+    },
+    // ---- helicopter / dirt / helmet
+    heliRide: function () {
+      var t = ctx.currentTime;
+      tone('sine', 300, 120, 0.12, 0.35, t, { drive: true });               // clank of grabbing the skid
+      bell(1800, 0.25, 0.05, t, { ratio: 2.76, index: 2, rev: 0.2 });
+      for (var i = 0; i < 10; i++) noise(0.07, 0.3 * (1 - i / 12), 'lowpass', 650, 300, t + 0.05 + i * 0.075, 0.9, { rev: 0.05 }); // rotor swell
+      whoosh(0.9, 0.25, 300, 1800, t + 0.05);
+    },
+    dirtDump: function () {
+      var t = ctx.currentTime;
+      thump(95, 0.75, t);
+      noise(0.9, 0.7, 'lowpass', 900, 160, t, 0.8, { a: 0.02, rev: 0.2 });       // the load lands
+      noise(1.1, 0.25, 'bandpass', 2600, 900, t + 0.05, 1.2, { a: 0.05 });       // gravel hiss
+      crackle(t + 0.05, 26, 0.9, 0.22);                                          // pebbles
+      yelp(t + 0.12, dogPitch());
+    },
+    helmetOn: function () {
+      var t = ctx.currentTime;
+      tone('square', 2200, 1400, 0.03, 0.08, t, { filter: 'bandpass', ff: 2400, q: 2, rev: 0.05 }); // click
+      tone('sine', 900, 600, 0.05, 0.12, t + 0.035, { rev: 0.05 });
+      noise(0.55, 0.22, 'highpass', 2600, 6500, t + 0.06, 0.8, { a: 0.04, rev: 0.25 });          // seal hiss
+      bell(1568, 0.4, 0.04, t + 0.25, { ratio: 2, index: 0.8, rev: 0.5 });
+    },
+    helmetOff: function () {
+      var t = ctx.currentTime;
+      noise(0.35, 0.15, 'highpass', 6000, 2500, t, 0.8, { a: 0.02, rev: 0.2 });
+      tone('square', 1400, 2000, 0.03, 0.06, t + 0.3, { filter: 'bandpass', ff: 2200, q: 2, rev: 0.05 });
+    },
     pause: function () { var t = ctx.currentTime; bell(784, 0.2, 0.08, t); bell(523.25, 0.3, 0.07, t + 0.07); },
     unpause: function () { var t = ctx.currentTime; bell(523.25, 0.2, 0.07, t); bell(784, 0.3, 0.08, t + 0.07); }
   };
   A.names = function () { return Object.keys(SFX); };
 
-  var MIN_GAP = { tick: 0.025, tickSweet: 0.03, flap: 0.05, flapWings: 0.05, bounce: 0.06, iceBounce: 0.06, present: 0.03, crack: 0.04, click: 0.03, land: 0.2 };
+  var MIN_GAP = { tick: 0.025, tickSweet: 0.03, flap: 0.05, flapWings: 0.05, bounce: 0.06, iceBounce: 0.06, present: 0.03, crack: 0.04, click: 0.03, land: 0.2,
+    warpEngage: 4, warpUp: 0.3, redAlert: 5, falked: 2.5, helmetOn: 1.5, helmetOff: 1.5, dirtDump: 0.8, heliRide: 0.8 };
   A.play = function (name, opts) {
     if (!ctx || muted) return;
     var f = SFX[name];
@@ -569,6 +628,19 @@
     var al = ctx.createOscillator(), alg = ctx.createGain(); al.frequency.value = 0.27; alg.gain.value = 350;
     al.connect(alg); alg.connect(loops.arctic.f.frequency); al.start();
     loops.updraft = noiseLoop('lowpass', 480, 0.6);
+    // helicopter rotor: noise chopped at the blade-pass rate (~13 Hz), low-passed, panned to the chopper
+    var rs = ctx.createBufferSource(); rs.buffer = noiseBuf; rs.loop = true;
+    var chop = ctx.createGain(); chop.gain.value = 0.5;
+    var lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 13;
+    var lfoG = ctx.createGain(); lfoG.gain.value = 0.48; lfo.connect(lfoG); lfoG.connect(chop.gain);
+    var rf = biquad('lowpass', 520, 1.1), rg = ctx.createGain(); rg.gain.value = 0;
+    var rp = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    rs.connect(chop); chop.connect(rf); rf.connect(rg);
+    if (rp) { rg.connect(rp); rp.connect(sfxBus); } else rg.connect(sfxBus);
+    var whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 1180;
+    var wg = ctx.createGain(); wg.gain.value = 0.035; whine.connect(wg); wg.connect(rg);
+    rs.start(0, Math.random() * 1.5); lfo.start(); whine.start();
+    loops.rotor = { srcs: [rs], f: rf, g: rg, pan: rp, oscs: [{ o: lfo, base: 13 }, { o: whine, base: 1180 }] };
   }
   A.loop = function (name, on) { forced[name] = !!on; };
 
@@ -654,7 +726,8 @@
       if (G && G.cueSlow) ts *= G.cueSlow;
       if (G && G.debugTimeScale != null && G.debugTimeScale < 0.05) ts = 0.3;
       var rate = clamp(0.35 + 0.65 * ts, 0.35, 1);
-      var T = { sled: 0, rumble: 0, air: 0, fire: 0, thrust: 0, beam: 0, arctic: 0, updraft: 0 };
+      var T = { sled: 0, rumble: 0, air: 0, fire: 0, thrust: 0, beam: 0, arctic: 0, updraft: 0, rotor: 0 };
+      var rotorPan = 0;
       var sledF = 900, airF = 400;
       if (p && !paused) {
         var speed = Math.hypot(p.vx || 0, p.vy || 0);
@@ -672,6 +745,16 @@
           T.arctic = w.inWind ? 0.25 : (p.frozen > 0 ? 0.07 : 0);
           T.updraft = p.updraft ? 0.22 : 0;
           if (p.tow && p.tow.kind === 'sleigh' && Math.random() < 0.55) jingle(now + Math.random() * 0.04, 0.035);
+          // nearest helicopter: positional rotor loop (louder as it closes in, panned left/right)
+          var objs = w.objects || [], best = 1e9, bdx = 0;
+          for (var oi = 0; oi < objs.length; oi++) {
+            var ob = objs[oi];
+            if (!ob || !/^(heli|helicopter|chopper)$/.test(ob.type)) continue;
+            var dd = Math.hypot(ob.x - p.x, (ob.y || 0) - p.y);
+            if (dd < best) { best = dd; bdx = ob.x - p.x; }
+          }
+          if (p.tow && /heli|chopper/.test(p.tow.kind || '')) { best = 0; bdx = 0; }
+          if (best < 4200) { T.rotor = 0.42 * (1 - smooth(500, 4200, best)); rotorPan = clamp(bdx / 1800, -0.85, 0.85); }
           if (T.fire > 0.1 && Math.random() < T.fire) crackle(now, 2, 0.05, 0.12);
         }
       }
@@ -684,6 +767,7 @@
       }
       if (loops.sled) loops.sled.f.frequency.setTargetAtTime(sledF * rate, now, 0.08);
       if (loops.air) loops.air.f.frequency.setTargetAtTime(airF * rate, now, 0.1);
+      if (loops.rotor && loops.rotor.pan) loops.rotor.pan.pan.setTargetAtTime(rotorPan, now, 0.1);
       // gauge needle ticks (rising pitch, sparkly in the sweet spot)
       if (st === 'gauge' && w && w.gauge && !w.gauge.locked && !paused) {
         var gv = w.gauge.value, b = Math.floor(gv * 16);
@@ -739,7 +823,7 @@
     musicRev = saved.musicRev; revIn = saved.revIn; noiseBuf = saved.noiseBuf; shaper = saved.shaper;
     return Promise.all(jobs);
   };
-  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode }; };
+  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0 }; };
 
   /* ------------------------------------------------------------ event hooks */
   var on = function (ev, fn) { E.on(ev, fn); };
@@ -795,4 +879,10 @@
   on('signpost', function (e) { if (e.km >= 1) A.play('signpost'); });
   on('space', function (e) { if (e.entered) A.play('space'); });
   on('results', function (e) { A.play(e && e.isBest ? 'newBest' : 'results'); });
+  on('warp', function (e) { if (e.level >= 9) A.play('redAlert'); if (e.enter) A.play('warpEngage'); else A.play('warpUp', e); });
+  on('falkedUp', function (e) { if (e && e.reason !== 'missedJump') setTimeout(function () { A.play('falked'); }, 450); });
+  on('heliRide', function () { A.play('heliRide'); });
+  on('dirtDump', function () { A.play('dirtDump'); });
+  on('helmetOn', function () { A.play('helmetOn'); });
+  on('helmetOff', function () { A.play('helmetOff'); });
 })();

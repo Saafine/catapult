@@ -138,11 +138,6 @@
 
   /* ------------------------------------------------------------ autopilot */
   D.autopilot = function (on) { auto = !!on; return auto; };
-  function holeAhead(w, p, range) {
-    var list = w.objects || [];
-    for (var i = 0; i < list.length; i++) { var o = list[i]; if (o.type === 'hole' && o.x > p.x && o.x - p.x < range) return o; }
-    return null;
-  }
   function autoStep(dt, w) {
     if (!auto || G.paused) return;
     var p = w.player;
@@ -150,21 +145,15 @@
       var mid = (CFG.SWEET_MIN + CFG.SWEET_MAX) / 2;
       if (Math.abs(w.gauge.value - mid) < 0.03) Input.press('action');
     } else if (G.state === 'ramp') {
-      if (w.ramp.cue && !w.ramp.jumped && w.ramp.ttl < CFG.JUMP_PERFECT_TIME * 0.6) Input.press('action');
+      if (w.ramp.cue && !w.ramp.jumped && w.ramp.ttl < G.jumpPerfectMid()) Input.press('action');
     } else if (G.state === 'flight') {
       if (p.frozen > 0) { if (Math.random() < 0.1) Input.press('action'); return; }
       if (p.flapCd > 0 || p.tow || p.meteor) return;
-      // predicted landing x (ballistic)
-      var t = p.vy < 0 ? (p.y / -p.vy) : 99;
-      var landX = p.x + p.vx * Math.min(t, 3);
-      var hole = holeAhead(w, p, 2500);
-      var holeRisk = hole && Math.abs(hole.x - landX) < hole.w / 2 + 150;
+      // holes: follow the game's own hole-safe SPACE logic (p.holeRisk = the HUD "HOP!" cue). SPACE then
+      // cancels a stomp into a hole with a HOP, stomps only where the stomp lands safely, else flaps.
+      if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stomping || p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }
-      if (p.inStompZone) {
-        if (holeRisk && p.stamina > CFG.FLAP_COST) { D._flapNext = true; }
-        else if (p.stamina > CFG.STOMP_COST + 12) { Input.press('action'); return; }
-      }
-      if (holeRisk && p.stamina > CFG.FLAP_COST && p.vy < 0 && p.y < 600 && !p.inStompZone) { Input.press('action'); return; }
+      if (p.inStompZone && !p.stomping && p.stamina > CFG.STOMP_COST + 12) { Input.press('action'); return; }
       if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
       else if (p.onGround && p.stamina > 30) Input.press('action');
     }

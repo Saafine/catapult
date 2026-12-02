@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Headless Playwright harness for Woof West.
+// Headless Playwright harness for Falk Off the Roof.
 // Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile]
 // Screenshots -> tools/shots/<scenario>.png. Exits non-zero on console errors / page errors / failed checks.
 import { chromium } from 'playwright';
@@ -217,6 +217,175 @@ const SCENARIOS = {
     check(s.result && s.result.ending === 'splat', 'splat ending');
   },
 
+  async holewarn(page) {
+    // a hole in the landing path pulses a THIN ICE warning once the dog is in stomp range
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 100000, y: 420, vx: 900, vy: -300 }); D.clearObjects(); D.setPlayer({ stamina: 100 }); D.spawn('hole', 100700, 0, { w: 300 }); D.spawn('hole', 104500, 0, { w: 260 }); });
+    await waitFor(page, () => DL.Game.world.objects.some((o) => o.type === 'hole' && o.warn > 0.9), 2000);
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001));
+    await sleep(150);
+    const h = await page.evaluate(() => DL.Game.world.objects.filter((o) => o.type === 'hole').map((o) => ({ warn: o.warn, danger: o.danger })));
+    check(h[0].warn > 0.9 && h[0].danger, 'hole in the landing path is flagged');
+    check(!(h[1].warn > 0.1), 'hole far beyond the landing point is not flagged');
+    await snap(page, 'holewarn');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
+  async heli(page) {
+    // Falkbuilt helicopter: edge cue, skids = ride (tow), bucket = dirt dump (player.dirty)
+    await page.evaluate(() => { window.__hv = []; ['heliRide', 'dirtDump', 'falkedUp'].forEach((n) => DL.events.on(n, (e) => window.__hv.push(n + (e && e.reason ? ':' + e.reason : '')))); });
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 40000, y: 1300, vx: 1200, vy: 0 }); D.clearObjects(); D.spawn('helicopter', DL.Game.world.cam.x + DL.screen.w / 2 / DL.Game.world.cam.zoom + 900, 1700, { vx: 0 }); D.setPlayer({ stamina: 100 }); D.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'heli-cue');
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 50000, y: 1400, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 50450, 1430, { vx: 0 }); D.setPlayer({ stamina: 100, dirty: 0, boost: null }); });
+    await waitFor(page, () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'heli', 4000);
+    await sleep(500);
+    await snap(page, 'heli-ride');
+    await waitFor(page, () => !DL.Game.world.player.tow, 4000);
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 60000, y: 1100, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 60420, 1560, { vx: 0 }); D.setPlayer({ stamina: 100, tow: null, boost: null, dirty: 0 }); });
+    await waitFor(page, () => DL.Game.world.player.dirty > 0, 4000);
+    const vx = await page.evaluate(() => DL.Game.world.player.vx);
+    check(vx < 1050, 'dirt dump slows the dog (vx=' + Math.round(vx) + ')');
+    await sleep(200);
+    await snap(page, 'heli-dump');
+    const ev = await page.evaluate(() => window.__hv);
+    console.log('   heli events:', ev.join(' '));
+    check(ev.includes('heliRide') && ev.includes('dirtDump') && ev.includes('falkedUp:dirt'), 'heliRide + dirtDump + falkedUp{dirt} emitted');
+  },
+
+  async controls(page) {
+    // right click = stomp (no context menu), ↑ = pure flap (even in the stomp zone), left click = flap, SPACE in zone = stomp
+    await page.evaluate(() => {
+      window.__ctx = []; window.__kd = [];
+      window.addEventListener('contextmenu', (e) => window.__ctx.push(e.defaultPrevented));
+      window.addEventListener('keydown', (e) => window.__kd.push(e.code + ':' + e.defaultPrevented));
+      const D = DL.debug; D.teleport({ x: 100000, y: 1500, vx: 1000, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 100 });
+    });
+    await sleep(150);
+    await page.mouse.click(640, 400, { button: 'right' });
+    await sleep(60);
+    let s = await snapshot(page);
+    check(s.stats.stomps === 1 && s.flags.stomping, 'right click stomps in flight (stomps=' + s.stats.stomps + ')');
+    check((await page.evaluate(() => window.__ctx)).every((x) => x) && (await page.evaluate(() => window.__ctx.length)) > 0, 'context menu suppressed');
+    await page.evaluate(() => DL.debug.teleport({ x: 101000, y: 1500, vx: 1000, vy: 0 }));
+    await page.evaluate(() => DL.debug.setPlayer({ stomping: false, stamina: 100 }));
+    const f0 = (await snapshot(page)).stats.flaps;
+    await page.keyboard.press('ArrowUp');
+    await sleep(60);
+    check((await snapshot(page)).stats.flaps === f0 + 1, 'ArrowUp flaps');
+    await sleep(250);
+    await page.mouse.click(640, 400);
+    await sleep(60);
+    check((await snapshot(page)).stats.flaps === f0 + 2, 'left click flaps');
+    // in the stomp zone (no hole): ↑ still flaps, SPACE stomps
+    await page.evaluate(() => { DL.debug.teleport({ x: 102000, y: 240, vx: 1000, vy: -600 }); DL.debug.setPlayer({ stamina: 100, flapCd: 0 }); DL.debug.setTimeScale(0.15); });
+    await sleep(40);
+    const st0 = (await snapshot(page)).stats;
+    await page.keyboard.press('ArrowUp');
+    await sleep(60);
+    s = await snapshot(page);
+    check(s.stats.flaps === st0.flaps + 1 && s.stats.stomps === st0.stomps, 'ArrowUp in the stomp zone = flap, not stomp');
+    await page.evaluate(() => { DL.debug.teleport({ x: 103000, y: 240, vx: 1000, vy: -600 }); DL.debug.setPlayer({ stamina: 100, stomping: false }); });
+    await sleep(40);
+    await page.keyboard.press('Space');
+    await sleep(60);
+    s = await snapshot(page);
+    check(s.stats.stomps === st0.stomps + 1, 'SPACE in the stomp zone = stomp');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    const kd = await page.evaluate(() => window.__kd);
+    check(kd.filter((k) => k.startsWith('ArrowUp')).every((k) => k.endsWith('true')), 'ArrowUp default prevented (no page scroll)');
+    // right click on menus does nothing
+    await page.evaluate(() => DL.Game.toTitle());
+    await sleep(200);
+    await page.mouse.click(640, 400, { button: 'right' });
+    await sleep(100);
+    check((await snapshot(page)).state === 'title', 'right click ignored on title');
+  },
+
+  async holehop(page) {
+    // SPLAT fix: SPACE doesn't auto-stomp into a hole (flaps instead), a flap during a stomp over a hole hops, ↓ still stomps
+    const setup = (x) => page.evaluate((x) => {
+      const D = DL.debug; D.teleport({ x, y: 250, vx: 900, vy: -500 }); D.clearObjects(); D.setPlayer({ stamina: 100, stomping: false, flapCd: 0 });
+      D.spawn('hole', x + 250, 0, { w: 500 }); D.setTimeScale(0.12);
+      window.__hh = []; if (!window.__hhOn) window.__hhOn = ['stomp', 'stompCancel', 'crash', 'flap'].forEach((n) => DL.events.on(n, (e) => window.__hh.push(n + (e.hop ? ':hop' : ''))));
+    }, x);
+    await setup(100000);
+    await sleep(80);
+    check(await page.evaluate(() => DL.Game.world.player.holeRisk), 'hole in the landing path detected');
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001));
+    await sleep(150);
+    await snap(page, 'holehop-prompt');
+    await page.evaluate(() => DL.debug.setTimeScale(0.12));
+    await page.keyboard.press('Space');
+    await sleep(80);
+    let ev = await page.evaluate(() => window.__hh);
+    check(ev.includes('flap') && !ev.includes('stomp'), 'SPACE over a hole flaps instead of stomping (' + ev.join(',') + ')');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    await sleep(1800);
+    check((await snapshot(page)).state === 'flight', 'flap carried the dog over the hole');
+    // stomp started (↓) toward the hole, then SPACE = rescue hop
+    await setup(110000);
+    await page.keyboard.press('ArrowDown');
+    await sleep(160); // > one sim step at 0.12x
+    await page.keyboard.press('Space');
+    await sleep(80);
+    ev = await page.evaluate(() => window.__hh);
+    check(ev.includes('stomp') && ev.includes('stompCancel') && ev.includes('flap:hop'), 'flap cancels a stomp over a hole with a hop (' + ev.join(',') + ')');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    await sleep(1800);
+    let s = await snapshot(page);
+    check(s.state === 'flight', 'hop cleared the hole (state ' + s.state + ')');
+    // explicit ↓ into a hole still stomps (and splats)
+    await setup(120000);
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    await page.keyboard.press('ArrowDown');
+    await waitState(page, 'end', 4000);
+    s = await snapshot(page);
+    check(s.result.ending === 'splat', 'explicit ↓ stomp into a hole splats');
+    // SPACE still stomps when the stomp lands on solid ground just before a hole (its bounce clears it),
+    // and a dog sliding toward a hole gets HOP! (SPACE flaps out of the slide)
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG, out = {};
+      const prep = (o) => { D.startRun({ dog: 'maple', seed: 5, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight'); D.setTimeScale(1); D.teleport(o); D.clearObjects(); D.setPlayer({ stamina: 100, stomping: false, flapCd: 0, onGround: !!o.ground }); };
+      prep({ x: 130000, y: 250, vx: 700, vy: -500 });
+      D.spawn('hole', 130000 + 700 * (250 / 1700) + 60 + 120, 0, { w: 240 }); // stomp touchdown 60 u before the near edge
+      G.step(C.STEP); DL.Input.press('action'); G.step(C.STEP);
+      out.stomped = G.world.player.stomping;
+      D.fastForward(6, () => G.state !== 'flight' || G.world.player.onGround);
+      out.after = G.state === 'flight' ? 'flight' : G.world.result.ending;
+      prep({ x: 140000, y: 0, vx: 400, vy: 0, ground: true });
+      D.spawn('hole', 140000 + 250, 0, { w: 200 });
+      G.step(C.STEP); out.slideRisk = G.world.player.holeRisk;
+      DL.Input.press('action'); G.step(C.STEP); out.hopped = !G.world.player.onGround && G.world.player.vy > 0;
+      D.fastForward(3, () => G.state !== 'flight');
+      out.slideAfter = G.state === 'flight' ? 'flight' : G.world.result.ending;
+      return out;
+    });
+    check(r.stomped && r.after === 'flight', 'SPACE stomps onto solid ground just before a hole and the bounce clears it (' + JSON.stringify(r) + ')');
+    check(r.slideRisk && r.hopped && r.slideAfter !== 'splat', 'sliding toward a hole: HOP! + SPACE hops over it (no SPLAT) (' + JSON.stringify(r) + ')');
+  },
+
+  async jumpwin(page) {
+    // PERFECT is a narrow band before the lip; earlier = GOOD/EARLY, a hair late = GOOD (late), never PERFECT
+    const C = await page.evaluate(() => ({ PT: DL.CFG.JUMP_PERFECT_TIME, LT: DL.CFG.JUMP_LATE_TIME, GT: DL.CFG.JUMP_GOOD_TIME, SL: DL.CFG.CUE_SLOWMO, mid: DL.Game.jumpPerfectMid() }));
+    const at = (ttl) => page.evaluate((ttl) => {
+      DL.debug.startRun({ dog: 'maple', power: 0.86 });
+      DL.debug.fastForward(15, () => DL.Game.world.ramp.ttl < ttl);
+      DL.Input.press('action');
+      DL.debug.fastForward(0.05, () => DL.Game.state !== 'ramp');
+      return DL.Game.world.ramp.quality;
+    }, ttl);
+    console.log('   perfect band ' + Math.round((C.PT - C.LT) / C.SL * 1000) + ' ms real, late grace ' + Math.round(C.LT / C.SL * 1000) + ' ms, good ' + Math.round((C.GT - C.PT) / C.SL * 1000) + ' ms');
+    check((C.PT - C.LT) / C.SL < 0.1, 'perfect band under 100 ms real');
+    check(await at(C.mid) === 'perfect', 'press at the band centre = perfect');
+    check(await at(C.PT + 0.04) === 'good', 'press a bit early = good');
+    check(await at(C.LT - 0.012) === 'good', 'press a hair late = good');
+    check(await at(C.GT + 0.06) === 'early', 'press well early = early');
+    await page.evaluate((mid) => { DL.debug.startRun({ dog: 'maple', power: 0.86 }); DL.debug.fastForward(15, () => DL.Game.world.ramp.ttl < mid); DL.debug.setTimeScale(0.0001); }, C.mid);
+    await sleep(200);
+    await snap(page, 'jumpwin');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async stomp(page) {
     await page.evaluate(() => {
       DL.debug.teleport({ x: 110000, y: 260, vx: 1300, vy: -500 });
@@ -313,6 +482,36 @@ const SCENARIOS = {
     await snap(page, 'orbit');
   },
 
+  async warp(page) {
+    // speed easter egg: WARP n events as speed climbs, RED ALERT at WARP 9, warp ends when slow again
+    await page.evaluate(() => { window.__wl = []; DL.events.on('warp', (e) => window.__wl.push(e.level)); DL.debug.teleport({ x: 70000, y: DL.CFG.SPACE_Y + 1400, vx: 2000, vy: 0 }); DL.debug.clearObjects(); DL.debug.setPlayer({ stamina: 100 }); });
+    await sleep(150);
+    check((await page.evaluate(() => DL.FX.warp().level)) === 0, 'no warp at cruising speed');
+    await page.evaluate(() => DL.debug.setPlayer({ vx: DL.FX.warp().th[0] + 300, vy: 200 }));
+    await waitFor(page, () => DL.FX.warp().level >= 1, 2000);
+    await page.evaluate(() => DL.debug.setPlayer({ vx: DL.FX.warp().th[8] + 600, vy: 300 }));
+    await waitFor(page, () => DL.FX.warp().level === 9, 2000);
+    await sleep(450);
+    await snap(page, 'warp');
+    const w = await page.evaluate(() => ({ lv: window.__wl, red: DL.FX.warp().red, banners: DL.FX.layoutInfo().banners.map((b) => b.text) }));
+    console.log('   warp levels:', w.lv.join(','), '| banners:', w.banners.join(' | '));
+    check(w.lv[0] >= 1 && w.lv.includes(9) && w.red, 'WARP levels climb to 9 with red alert');
+    check(w.banners.includes('RED ALERT!'), 'RED ALERT! banner at WARP 9');
+    await page.evaluate(() => DL.debug.setPlayer({ vx: 1200, vy: 0 }));
+    await waitFor(page, () => DL.FX.warp().level === 0, 2000);
+  },
+
+  async falked(page) {
+    // FALKED UP! sub banner after a mishap (zap) - emitted exactly once, shown after the ZAP! banner clears
+    await page.evaluate(() => { window.__fu = []; DL.events.on('falkedUp', (e) => window.__fu.push(e.reason)); DL.debug.teleport({ x: 60000, y: 2500, vx: 1500, vy: 0 }); DL.debug.clearObjects(); DL.debug.spawn('storm', 60500, 2500); });
+    await waitFor(page, () => window.__fu.length > 0, 5000);
+    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => b.text === 'FALKED UP!'), 4000);
+    await sleep(200);
+    await snap(page, 'falked');
+    const fu = await page.evaluate(() => window.__fu);
+    check(fu.length === 1 && fu[0] === 'zap', 'one falkedUp{zap} (' + fu.join(',') + ')');
+  },
+
   async signpost(page) {
     // approach Banff; the sign and banner must appear
     await page.evaluate(() => { DL.debug.teleport({ x: DL.U.fromKm(124.2), y: 500, vx: 1400, vy: 150 }); DL.debug.clearObjects(); DL.debug.setPlayer({ stamina: 100 }); });
@@ -321,6 +520,48 @@ const SCENARIOS = {
     await snap(page, 'signpost');
     const s = await snapshot(page);
     check(!s.flags.signposts.includes('Lake Louise'), 'future signposts not triggered');
+  },
+
+  async leaving(page) {
+    // first sign is WELCOME TO CALGARY with a tagline instead of a km pill; the HUD never targets it
+    await page.evaluate(() => { DL.debug.startRun({ dog: 'maple' }); DL.debug.teleport({ x: 300, y: 420, vx: 0, vy: 0 }); DL.debug.clearObjects(); DL.debug.setTimeScale(0.0001); });
+    await sleep(500);
+    await snap(page, 'calgary-sign');
+    const cal = await page.evaluate(() => DL.CFG.SIGNPOSTS.find((p) => p.name === 'Calgary'));
+    check(cal && cal.home, 'Calgary signpost flagged home (no km pill)');
+  },
+
+  async helmet(page) {
+    // astronaut helmet pops on at SPACE (helmetOn), stays on with hysteresis, comes off lower down (helmetOff)
+    const r = await page.evaluate(() => new Promise((res) => {
+      const ev = []; ['helmetOn', 'helmetOff'].forEach((n) => DL.events.on(n, () => ev.push(n)));
+      DL.debug.startRun({ dog: 'bruno' }); DL.debug.clearObjects(); DL.debug.teleport({ x: 60000, y: 9800, vx: 1400, vy: 0 });
+      setTimeout(() => {
+        const a = DL.Dogs.helmet().on;
+        DL.debug.teleport({ x: 61000, y: 9000, vx: 1400, vy: 0 });
+        setTimeout(() => {
+          const b = DL.Dogs.helmet().on;
+          DL.debug.teleport({ x: 62000, y: 7800, vx: 1400, vy: -200 });
+          setTimeout(() => res({ ev, a, b, c: DL.Dogs.helmet().on }), 300);
+        }, 200);
+      }, 700);
+    }));
+    check(r.a && r.b && !r.c, 'helmet on in space, kept at 9000 u, off at 7800 u (' + [r.a, r.b, r.c] + ')');
+    check(r.ev.join() === 'helmetOn,helmetOff', 'helmet events ' + r.ev.join());
+    await page.evaluate(() => { DL.debug.teleport({ x: 63000, y: 10200, vx: 1400, vy: 0 }); DL.debug.setPlayer({ dirty: 6 }); });
+    await sleep(900);
+    await snap(page, 'helmet');
+  },
+
+  async crew(page) {
+    // Falker crew on the roof reacts to a missed jump (facepalm) and a perfect one (cheer)
+    await page.evaluate(() => DL.debug.startRun({ dog: 'biscuit', power: 0.5, jumpQuality: 'missed' }));
+    await waitFor(page, () => DL.Scenery.crewMood() === 'facepalm', 9000);
+    await sleep(250);
+    await snap(page, 'crew-missed');
+    await page.evaluate(() => DL.debug.startRun({ dog: 'pixel', power: 0.86, jumpQuality: 'perfect' }));
+    await waitFor(page, () => DL.Scenery.crewMood() === 'cheer', 9000);
+    check(true, 'crew cheered');
   },
 
   async storage(page) {
@@ -498,7 +739,7 @@ const SCENARIOS = {
   }
 };
 
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'orbit', 'meteor', 'hole', 'stomp', 'signpost', 'results', 'scoreboard', 'storage', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'orbit', 'warp', 'falked', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'stomp', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'crew', 'results', 'scoreboard', 'storage', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
