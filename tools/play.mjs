@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Headless Playwright harness for Falk Off the Roof.
+// Headless Playwright harness for Falkbuilt Flight.
 // Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile]
 // Screenshots -> tools/shots/<scenario>.png. Exits non-zero on console errors / page errors / failed checks.
 import { chromium } from 'playwright';
@@ -87,6 +87,10 @@ const SCENARIOS = {
     await sleep(350);
     const s = await snapshot(page);
     check(s.ramp.quality === 'missed', 'missed jump recorded');
+    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => b.text === 'FALK OFF THE ROOF!'), 3000);
+    await sleep(250);
+    const mb = await page.evaluate(() => DL.FX.layoutInfo().banners.map((b) => b.text));
+    check(mb.includes('FALK OFF THE ROOF!') && !mb.some((t) => /FALKED/i.test(t)), 'missed jump shows FALK OFF THE ROOF! (' + mb.join(' | ') + ')');
     await snap(page, 'missed');
   },
 
@@ -179,10 +183,114 @@ const SCENARIOS = {
   },
 
   async ufo(page) {
-    await page.evaluate(() => DL.debug.teleport({ x: 80000, y: DL.CFG.SPACE_Y + 900, vx: 1500, vy: 100 }));
+    // rare easter egg: never at the SPACE milestone, only near ORBIT (TUNE.ufo.minY) and only on a lucky seed roll
+    await page.evaluate(() => { window.__uf = 0; DL.events.on('ufo', () => window.__uf++); DL.debug.teleport({ x: 80000, y: DL.CFG.SPACE_Y + 900, vx: 1500, vy: 100 }); window.__uc0 = DL.Objects.TUNE.ufo.chance; DL.Objects.TUNE.ufo.chance = 1; });
+    await sleep(1500);
+    check(!(await page.evaluate(() => DL.Game.world.objects.some((o) => o.type === 'ufo'))), 'no UFO just above the SPACE milestone');
+    await page.evaluate(() => DL.debug.teleport({ x: 90000, y: DL.Objects.TUNE.ufo.minY + 400, vx: 1500, vy: 100 }));
+    await sleep(60);
+    const uv = await page.evaluate(() => { const o = DL.Game.world.objects.find((q) => q.type === 'ufo'), v = DL.Game.view; return o ? { left: DL.Objects.extent(o)[0], right: v.right } : null; });
+    check(uv && uv.left > uv.right - 5, 'UFO enters from beyond the right screen edge (' + JSON.stringify(uv) + ')');
     await waitFor(page, () => DL.debug.getSnapshot().flags.tow === 'ufo', 12000);
     await sleep(700);
     await snap(page, 'ufo');
+    // same seeded roll as objects.js (cellRng(world, 912, 94)) over many run seeds, with the shipped chance
+    const rate = await page.evaluate(() => { const T = DL.Objects.TUNE.ufo; T.chance = window.__uc0; let n = 0; for (let s = 0; s < 4000; s++) { const seed = (1000 + s * 7919) >>> 0; if (DL.RNG((seed ^ Math.imul(913, 0x9E3779B1) ^ Math.imul(101, 0x85EBCA6B)) >>> 0).chance(T.chance)) n++; } return n / 4000; });
+    console.log('   UFO roll rate for runs that reach ORBIT height: 1 in ' + (1 / rate).toFixed(1));
+    check(rate > 1 / 26 && rate < 1 / 14, 'UFO is rare near ORBIT (~1 in 15-25 such runs)');
+  },
+
+  async spacerocket(page) {
+    // very rare stainless super-rocket in space: edge cue + spot, touch = ride (NEXT STOP: MARS!), release
+    await page.evaluate(() => {
+      window.__sr = []; DL.events.on('spaceRocket', (e) => window.__sr.push(e.phase));
+      DL.debug.teleport({ x: 70000, y: DL.CFG.SPACE_Y + 1600, vx: 2000, vy: 300 }); DL.debug.clearObjects(); DL.debug.setPlayer({ stamina: 100 });
+      DL.Game.world.srocket = { roll: false, done: true, obj: null }; // no natural seeded roll on top of the forced one (flaky 'spot spot')
+      window.__srFl = setInterval(() => { const p = DL.Game.world.player; if (!p.tow && p.vy < -150) DL.Input.press('action'); }, 250);
+    });
+    await sleep(2200);
+    const c0 = await page.evaluate(() => { const o = DL.Objects.spawnSpaceRocket(), v = DL.Game.view, e = DL.Objects.extent(o); return { left: e[0], right: v.right, bottom: v.bottom, top: e[3] }; });
+    check(c0.left > c0.right || c0.top < c0.bottom, 'super-rocket starts off-screen (edge cue first) ' + JSON.stringify(c0));
+    await page.evaluate(() => { DL.debug.fastForward(0.25); DL.debug.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'srocket-cue');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    await waitFor(page, () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'spaceRocket', 9000);
+    await sleep(900);
+    await snap(page, 'srocket-ride-real');
+    const tl = await page.evaluate(() => DL.UI.towLabelInfo());
+    check(tl && tl.clear, 'MARS RIDE label sits off the rocket hull ' + JSON.stringify(tl));
+    const vx = await page.evaluate(() => DL.Game.world.player.vx);
+    check(vx > 3500, 'super-rocket ride boosts forward (vx=' + Math.round(vx) + ')');
+    await waitFor(page, () => !DL.Game.world.player.tow, 5000);
+    const ev = await page.evaluate(() => { clearInterval(window.__srFl); return window.__sr; });
+    console.log('   spaceRocket events:', ev.join(' '));
+    check(ev.join(',') === 'spot,ride,release', 'spaceRocket spot -> ride -> release');
+  },
+
+  async popin(page) {
+    // descending toward the ground: no object may pop into existence inside the visible screen (it must enter from an
+    // edge), and the dive look-ahead must reveal the real ground (and its trampolines / reindeer / holes) early
+    const r = await page.evaluate(async () => {
+      const G = DL.Game, D = DL.debug, out = { pops: [], leads: [] };
+      let seen = {}, cur = null;
+      const drawn = new Set();
+      DL.Objects._trace = (o) => drawn.add(o.id);
+      const orig = DL.Objects.draw;
+      DL.Objects.draw = function (ctx, v, layer) {
+        orig.apply(this, arguments);
+        if (layer !== 'front' || G.state !== 'flight') return;
+        for (const o of G.world.objects) {
+          if (o.type === 'crater' || (o.type === 'present' && o.used)) continue;
+          const e = DL.Objects.extent(o), L = v.sx(e[0]), R = v.sx(e[1]), T = v.sy(e[3]), B = v.sy(e[2]);
+          const ov = Math.min(R, v.w) - Math.max(L, 0) > 3 && Math.min(B, v.h) - Math.max(T, 0) > 3;
+          let s = seen[o.id];
+          if (!s) s = seen[o.id] = { fresh: true, drawn: false, prev: false };
+          if (drawn.has(o.id) && !s.drawn) { s.drawn = true; if (ov && (s.fresh || s.prev)) out.pops.push(o.type + (s.fresh ? ':spawn' : ':cull')); }
+          s.prev = ov; s.fresh = false;
+        }
+        drawn.clear();
+      };
+      G.hooks.postStep.push((dt, w) => {
+        if (!cur || (G.state !== 'flight' && G.state !== 'end')) return; // (a dive may end in a SPLAT)
+        const gyF = (DL.screen.h / 2 + w.cam.y * w.cam.zoom) / DL.screen.h;
+        if (cur.reveal == null && gyF < 0.92) cur.reveal = w.time;
+        if (w.player.y <= 2 || w.player.onGround) { out.leads.push(+(w.time - (cur.reveal == null ? w.time : cur.reveal)).toFixed(2)); cur = null; }
+      });
+      const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+      for (const d of [{ vx: 900, vy: -300 }, { vx: 1600, vy: -900 }, { vx: 1300, vy: -2600 }]) {
+        D.startRun({ dog: 'maple', seed: 4321, power: 0.86, jumpQuality: 'perfect' });
+        D.fastForward(15, () => G.state === 'flight');
+        D.teleport({ x: 30000, y: 2700, vx: d.vx, vy: d.vy }); D.setPlayer({ stamina: 0 });
+        DL.Objects.update(0, G.world);
+        seen = {}; for (const o of G.world.objects) seen[o.id] = { fresh: false, drawn: true, prev: true };
+        cur = { reveal: null };
+        const t0 = performance.now();
+        while (cur && performance.now() - t0 < 8000) await sleep(100);
+        await sleep(600);
+      }
+      DL.Objects.draw = orig; DL.Objects._trace = null;
+      return out;
+    });
+    console.log('   pop-ins:', r.pops.length, r.pops.join(' '), '| ground shown before touchdown (s):', r.leads.join(' '));
+    check(r.pops.length === 0, 'no object pops into view on the way down (' + r.pops.join(',') + ')');
+    check(r.leads.length === 3 && Math.min(...r.leads) >= 0.6, 'ground revealed >= 0.6 s before touchdown (' + r.leads.join(',') + ')');
+  },
+
+  async wind(page) {
+    // arctic wind art: organic (no rectangle), readable at several zooms, edge cue still glows before it enters
+    const shots = [{ n: 'wind-low', y: 1300, vx: 900, wy: 1300, dx: 1300, w: 2200, h: 1400 }, { n: 'wind-high', y: 5200, vx: 2200, wy: 5400, dx: 1700, w: 2600, h: 1600 }, { n: 'wind-inside', y: 4000, vx: 1200, wy: 4000, dx: 300, w: 2400, h: 1500 }];
+    for (const c of shots) {
+      await page.evaluate((c) => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 30000, y: c.y, vx: c.vx, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 100, cold: 0, frozen: 0 }); D.spawn('wind', 30000 + c.dx, c.wy, { w: c.w, h: c.h }); D.setTimeScale(0.02); }, c);
+      await sleep(700);
+      await snap(page, c.n);
+    }
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 40000, y: 2500, vx: 1200, vy: 0 }); D.clearObjects(); const c = DL.Game.world.cam; D.spawn('wind', c.x + DL.screen.w / 2 / c.zoom + 1500, 2500, { w: 2200, h: 1400 }); D.setTimeScale(0.0001); });
+    await sleep(200);
+    await snap(page, 'wind-cue');
+    const s = await snapshot(page);
+    check(!s.renderErrors, 'wind draws without errors');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
   async meteor(page) {
@@ -231,25 +339,109 @@ const SCENARIOS = {
   },
 
   async heli(page) {
-    // Falkbuilt helicopter: edge cue, skids = ride (tow), bucket = dirt dump (player.dirty)
+    // Falkbuilt helicopter: edge cue, any touch = chopper ride (tow) + the bucket dirt poured onto the snow
     await page.evaluate(() => { window.__hv = []; ['heliRide', 'dirtDump', 'falkedUp'].forEach((n) => DL.events.on(n, (e) => window.__hv.push(n + (e && e.reason ? ':' + e.reason : '')))); });
     await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 40000, y: 1300, vx: 1200, vy: 0 }); D.clearObjects(); D.spawn('helicopter', DL.Game.world.cam.x + DL.screen.w / 2 / DL.Game.world.cam.zoom + 900, 1700, { vx: 0 }); D.setPlayer({ stamina: 100 }); D.setTimeScale(0.0001); });
     await sleep(250);
     await snap(page, 'heli-cue');
-    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 50000, y: 1400, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 50450, 1430, { vx: 0 }); D.setPlayer({ stamina: 100, dirty: 0, boost: null }); });
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 50000, y: 1400, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 50450, 1430, { vx: 0 }); D.setPlayer({ stamina: 100, boost: null }); });
     await waitFor(page, () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'heli', 4000);
     await sleep(500);
     await snap(page, 'heli-ride');
-    await waitFor(page, () => !DL.Game.world.player.tow, 4000);
-    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 60000, y: 1100, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 60420, 1560, { vx: 0 }); D.setPlayer({ stamina: 100, tow: null, boost: null, dirty: 0 }); });
-    await waitFor(page, () => DL.Game.world.player.dirty > 0, 4000);
-    const vx = await page.evaluate(() => DL.Game.world.player.vx);
-    check(vx < 1050, 'dirt dump slows the dog (vx=' + Math.round(vx) + ')');
-    await sleep(200);
+    const rel = await page.evaluate(() => new Promise((res) => {
+      const t0 = performance.now();
+      (function poll() { const p = DL.Game.world.player; if (!p.tow || performance.now() - t0 > 5000) res({ vx: p.vx, vy: p.vy, y: p.y }); else setTimeout(poll, 16); })();
+    }));
+    check(rel.vx > 2000 && rel.vy > 300, 'chopper ride releases the dog fast and climbing (vx=' + Math.round(rel.vx) + ', vy=' + Math.round(rel.vy) + ')');
+    // flying into the bucket also grabs a ride, and the dirt is poured onto the snow (no penalty)
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 60000, y: 1100, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 60420, 1560, { vx: 0 }); D.setPlayer({ stamina: 100, tow: null, boost: null }); });
+    await waitFor(page, () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'heli', 4000);
+    await sleep(350);
     await snap(page, 'heli-dump');
+    await waitFor(page, () => (DL.Game.world.dirtPiles || []).some((q) => q.amt > 0.3), 6000);
+    const pile = await page.evaluate(() => { const q = DL.Game.world.dirtPiles[0]; return { x: q.x, amt: q.amt, dirty: DL.Game.world.player.dirty || 0 }; });
+    check(pile.amt > 0.3 && !pile.dirty, 'bucket dirt lands in a pile on the snow (amt=' + pile.amt.toFixed(2) + ' at x=' + Math.round(pile.x) + '), dog stays clean');
+    // look back at the heap
+    await page.evaluate((x) => { const D = DL.debug; D.teleport({ x: x - 250, y: 160, vx: 300, vy: 0 }); D.setPlayer({ tow: null }); D.setTimeScale(0.0001); }, pile.x);
+    await sleep(300);
+    await snap(page, 'heli-pile');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
     const ev = await page.evaluate(() => window.__hv);
     console.log('   heli events:', ev.join(' '));
-    check(ev.includes('heliRide') && ev.includes('dirtDump') && ev.includes('falkedUp:dirt'), 'heliRide + dirtDump + falkedUp{dirt} emitted');
+    check(ev.includes('heliRide') && ev.includes('dirtDump') && !ev.some((e) => e.startsWith('falkedUp')), 'heliRide + dirtDump emitted, no mishap banner');
+  },
+
+  async dash(page) {
+    // U6/U8 (controls): stamina regen (CFG.STAMINA_REGEN 1.0/s, was 0.5), dashing down is free and works at 0 stamina,
+    // stomp tiredness bounds free stomp chains, player.spaceT counts continuous seconds in space
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG, out = {};
+      D.startRun({ dog: 'maple', seed: 11 }); D.teleport({ x: 50000, y: 6000, vx: 800, vy: 0 }); D.clearObjects(); D.setTimeScale(0.0001);
+      D.setPlayer({ stamina: 0 });
+      for (let i = 0; i < 120 * 4; i++) { D.teleport({ x: 50000, y: 6000, vx: 800, vy: 0 }); G.step(C.STEP); }
+      out.regen4s = G.world.player.stamina;
+      D.clearObjects(); D.teleport({ x: 60000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0 });
+      const st0 = G.world.stats.stomps; DL.Input.press('down'); G.step(C.STEP);
+      out.downStomp = G.world.stats.stomps - st0; out.downStamina = G.world.player.stamina;
+      D.teleport({ x: 61000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false });
+      DL.Input.press('action'); G.step(C.STEP);
+      out.spaceStomp = G.world.stats.stomps - st0;
+      // tiredness: the 1st stomp bounce vs one after many stomps in a row (fully tired = the plain bounce it
+      // would have made without dashing, never a cliff), and hole safety: a tired bounce that would come down
+      // in a hole is a full-power stomp instead
+      let lastTired = null; const offT = DL.events.on('stompLand', (e) => { lastTired = e.tired; });
+      const bounceVy = (tire, x) => { D.teleport({ x: x || 62000, y: 100, vx: 1200, vy: -600 }); D.setPlayer({ stomping: false, chain: 0, stompTire: tire }); G.stomp(); for (let i = 0; i < 60 && G.world.player.vy < 0; i++) G.step(C.STEP); return G.world.player.vy; };
+      out.freshVy = bounceVy(0); out.tiredVy = bounceVy(C.STOMP_FATIGUE_AFTER + C.STOMP_FATIGUE_RAMP);
+      const p = G.world.player, land = p.x + p.vx * 2 * p.vy / (C.GRAVITY * G.world.dog.stats.weight); // where the tired bounce comes down
+      D.clearObjects(); D.spawn('hole', 64000 + (land - 62000), 0, { w: 260 });
+      out.holeVy = bounceVy(C.STOMP_FATIGUE_AFTER + C.STOMP_FATIGUE_RAMP, 64000); out.holeTired = lastTired;
+      D.clearObjects();
+      // forced sequence: 8 stomps back to back stay full power and keep building (like HEAD), then fade
+      D.teleport({ x: 80000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stomping: false, chain: 0, stompTire: 0 });
+      const seq = []; const offS = DL.events.on('stompLand', (e) => seq.push([Math.round(e.vy), +e.tired.toFixed(2)]));
+      for (let i = 0; i < 120 * 60 && seq.length < 12 && G.state === 'flight'; i++) {
+        const q = G.world.player; if (!q.stomping && !q.onGround && q.vy < -250 && q.y < 300) G.stomp();
+        if (i % 120 === 0) D.clearObjects(); G.step(C.STEP);
+      }
+      out.seq = seq; DL.events.off('stompLand', offS); DL.events.off('stompLand', offT);
+      // SPACE mashed a frame after a stomp landing is swallowed (it used to flap and cut the bounce)
+      D.startRun({ dog: 'maple', seed: 11 }); D.setTimeScale(0.0001); D.clearObjects();
+      D.teleport({ x: 90000, y: 60, vx: 1200, vy: -1700 }); D.setPlayer({ stamina: 50, stomping: false, stompTire: 0 }); G.stomp();
+      for (let i = 0; i < 30 && G.world.player.vy < 0; i++) G.step(C.STEP);
+      const vyB = G.world.player.vy, fl0 = G.world.stats.flaps; DL.Input.press('action'); G.step(C.STEP);
+      out.graceVy = [Math.round(vyB), Math.round(G.world.player.vy)]; out.graceFlaps = G.world.stats.flaps - fl0;
+      // arctic wind never blows the dog backwards (objects can't take airborne vx below CFG.MIN_AIR_VX)
+      D.clearObjects(); D.teleport({ x: 100000, y: 3000, vx: 300, vy: 0 }); D.spawn('wind', 100000, 3000, { w: 4000, h: 2000 });
+      let minVx = 1e9; for (let i = 0; i < 120 * 4; i++) { D.setPlayer({ cold: 0, frozen: 0 }); G.step(C.STEP); minVx = Math.min(minVx, G.world.player.vx); }
+      out.windMinVx = Math.round(minVx); D.clearObjects();
+      D.teleport({ x: 70000, y: C.SPACE_Y + 500, vx: 1000, vy: 0 }); D.setPlayer({ spaceT: 0 });
+      for (let i = 0; i < 120 * 2; i++) { D.teleport({ x: 70000 + i, y: C.SPACE_Y + 500, vx: 1000, vy: 0 }); G.step(C.STEP); }
+      out.spaceT2 = D.getSnapshot().spaceT;
+      D.teleport({ x: 71000, y: C.SPACE_Y * 0.9, vx: 1000, vy: 0 }); G.step(C.STEP); out.spaceTBand = D.getSnapshot().spaceT;
+      D.teleport({ x: 72000, y: C.SPACE_Y * 0.8, vx: 1000, vy: 0 }); G.step(C.STEP); out.spaceTBelow = D.getSnapshot().spaceT;
+      return out;
+    });
+    console.log('   dash:', JSON.stringify(r));
+    check(Math.abs(r.regen4s - 4) < 0.05, 'stamina regen 1.0/s in flight (' + r.regen4s.toFixed(2) + ' after 4 s)');
+    check(r.downStomp === 1 && r.downStamina < 0.05, '↓ stomps at zero stamina, costs nothing');
+    check(r.spaceStomp === 2, 'SPACE in the stomp zone stomps at zero stamina');
+    check(r.freshVy > 1000 && r.tiredVy < r.freshVy * 0.7 && r.tiredVy > 300, 'stomp tiredness lowers the bounce after many stomps (' + Math.round(r.freshVy) + ' -> ' + Math.round(r.tiredVy) + ')');
+    check(r.holeTired === 1 && r.holeVy > 1000, 'a tired stomp that would come down in a hole is a full-power stomp (' + Math.round(r.holeVy) + ')');
+    check(r.seq.length >= 10 && r.seq.slice(0, 8).every((x, i) => x[1] === 1 && (i === 0 || x[0] >= r.seq[i - 1][0] - 5)) && r.seq.slice(8).some((x) => x[1] < 1), '8 back-to-back stomps stay full power and build, then fade: ' + r.seq.map((x) => x[0]).join(' '));
+    check(r.graceFlaps === 0 && r.graceVy[1] > r.graceVy[0] - 20, 'SPACE right after a stomp landing does not flap (bounce ' + r.graceVy.join(' -> ') + ')');
+    check(r.windMinVx >= 100, 'arctic wind never blows the dog backwards (min vx ' + r.windMinVx + ', was about -500 after a push)');
+    check(Math.abs(r.spaceT2 - 2) < 0.05 && Math.abs(r.spaceTBand - r.spaceT2) < 0.05 && r.spaceTBelow === 0, 'player.spaceT counts space time, holds in the band, resets below 0.84*SPACE_Y');
+    // real keyboard: zero stamina, ↓ in the stomp zone still dashes down (STOMP! prompt shown)
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.startRun({ dog: 'maple', seed: 12 }); D.teleport({ x: 110000, y: 280, vx: 1200, vy: -500 }); D.clearObjects(); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0, flapCd: 0 }); D.setTimeScale(0.08); });
+    await sleep(250);
+    await snap(page, 'dash-prompt');
+    const n0 = (await snapshot(page)).stats.stomps;
+    await page.keyboard.press('ArrowDown');
+    await sleep(150);
+    const s = await snapshot(page);
+    check(s.stats.stomps === n0 + 1 && s.flags.stomping, 'keyboard ↓ dashes down with an empty stamina bar');
+    await snap(page, 'dash');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
   async controls(page) {
@@ -426,6 +618,27 @@ const SCENARIOS = {
     await snap(page, 'scoreboard');
   },
 
+  async music(page) {
+    // background track: Ride of the Valkyries (1921, public domain) during a run only, synth tune on menus/results
+    const A = () => page.evaluate(() => DL.Audio._state().bgm);
+    await page.keyboard.press('Space'); await sleep(600);
+    let b = await A();
+    check(b && !b.playing, 'track loaded but silent on the menus (' + JSON.stringify(b) + ')');
+    await page.evaluate(() => DL.debug.startRun({ dog: 'maple', power: 0.9, jumpQuality: 'perfect', autopilot: true, seed: 7 }));
+    await sleep(2500);
+    b = await A();
+    check(b.playing && b.vol > 0.3 && b.t > 0.5, 'Valkyries playing during the run (' + JSON.stringify(b) + ')');
+    await page.keyboard.press('KeyM'); await sleep(900);
+    b = await A();
+    check(!b.playing, 'M mutes the track');
+    await page.keyboard.press('KeyM'); await sleep(1200);
+    b = await A();
+    check(b.playing, 'unmute resumes the track');
+    await page.evaluate(() => DL.debug.forceEnd()); await page.waitForFunction(() => DL.Game.state === 'results', null, { timeout: 8000 }); await sleep(900);
+    b = await A();
+    check(!b.playing, 'track fades out on the results card');
+  },
+
   async pause(page) {
     await page.evaluate(() => DL.debug.skipTo('flight', { t: 0.5 }));
     await page.keyboard.press('Escape');
@@ -450,9 +663,13 @@ const SCENARIOS = {
     await trial('golden present', new Function(base(21000, 900, 900, 0) + "window.__g0 = DL.Game.world.stats.presents; DL.debug.spawn('present', 21250, 900, { golden: true, r: 58 });"), () => DL.Game.world.stats.presents - window.__g0 >= 5);
     await trial('rocket', new Function(base(22000, 900, 900, 0) + "DL.debug.spawn('rocket', 22250, 900);"), () => DL.Game.world.player.boost && DL.Game.world.player.boost.kind === 'rocket');
     await snap(page, 'rocket');
-    await trial('firework', new Function(base(26000, 900, 900, 0) + "DL.debug.spawn('rocket', 26250, 900, { variant: 'firework' });"), () => DL.Game.world.player.boost && DL.Game.world.player.boost.kind === 'firework');
+    // no firework pickups any more: a legacy {variant:'firework'} spawn is a plain ROCKET (and no world rocket is a firework)
+    await trial('legacy firework -> rocket', new Function(base(26000, 900, 900, 0) + "DL.debug.spawn('rocket', 26250, 900, { variant: 'firework' });"), () => DL.Game.world.player.boost && DL.Game.world.player.boost.kind === 'rocket');
     await sleep(350);
-    await snap(page, 'firework');
+    await snap(page, 'rocket-legacy');
+    check(!(await page.evaluate(() => window.__pk.some((k) => /firework/.test(k)))), 'no firework pickups');
+    const fwWorld = await page.evaluate(() => { const w = DL.Game.world, cx = w.cam.x; w.cam.x = -1e9; for (let i = 2; i < 30; i++) for (let b = 0; b < 4; b++) DL.Objects._genCell(w, i, b); w.cam.x = cx; const n = w.objects.filter((o) => o.type === 'rocket' && o.variant !== 'rocket').length; DL.debug.clearObjects(); return n; });
+    check(fwWorld === 0, 'generated rockets are all ROCKETs (' + fwWorld + ' fireworks)');
     await trial('wings', new Function(base(30000, 900, 900, 0) + "DL.debug.spawn('wings', 30250, 900);"), () => DL.Game.world.player.wings > 0);
     await sleep(300);
     const g = await page.evaluate(() => DL.Game.gravityScale(DL.Game.world.player.y) * (DL.Game.world.player.wings > 0 ? 0.38 : 1));
@@ -502,14 +719,83 @@ const SCENARIOS = {
   },
 
   async falked(page) {
-    // FALKED UP! sub banner after a mishap (zap) - emitted exactly once, shown after the ZAP! banner clears
+    // Falker mishap sub banner (OOPS, FALKER! / FALK-TASTROPHE! / ...) after a mishap (zap) - emitted exactly once, shown after the ZAP! banner clears
     await page.evaluate(() => { window.__fu = []; DL.events.on('falkedUp', (e) => window.__fu.push(e.reason)); DL.debug.teleport({ x: 60000, y: 2500, vx: 1500, vy: 0 }); DL.debug.clearObjects(); DL.debug.spawn('storm', 60500, 2500); });
     await waitFor(page, () => window.__fu.length > 0, 5000);
-    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => b.text === 'FALKED UP!'), 4000);
+    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => DL.FX.MISHAP_LINES.includes(b.text)), 4000);
     await sleep(200);
     await snap(page, 'falked');
     const fu = await page.evaluate(() => window.__fu);
     check(fu.length === 1 && fu[0] === 'zap', 'one falkedUp{zap} (' + fu.join(',') + ')');
+  },
+
+  async brand(page) {
+    // game name everywhere user-visible = Falkbuilt Flight; FALK OFF THE ROOF! only as the missed-jump banner; nothing "falked up"
+    const bad = /falked|falk off/i;
+    check(/Falkbuilt Flight/.test(await page.title()), 'document title (' + await page.title() + ')');
+    const t = await page.evaluate(() => document.querySelector('.logo').getAttribute('aria-label') + ' | ' + document.getElementById('ui').innerText);
+    check(/Falkbuilt Flight/i.test(t) && !bad.test(t), 'title screen text clean');
+    await page.evaluate(() => DL.debug.skipTo('flight', { dog: 'maple', t: 0.3 }));
+    await sleep(300);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    const pz = await page.evaluate(() => document.getElementById('ui').innerText);
+    check(/Falkbuilt Flight/i.test(pz) && !bad.test(pz), 'pause card brand (' + pz.split('\n')[0] + ')');
+    await page.keyboard.press('Escape');
+    for (const kind of ['splat', 'kaboom', 'landed']) {
+      await page.evaluate((k) => { DL.debug.skipTo('flight', { dog: 'maple', t: 0.3 }); DL.debug.forceEnd(k); }, kind);
+      await waitState(page, 'results', 8000);
+      await sleep(400);
+      const rt = await page.evaluate(() => document.getElementById('ui').innerText);
+      // the brand tag is hidden on narrow (phone) screens by design, so only require it on desktop
+      check(!bad.test(rt) && (MOBILE || /FALKBUILT FLIGHT/i.test(rt)), 'results card clean + branded (' + kind + ')');
+    }
+    // every mishap line fits on screen, stays under the top HUD strip and is family-friendly
+    const lines = await page.evaluate(() => DL.FX.MISHAP_LINES);
+    check(lines.length === 4 && !lines.some((l) => bad.test(l)), 'mishap lines: ' + lines.join(' / '));
+  },
+
+  async srhooks(page) {
+    // hooks for the rare space super-rocket + the space shiver (objects/dogs emit them; here they are emitted directly)
+    await page.evaluate(() => {
+      DL.debug.teleport({ x: 80000, y: DL.CFG.SPACE_Y + 1500, vx: 1500, vy: 0 }); DL.debug.clearObjects();
+      window.__hold = setInterval(() => DL.debug.setPlayer({ y: DL.CFG.SPACE_Y + 1500, vy: 120, fallT: 0, heat: 0, stamina: 100 }), 30); // cruise in space (no meteor)
+    });
+    await sleep(2600); // let the SPACE milestone banner clear
+    await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('spaceRocket', { phase: 'spot', x: p.x + 1400, y: p.y + 200 }); });
+    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => b.text === 'SUPER ROCKET AHEAD!'), 3000);
+    await sleep(900);
+    await page.evaluate(() => DL.events.emit('spaceRocket', { phase: 'ride' }));
+    await waitFor(page, () => DL.FX.layoutInfo().banners.some((b) => b.text === 'NEXT STOP: MARS!'), 3000);
+    await sleep(500);
+    const r = await page.evaluate(() => {
+      const L = DL.FX.layoutInfo(), Z = DL.UI.hudZones().filter((z) => z.tag === 'top'), S = DL.screen;
+      const bad = L.banners.filter((b) => !b.fading && (b.x0 < 0 || b.x1 > S.w || Z.some((z) => z.x1 > b.x0 && z.x0 < b.x1 && b.y0 < z.y1 - 1)));
+      return { ride: DL.FX.spaceRocketRide(), shake: Math.hypot(DL.FX.shakeOffset().x, DL.FX.shakeOffset().y), bad: bad.map((b) => b.text), banners: L.banners.map((b) => b.text) };
+    });
+    await snap(page, 'srocket-ride');
+    console.log('   banners:', r.banners.join(' | '), '| shake', r.shake.toFixed(2));
+    check(r.ride, 'ride rumble active');
+    check(!r.bad.length, 'banners clear of the top HUD strip (' + r.bad.join(',') + ')');
+    await page.evaluate(() => DL.events.emit('spaceRocket', { phase: 'release' }));
+    await sleep(200);
+    check(!(await page.evaluate(() => DL.FX.spaceRocketRide())), 'ride rumble ends on release');
+    await sleep(1600);
+    await page.evaluate(() => DL.events.emit('shiver', {}));
+    await sleep(350);
+    const pops = await page.evaluate(() => DL.FX.layoutInfo().popups.map((p) => p.text));
+    check(pops.includes('BRRR!'), 'BRRR! popup on shiver (' + pops.join(',') + ')');
+    await snap(page, 'shiver-brrr');
+    // BRRR! follows the dog even at high space speed (no popup left far behind)
+    await page.evaluate(() => DL.debug.setPlayer({ vx: 4500 }));
+    await page.evaluate(() => DL.events.emit('shiver', {}));
+    await sleep(900);
+    const bd = await page.evaluate(() => { const v = DL.Game.view, b = DL.FX.layoutInfo().popups.find((p) => p.text === 'BRRR!'); if (!b) return null; return Math.round(Math.hypot((b.x0 + b.x1) / 2 - v.sx(v.player.x), (b.y0 + b.y1) / 2 - v.sy(v.player.y))); });
+    check(bd != null && bd < 220, 'BRRR! stays by the dog at 4500 vx (' + bd + ' px)');
+    await page.evaluate(() => clearInterval(window.__hold));
+    const lv = await page.evaluate(() => DL.Audio._measure(['spaceRocketSpot', 'spaceRocketRide', 'shiver', 'rocket'], 2.5));
+    console.log('   audio levels:', lv.map((x) => x.name + ' peak ' + x.peak + ' rms ' + x.rms).join(' | '));
+    check(lv.length === 4 && lv.every((x) => x.peak > 0.02 && x.peak < 1.0), 'new SFX render audibly without clipping');
   },
 
   async signpost(page) {
@@ -548,9 +834,35 @@ const SCENARIOS = {
     }));
     check(r.a && r.b && !r.c, 'helmet on in space, kept at 9000 u, off at 7800 u (' + [r.a, r.b, r.c] + ')');
     check(r.ev.join() === 'helmetOn,helmetOff', 'helmet events ' + r.ev.join());
-    await page.evaluate(() => { DL.debug.teleport({ x: 63000, y: 10200, vx: 1400, vy: 0 }); DL.debug.setPlayer({ dirty: 6 }); });
+    await page.evaluate(() => { DL.debug.teleport({ x: 63000, y: 10200, vx: 1400, vy: 0 }); });
     await sleep(900);
     await snap(page, 'helmet');
+  },
+
+  async shiver(page) {
+    // U10: after ~6 s in space the helmeted dog shivers (emits 'shiver' once per space stint), fades out when descending
+    const r = await page.evaluate(() => new Promise((res) => {
+      const ev = []; DL.events.on('shiver', () => ev.push(DL.Game.world.time));
+      DL.debug.startRun({ dog: 'pixel' }); DL.debug.clearObjects();
+      DL.debug.teleport({ x: 60000, y: 11000, vx: 1200, vy: 300 }); DL.debug.setPlayer({ spaceT: 5.5 });
+      setTimeout(() => {
+        DL.debug.teleport({ x: 61000, y: 11000, vx: 1200, vy: 300 });
+        setTimeout(() => {
+          const a = DL.Dogs.helmet().shiver, n1 = ev.length;
+          DL.debug.teleport({ x: 62000, y: 7000, vx: 1200, vy: 0 });
+          setTimeout(() => {
+            const b = DL.Dogs.helmet().shiver;
+            DL.debug.teleport({ x: 63000, y: 11000, vx: 1200, vy: 300 }); DL.debug.setPlayer({ spaceT: 7 });
+            setTimeout(() => res({ a, b, n1, n2: ev.length, c: DL.Dogs.helmet().shiver }), 900);
+          }, 1500);
+        }, 900);
+      }, 900);
+    }));
+    console.log('   shiver:', JSON.stringify(r));
+    check(r.n1 === 1 && r.a > 0.3, 'shivering after 6 s in space, one shiver event (' + r.n1 + ', ' + r.a.toFixed(2) + ')');
+    check(r.b < 0.05, 'shiver fades out below space (' + r.b.toFixed(2) + ')');
+    check(r.n2 === 2 && r.c > 0.3, 'new space stint shivers + announces again (' + r.n2 + ')');
+    await snap(page, 'shiver');
   },
 
   async crew(page) {
@@ -707,7 +1019,7 @@ const SCENARIOS = {
     console.log('   jump quality:', s.ramp.quality, 'sweet:', s.gauge.sweet);
     let shot = false;
     const t0 = Date.now();
-    while (Date.now() - t0 < 120000) {
+    while (Date.now() - t0 < 250000) { // runs can last up to CFG.MAX_RUN_TIME (240 s)
       s = await snapshot(page);
       if (s.state !== 'flight') break;
       const f = s.flags;
@@ -739,7 +1051,7 @@ const SCENARIOS = {
   }
 };
 
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'orbit', 'warp', 'falked', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'stomp', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'crew', 'results', 'scoreboard', 'storage', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

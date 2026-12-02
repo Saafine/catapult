@@ -19,8 +19,8 @@
  *   DL.Audio.play(name, opts)       named SFX (see SFX table)
  *   DL.Audio.setMuted(bool) / toggleMute() / isMuted()      (M key)
  *   DL.Audio.setVolume(0..1) / getVolume()                  (- / = keys) emits 'volume'
- *   DL.Audio.music(on)              enable/disable background music
- *   DL.Audio.loop(name, on)         force a sustained loop: sled air fire thrust beam arctic updraft rotor
+ *   DL.Audio.music(on)              enable/disable background music (synth tune on menus, Valkyries track during a run)
+ *   DL.Audio.loop(name, on)         force a sustained loop: sled air fire thrust beam arctic updraft rotor srocket
  *   DL.Audio.names()                list of SFX names
  * ===================================================================== */
 (function () {
@@ -32,6 +32,11 @@
   var voiceEnds = [], MAX_VOICES = 120, lastPlay = {};
   var loops = {}, forced = {};
   var MUSIC_VOL = 0.36;
+  // Background track during a run (gauge -> flight -> landing): Wagner's "Ride of the Valkyries", the 1921 Edison
+  // recording (public domain, see assets/music/CREDITS.md). Plain HTMLAudioElement so it also works from file://.
+  // The procedural festive tune keeps the menus and the results card; the two crossfade.
+  var BGM_SRC = 'assets/music/ride-of-the-valkyries-1921.ogg', BGM_VOL = 0.55;
+  var bgm = null, bgmVol = 0, bgmErr = false, bgmPlaying = false;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function R(a, b) { return a + (b - a) * Math.random(); }
@@ -120,7 +125,36 @@
       if (!musicTimer) musicTimer = setInterval(musicPump, 25);
       if (!tickTimer) tickTimer = setInterval(audioTick, 50);
     } catch (e) { ctx = null; console.warn('[audio] init failed', e); }
+    initBgm();
   };
+
+  /* ------------------------------------------------------------ background track (Valkyries) */
+  function initBgm() {
+    if (bgm || bgmErr || typeof Audio === 'undefined') return;
+    try {
+      bgm = new Audio();
+      if (bgm.canPlayType && !bgm.canPlayType('audio/ogg; codecs="vorbis"')) { bgm = null; bgmErr = true; return; } // e.g. old Safari: keep the synth tune
+      bgm.src = BGM_SRC; bgm.loop = true; bgm.preload = 'auto'; bgm.volume = 0;
+      bgm.addEventListener('error', function () { bgmErr = true; bgm = null; bgmPlaying = false; });
+    } catch (e) { bgm = null; bgmErr = true; }
+  }
+  function bgmWanted(st) { return st === 'gauge' || st === 'ramp' || st === 'flight' || st === 'end'; }
+  // called from the 50 ms tick: ease the volume toward the target, start/stop the element at the ends of the fade
+  function bgmTick(target) {
+    if (!bgm) return false;
+    var k = target > bgmVol ? 0.06 : 0.09; // ~0.8 s fade in, ~0.55 s fade out
+    bgmVol = Math.abs(target - bgmVol) < k ? target : bgmVol + (target > bgmVol ? k : -k);
+    if (bgmVol > 0 && !bgmPlaying) {
+      bgmPlaying = true;
+      var pr = bgm.play();
+      if (pr && pr.catch) pr.catch(function () { bgmPlaying = false; });
+    } else if (bgmVol <= 0 && bgmPlaying) { bgm.pause(); bgmPlaying = false; }
+    try { bgm.volume = clamp(bgmVol, 0, 1); } catch (e) {}
+    return bgmVol > 0.02;
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && bgm && bgmPlaying) { bgm.pause(); bgmPlaying = false; bgmVol = 0; }
+  });
 
   /* ------------------------------------------------------------ primitives */
   function T0(t) { return t == null ? ctx.currentTime + 0.005 : t; }
@@ -404,7 +438,8 @@
       whoosh(1.2, 0.5, 200, 4500, t, 1.1);
       tone('sawtooth', 90, 420, 1.1, 0.09, t, { filter: 'lowpass', ff: 900 });
       crackle(t + 0.05, 16, 1.1, 0.22);
-      firepop(t + 0.3, 0.28); firepop(t + 0.62, 0.24); firepop(t + 0.95, 0.22);
+      thump(68, 0.4, t + 0.01);                                                   // ignition kick (a rocket, not a firework)
+      noise(0.9, 0.16, 'lowpass', 600, 140, t + 0.1, 0.8, { a: 0.15, rev: 0.25 }); // engine roar tail
     },
     wings: function () {
       var t = ctx.currentTime;
@@ -544,7 +579,7 @@
         tone('square', 210, 380, 0.46, 0.06, st, { filter: 'lowpass', ff: 1400, a: 0.03, rev: 0.2, lin: true });
       }
     },
-    // ---- Falker crew: a reversing-truck beeper when something gets falked up
+    // ---- Falker crew: a reversing-truck beeper on a mishap (OOPS, FALKER! / FALK-TASTROPHE! ...)
     falked: function () {
       var t = ctx.currentTime;
       for (var i = 0; i < 3; i++) tone('square', 1046, null, 0.13, 0.07, t + i * 0.24, { filter: 'lowpass', ff: 2600, a: 0.004, rev: 0.12 });
@@ -577,13 +612,41 @@
       noise(0.35, 0.15, 'highpass', 6000, 2500, t, 0.8, { a: 0.02, rev: 0.2 });
       tone('square', 1400, 2000, 0.03, 0.06, t + 0.3, { filter: 'bandpass', ff: 2200, q: 2, rev: 0.05 });
     },
+    // ---- rare space super-rocket (objects.js 'spaceRocket'): radar ping when spotted, ignition rumble on ride
+    spaceRocketSpot: function () {
+      var t = ctx.currentTime;
+      bell(1318.5, 0.6, 0.08, t, { ratio: 2.01, index: 0.6, rev: 0.6 });
+      bell(1318.5, 0.6, 0.05, t + 0.32, { ratio: 2.01, index: 0.6, rev: 0.6 });
+      tone('sine', 60, 48, 1.4, 0.16, t + 0.05, { a: 0.4, rev: 0.3 });            // distant engine rumble
+      noise(1.3, 0.1, 'lowpass', 260, 120, t + 0.05, 0.8, { a: 0.5, rev: 0.4 });
+    },
+    spaceRocketRide: function () {
+      var t = ctx.currentTime;
+      tone('sine', 120, 34, 2.2, 0.75, t, { drive: true, a: 0.02, rev: 0.35 });   // the big low ignition
+      tone('sawtooth', 46, 38, 2.0, 0.16, t, { filter: 'lowpass', ff: 260, drive: true, a: 0.1 });
+      noise(2.4, 0.7, 'lowpass', 1400, 90, t, 0.8, { a: 0.03, rev: 0.45 });       // roar
+      noise(0.3, 0.35, 'highpass', 2600, 900, t, 0.7);                            // clamp release hiss
+      crackle(t + 0.1, 24, 1.8, 0.2);
+      [392, 523.25, 783.99].forEach(function (f, i) { brass(f, 0.5, 0.06, t + 0.25 + i * 0.12, { rev: 0.4 }); }); // "next stop" fanfare
+    },
+    // ---- shiver in space: chattering teeth + a little lip "brrr"
+    shiver: function () {
+      var t = ctx.currentTime, p = dogPitch();
+      for (var i = 0; i < 16; i++) {
+        var ct = t + i * 0.042 + Math.random() * 0.01;
+        noise(0.018, 0.22 * (1 - i / 22), 'bandpass', 3000 * p + Math.random() * 900, null, ct, 3.5, { a: 0.001, rev: 0.05 });
+        tone('square', 1700 * p, 1100 * p, 0.012, 0.025, ct, { filter: 'bandpass', ff: 2200, q: 2, rev: 0 });
+      }
+      tone('sawtooth', 150 * p, 120 * p, 0.6, 0.06, t + 0.05, { filter: 'lowpass', ff: 700, a: 0.03, vib: 26, vibDepth: 30 * p, rev: 0.1 });
+    },
     pause: function () { var t = ctx.currentTime; bell(784, 0.2, 0.08, t); bell(523.25, 0.3, 0.07, t + 0.07); },
     unpause: function () { var t = ctx.currentTime; bell(523.25, 0.2, 0.07, t); bell(784, 0.3, 0.08, t + 0.07); }
   };
   A.names = function () { return Object.keys(SFX); };
 
   var MIN_GAP = { tick: 0.025, tickSweet: 0.03, flap: 0.05, flapWings: 0.05, bounce: 0.06, iceBounce: 0.06, present: 0.03, crack: 0.04, click: 0.03, land: 0.2,
-    warpEngage: 4, warpUp: 0.3, redAlert: 5, falked: 2.5, helmetOn: 1.5, helmetOff: 1.5, dirtDump: 0.8, heliRide: 0.8 };
+    warpEngage: 4, warpUp: 0.3, redAlert: 5, falked: 2.5, helmetOn: 1.5, helmetOff: 1.5, dirtDump: 0.8, heliRide: 0.8,
+    spaceRocketSpot: 3, spaceRocketRide: 2, shiver: 1.5, release: 0.3 };
   A.play = function (name, opts) {
     if (!ctx || muted) return;
     var f = SFX[name];
@@ -641,6 +704,16 @@
     var wg = ctx.createGain(); wg.gain.value = 0.035; whine.connect(wg); wg.connect(rg);
     rs.start(0, Math.random() * 1.5); lfo.start(); whine.start();
     loops.rotor = { srcs: [rs], f: rf, g: rg, pan: rp, oscs: [{ o: lfo, base: 13 }, { o: whine, base: 1180 }] };
+    // space super-rocket engine: deep roar (low noise + detuned saws through a slow-wobbling low-pass)
+    loops.srocket = noiseLoop('lowpass', 210, 0.9);
+    [[36, 0], [36.6, 7], [72, -5]].forEach(function (d, i) {
+      var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = d[0]; o.detune.value = d[1];
+      var og = ctx.createGain(); og.gain.value = i < 2 ? 0.35 : 0.15;
+      o.connect(og); og.connect(loops.srocket.f); o.start();
+      loops.srocket.oscs.push({ o: o, base: d[0] });
+    });
+    var sl = ctx.createOscillator(), slg = ctx.createGain(); sl.frequency.value = 5.5; slg.gain.value = 70;
+    sl.connect(slg); slg.connect(loops.srocket.f.frequency); sl.start();
   }
   A.loop = function (name, on) { forced[name] = !!on; };
 
@@ -726,7 +799,7 @@
       if (G && G.cueSlow) ts *= G.cueSlow;
       if (G && G.debugTimeScale != null && G.debugTimeScale < 0.05) ts = 0.3;
       var rate = clamp(0.35 + 0.65 * ts, 0.35, 1);
-      var T = { sled: 0, rumble: 0, air: 0, fire: 0, thrust: 0, beam: 0, arctic: 0, updraft: 0, rotor: 0 };
+      var T = { sled: 0, rumble: 0, air: 0, fire: 0, thrust: 0, beam: 0, arctic: 0, updraft: 0, rotor: 0, srocket: 0 };
       var rotorPan = 0;
       var sledF = 900, airF = 400;
       if (p && !paused) {
@@ -755,6 +828,13 @@
           }
           if (p.tow && /heli|chopper/.test(p.tow.kind || '')) { best = 0; bdx = 0; }
           if (best < 4200) { T.rotor = 0.42 * (1 - smooth(500, 4200, best)); rotorPan = clamp(bdx / 1800, -0.85, 0.85); }
+          // space super-rocket: full roar while riding, a distant rumble when one is near
+          if (srocketRide || (p.tow && /rocket/i.test(p.tow.kind || '')) || (p.boost && /space/i.test(p.boost.kind || ''))) T.srocket = 0.5;
+          else {
+            var sb = 1e9;
+            for (oi = 0; oi < objs.length; oi++) { var so = objs[oi]; if (so && so.type === 'spaceRocket') sb = Math.min(sb, Math.hypot(so.x - p.x, (so.y || 0) - p.y)); }
+            if (sb < 5000) T.srocket = 0.28 * (1 - smooth(600, 5000, sb));
+          }
           if (T.fire > 0.1 && Math.random() < T.fire) crackle(now, 2, 0.05, 0.12);
         }
       }
@@ -787,7 +867,12 @@
       var mf = paused ? 650 : ts < 0.7 ? 350 + ts * 2500 : 18000;
       musicFilter.frequency.setTargetAtTime(mf, now, paused ? 0.1 : 0.06);
       musicRev.gain.setTargetAtTime(mode === 'space' ? 0.7 : 0.22, now, 0.5);
-      if (musicWanted) musicBus.gain.setTargetAtTime(paused ? MUSIC_VOL * 0.6 : ts < 0.7 ? MUSIC_VOL * 0.7 : MUSIC_VOL, now, 0.15);
+      // the Valkyries ride during the run (quieter when paused, in slow-mo, in space and on the end screen)
+      var bgOn = !!bgm && musicWanted && !muted && !document.hidden && bgmWanted(st);
+      var bgT = bgOn ? volume * BGM_VOL * (paused ? 0.35 : ts < 0.7 ? 0.6 : mode === 'space' ? 0.75 : st === 'end' ? 0.6 : 1) : 0;
+      var bgLive = bgmTick(bgT);
+      var mv = bgOn || bgLive ? 0 : 1; // synth tune steps aside while the track plays
+      if (musicWanted) musicBus.gain.setTargetAtTime(mv * (paused ? MUSIC_VOL * 0.6 : ts < 0.7 ? MUSIC_VOL * 0.7 : MUSIC_VOL), now, bgOn ? 0.25 : 0.4);
     } catch (e) { if (!tickErr) { tickErr = true; console.warn('[audio] tick', e); } }
   }
 
@@ -823,7 +908,7 @@
     musicRev = saved.musicRev; revIn = saved.revIn; noiseBuf = saved.noiseBuf; shaper = saved.shaper;
     return Promise.all(jobs);
   };
-  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0 }; };
+  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, bgm: bgm ? { playing: bgmPlaying && !bgm.paused, vol: +bgmVol.toFixed(3), t: +bgm.currentTime.toFixed(2), ready: bgm.readyState } : null, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0 }; };
 
   /* ------------------------------------------------------------ event hooks */
   var on = function (ev, fn) { E.on(ev, fn); };
@@ -885,4 +970,14 @@
   on('dirtDump', function () { A.play('dirtDump'); });
   on('helmetOn', function () { A.play('helmetOn'); });
   on('helmetOff', function () { A.play('helmetOff'); });
+  var srocketRide = false;
+  on('spaceRocket', function (e) {
+    var ph = e && e.phase;
+    if (ph === 'spot') A.play('spaceRocketSpot');
+    else if (ph === 'ride') { srocketRide = true; A.play('spaceRocketRide'); }
+    else if (ph === 'release') { srocketRide = false; A.play('release'); }
+  });
+  on('runStart', function () { srocketRide = false; });
+  on('state', function (e) { if (e && e.to !== 'flight') srocketRide = false; });
+  on('shiver', function () { A.play('shiver'); });
 })();

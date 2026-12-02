@@ -1,5 +1,5 @@
 /* =====================================================================
- * style.css (owner: UI/Meta) — Falk Off the Roof: festive winter UI. No external fonts:
+ * style.css (owner: UI/Meta) — Falkbuilt Flight: festive winter UI. No external fonts:
  * rounded system stack. Frosted-glass panels, candy-cane accents.
  * ===================================================================== */
 :root {
@@ -135,15 +135,27 @@ html, body {
 .hero { position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; }
 .bulb { animation: twinkle 1.6s ease-in-out infinite; transform-box: fill-box; }
 @keyframes twinkle { 0%, 100% { opacity: 1; filter: drop-shadow(0 0 6px currentColor) brightness(1.2); } 50% { opacity: 0.45; filter: none; } }
-.logo { margin: 0; font-weight: 900; font-size: clamp(60px, min(12vw, 17vh), 150px); line-height: 0.9; letter-spacing: -0.01em; display: flex; flex-direction: column; align-items: center; white-space: nowrap; position: relative; }
-.logo .roofline { display: block; width: 4.1em; height: 0.66em; margin-bottom: -0.2em; animation: roofin 0.7s cubic-bezier(.25, 1.5, .45, 1) both; }
-.logo .roofline svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0.04em 0 rgba(0, 0, 0, 0.3)); }
-@keyframes roofin { from { transform: translateY(-40%) scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
-.logo .l1, .logo .l2 { display: flex; justify-content: center; }
-.logo .l1 { font-size: 1em; position: relative; z-index: 1; }
-.logo .l2 { font-size: 0.42em; margin-top: 0.08em; letter-spacing: 0.02em; }
+.logo { margin: 0; font-weight: 900; font-size: clamp(44px, min(10.5vw, 15.5vh), 132px); line-height: 0.9; letter-spacing: -0.01em; display: flex; flex-direction: column; align-items: center; white-space: nowrap; position: relative; }
+.logo .contrail { display: block; width: 5.6em; height: 0.98em; margin-bottom: -0.44em; margin-left: 0.5em; position: relative; z-index: 0; }
+.logo .contrail svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0.03em 0 rgba(10, 20, 50, 0.28)); }
+.logo .contrail .trail path { stroke-dasharray: 1400; stroke-dashoffset: 1400; animation: trailin 1.1s 0.15s cubic-bezier(.3, .7, .3, 1) both; }
+.logo .contrail .puffs { animation: fadein 0.8s 0.6s both; }
+.logo .contrail .jet { animation: jetin 1.1s 0.15s cubic-bezier(.3, .7, .3, 1) both; }
+.logo .contrail .jet > * { animation: jetbob 2.8s 1.4s ease-in-out infinite; }
+@keyframes trailin { to { stroke-dashoffset: 0; } }
+@keyframes jetin { from { opacity: 0; translate: -620px 90px; } 30% { opacity: 1; } to { opacity: 1; translate: 0 0; } }
+@keyframes jetbob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
+.logo .l1, .logo .l2 { display: flex; justify-content: center; align-items: center; position: relative; z-index: 1; }
+.logo .l1 { font-size: 0.6em; letter-spacing: 0.04em; }
+.logo .l2 { font-size: 1em; margin-top: 0.02em; }
 .logo .gap { width: 0.3em; }
-.logo .l1 .ch { -webkit-text-stroke: 0.04em #13203f; }
+.logo .l1 .ch { -webkit-text-stroke: 0.05em #13203f; }
+.logo .wing { width: 1.12em; height: 0.56em; flex: none; margin: 0.06em 0.06em 0; overflow: visible; filter: drop-shadow(0 0.05em 0 #13203f) drop-shadow(0 0.08em 0.06em rgba(0, 0, 0, 0.3));
+  animation: wingin 0.9s 0.55s cubic-bezier(.25, 1.6, .45, 1) both, flutter 3.4s 1.6s ease-in-out infinite; }
+.logo .wing.left { --flap: 6deg; transform-origin: 100% 62%; }
+.logo .wing.right { --flap: -6deg; transform-origin: 0% 62%; }
+@keyframes wingin { from { opacity: 0; transform: rotate(calc(var(--flap) * -6)) scale(0.4); } to { opacity: 1; transform: none; } }
+@keyframes flutter { 0%, 100% { rotate: 0deg; } 50% { rotate: var(--flap); } }
 .logo .bang { color: #ff4d6d !important; transform-origin: 50% 90%; animation: drop 0.8s cubic-bezier(.25, 1.6, .45, 1) both, tip 2.6s ease-in-out infinite !important; animation-delay: calc(var(--i) * 0.07s), 1.6s !important; }
 @keyframes tip { 0%, 70%, 100% { rotate: 0deg; } 80% { rotate: 14deg; } 90% { rotate: -6deg; } }
 .logo .ch { display: inline-block; position: relative; -webkit-text-stroke: 0.035em #13203f; paint-order: stroke fill;

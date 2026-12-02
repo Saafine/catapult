@@ -1569,7 +1569,7 @@
     return tiles;
   }
   /* ---------------------------------------------------------- Falker props (baked into the factory cache) */
-  // A hand-painted plywood safety board on the roof and a FALKERS ONLY plate on the start tower.
+  // A hand-painted plywood FLIGHT SCHOOL board on the roof and a FALKERS ONLY plate on the start tower.
   // Local coords = (worldX, -worldY).
   var BOARD = { cx: -684, w: 150, y0: 24, y1: 124 };   // y above the roof
   var HAND_FONT = '"Comic Sans MS", "Chalkboard SE", "Marker Felt", "Trebuchet MS", system-ui, sans-serif';
@@ -1604,16 +1604,30 @@
     x.strokeStyle = '#7a5530'; x.lineWidth = 3; x.strokeRect(-hw, -hh, B.w, hh * 2);
     x.fillStyle = '#5d6470';
     [[-hw + 6, -hh + 6], [hw - 6, -hh + 6], [-hw + 6, hh - 6], [hw - 6, hh - 6]].forEach(function (n) { x.beginPath(); x.arc(n[0], n[1], 2, 0, TAU); x.fill(); });
-    handText(x, 'DAYS SINCE WE', 0, -hh + 15, 15, '#2a2a33', 0.02);
-    handText(x, 'FALKED UP', 0, -hh + 35, 23, '#c1121f', -0.03);
-    x.fillStyle = '#c1121f'; x.fillRect(-31, -hh + 45, 2, 7); x.fillRect(22, -hh + 45, 2, 4);   // paint drips
-    // crossed-out old tallies + the freshly repainted zero
-    handText(x, '3', -46, 23, 21, '#3a3a44', 0.1); handText(x, '1', -22, 25, 21, '#3a3a44', -0.08);
-    x.strokeStyle = '#c1121f'; x.lineWidth = 3; x.lineCap = 'round';
-    x.beginPath(); x.moveTo(-56, 32); x.lineTo(-36, 14); x.moveTo(-31, 33); x.lineTo(-13, 17); x.stroke();
-    x.fillStyle = '#fffdf6'; rr(x, 6, 4, 50, 40, 5); x.fill();
-    x.strokeStyle = '#2a2a33'; x.lineWidth = 2; rr(x, 6, 4, 50, 40, 5); x.stroke();
-    handText(x, '0', 31, 25, 36, '#1a1a22', 0.06);
+    // FALKBUILT FLIGHT SCHOOL: tally of good dogs today + a painted paw print
+    handText(x, 'FALKBUILT', 0, -hh + 14, 14, '#2a2a33', 0.02);
+    x.save(); x.translate(0, -hh + 32); x.rotate(-0.03);
+    fitFont(x, 'FLIGHT SCHOOL', 900, 21, B.w - 16, HAND_FONT);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#c1121f'; x.fillText('FLIGHT SCHOOL', 0, 0);
+    x.restore();
+    x.fillStyle = '#c1121f'; x.fillRect(-38, -hh + 41, 2, 6); x.fillRect(27, -hh + 41, 2, 4);   // paint drips
+    handText(x, 'GOOD DOGS:', -30, 6, 11, '#3a3a44', 0.03);
+    x.strokeStyle = '#2a2a33'; x.lineWidth = 2.6; x.lineCap = 'round';
+    for (var tg = 0; tg < 2; tg++) {   // two hand-drawn tally gates (5 + 5)
+      var gx0 = -60 + tg * 30;
+      x.beginPath();
+      for (var tb = 0; tb < 4; tb++) { var bx = gx0 + tb * 5.5 + (tb % 2) * 0.6; x.moveTo(bx, 16 + (tb % 2)); x.lineTo(bx + 0.8, 36); }
+      x.moveTo(gx0 - 3, 33); x.lineTo(gx0 + 20, 18);
+      x.stroke();
+    }
+    x.fillStyle = '#fffdf6'; rr(x, 6, 2, 50, 42, 5); x.fill();
+    x.strokeStyle = '#2a2a33'; x.lineWidth = 2; rr(x, 6, 2, 50, 42, 5); x.stroke();
+    x.save(); x.translate(31, 25); x.rotate(0.12); x.fillStyle = '#c1121f';   // paw print
+    x.beginPath(); x.ellipse(0, 5, 9.5, 8, 0, 0, TAU); x.fill();
+    [[-10, -5, 3.6, 4.6, -0.4], [-3.6, -11, 3.8, 5, -0.12], [3.8, -11, 3.8, 5, 0.12], [10, -5, 3.6, 4.6, 0.4]].forEach(function (q) {
+      x.beginPath(); x.ellipse(q[0], q[1], q[2], q[3], q[4], 0, TAU); x.fill();
+    });
+    x.restore();
     // snow cap
     x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(-hw - 3, -hh + 3);
     for (var k = -hw - 3; k < hw + 3; k += 25) x.quadraticCurveTo(k + 12, -hh - 9 - ((k * 3) & 3), k + 25, -hh + 1);
@@ -1641,7 +1655,7 @@
 
   /* ---------------------------------------------------------- Falker crew (live) */
   // Hard-hat Falkbuilt workers ("Falkers") on the roof by the lip. They idle (coffee, clipboard, shovel, radio),
-  // wave the launch off, cheer a PERFECT jump and facepalm / shrug when the jump gets falked up.
+  // wave the launch off, cheer a PERFECT jump and facepalm / shrug when the jump goes wrong.
   var CREW = [
     { x: -584, s: 1.05, skin: '#f1c7a1', hair: '#6b4426', vest: '#d4ff2a', hat: '#ffffff', prop: 'clipboard', ph: 0.3 },
     { x: -482, s: 0.97, skin: '#8d5a3b', hair: '#1f1a17', vest: '#ff7a1a', hat: '#ffd60a', prop: 'coffee', beard: true, ph: 1.9 },
@@ -1653,10 +1667,10 @@
   function nowS() { return performance.now() / 1000; }
   var LINES = {
     launch: ['Send it!', 'Go go go!', 'Hold my coffee!'],
-    perfect: ['NAILED IT!', 'Falk yeah!', 'Textbook, Falker!'],
+    perfect: ['NAILED IT!', 'Way to go!', 'Textbook, Falker!'],
     good: ['Nice one!', 'Not bad, bud!'],
     early: ['Bit early, eh?', 'Close enough!'],
-    missed: ['Ope.', 'Welp... falked up.', 'Who greased the lip?', 'Classic Falker.']
+    missed: ['Ope.', 'Welp... next time!', 'Who greased the lip?', 'Classic Falker.']
   };
   function crewReact(kind, dur, key, who) {
     var n = nowS(), a = LINES[key];

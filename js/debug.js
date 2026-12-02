@@ -153,7 +153,7 @@
       // cancels a stomp into a hole with a HOP, stomps only where the stomp lands safely, else flaps.
       if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stomping || p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }
-      if (p.inStompZone && !p.stomping && p.stamina > CFG.STOMP_COST + 12) { Input.press('action'); return; }
+      if (p.inStompZone && !p.stomping) { Input.press('action'); return; } // stomps are free (no stamina)
       if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
       else if (p.onGround && p.stamina > 30) Input.press('action');
     }
@@ -169,7 +169,7 @@
       state: G.state, paused: G.paused, seed: w.seed, dog: w.dogId,
       x: p.x, y: p.y, vx: p.vx, vy: p.vy, speed: Math.hypot(p.vx, p.vy),
       dist: Math.max(0, p.x), distKm: U.toKm(Math.max(0, p.x)), alt: p.y, altM: U.toM(p.y),
-      mode: p.mode, stamina: p.stamina,
+      mode: p.mode, stamina: p.stamina, spaceT: p.spaceT || 0,
       flags: {
         meteor: p.meteor, heat: p.heat, frozen: p.frozen, cold: p.cold, wings: p.wings, stun: p.stun,
         tow: p.tow ? p.tow.kind : null, boost: p.boost ? p.boost.kind : null, stomping: p.stomping,

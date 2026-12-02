@@ -16,7 +16,8 @@
  *   DL.FX.burst(kind, x, y, opts)   kinds: snow, sparkle, confetti, fire, smoke, ice, spark, ring, puff,
  *                                   water, debris, stars, feathers, firework, embers, flakes, wisps, glint
  *   DL.FX.banner(text, opts)        opts {color, stroke, sub, dur, size, slot:'main'|'sub', style:'pop'|'slam'|'drop', rays, delay, tape}
- *                                   (tape: comic hazard-tape plate, used by the FALKED UP! sub banner)
+ *                                   (tape: comic hazard-tape plate: FALK OFF THE ROOF! on a missed jump and the
+ *                                   rotating Falker mishap sub banner OOPS, FALKER! / FALK-TASTROPHE! / ...)
  *   DL.FX.popup(text, x, y, opts)   world-space floating text {color, size, dur}
  *   DL.FX.shake(trauma)             0..1 additive
  *   DL.FX.kick(dx, dy)              directional camera punch (screen px)
@@ -29,7 +30,10 @@
  *   DL.FX.stats() -> {parts, banners, ...} (debug)
  *   DL.FX.warp() -> {level 0..9, k, red, th}  speed easter egg (emits 'warp' {level, enter}); warp streaks,
  *                                   ENGAGE! / BEAM ME UP, FALKER! / MAXIMUM WARP! / RED ALERT! lines, red-alert pulse
- *   'falkedUp' {reason} -> FALKED UP! sub banner (FX emits it after crash/zap/freeze/missedJump/dirtDump if nobody did)
+ *   'falkedUp' {reason} -> Falker mishap sub banner, rotating FX.MISHAP_LINES (FX emits it after crash/zap/freeze/
+ *                                   missedJump if nobody did; a missed jump shows FALK OFF THE ROOF! instead)
+ *   'spaceRocket' {phase:'spot'|'ride'|'release'} -> SUPER ROCKET AHEAD! cue / NEXT STOP: MARS! banner + rumble
+ *   'shiver' {} -> small BRRR! popup by the dog (long stint in space)
  *   World popups avoid DL.UI.hudZones() (HUD keep-out rects) and the banners.
  * ===================================================================== */
 (function () {
@@ -420,12 +424,13 @@
         var q = popups[i];
         if (q.key === o.key && !q.kill && q.t < q.dur * 0.82) {
           q.text = text; q.color = o.color || q.color; q.size = o.size || q.size; q.dur = o.dur || q.dur;
-          q.tx = x; q.ty = y; q.t = Math.min(q.t, 0.22); q.rise *= 0.5; q.bump = 1;
+          q.tx = x; q.ty = y; q.follow = o.follow || null; q.t = Math.min(q.t, 0.22); q.rise *= 0.5; q.bump = 1;
           return q;
         }
       }
     }
-    var pu = { text: text, x: x, y: y, tx: x, ty: y, rise: 0, t: 0, dur: o.dur || 1.15, color: o.color || '#ffffff', size: o.size || 30, rot: R(-0.12, 0.12), key: o.key || null, bump: 0, kill: 0 };
+    var pu = { text: text, x: x, y: y, tx: x, ty: y, rise: 0, t: 0, dur: o.dur || 1.15, color: o.color || '#ffffff', size: o.size || 30, rot: R(-0.12, 0.12), key: o.key || null, bump: 0, kill: 0,
+      follow: o.follow || null }; // follow {dx,dy}: stays pinned to the dog (world offset) instead of a fixed world spot
     popups.push(pu);
     if (popups.length > 8) popups.shift();
     return pu;
@@ -525,10 +530,10 @@
     for (i = 0; i < bn.letters.length; i++) { L = bn.letters[i]; if (L.skip) continue; L.x = xs[L.row] + L.w / 2; xs[L.row] += L.w + track; }
     bn.width = Math.max(rowW[0], rowW[1]) - track;
     bn.subC = bn.sub ? bakeText(bn.sub, Math.max(11, Math.round(px * 0.34)), dpr, '#ffffff', bn.stroke) : null;
-    bn.tapeC = bn.tape ? bakeTape(bn.width + px * 0.95, px * 1.08 + (rows - 1) * px * 1.02, dpr) : null;
+    bn.tapeC = bn.tape ? bakeTape(bn.width + px * 0.95, px * 1.08 + (rows - 1) * px * 1.12, dpr, px * 0.216) : null; // 2 rows: taller plate, same stripes
   }
-  // comic hazard-tape plate (FALKED UP!): dark band with yellow/black caution stripes top + bottom, torn ends
-  function bakeTape(w, h, dpr) {
+  // comic hazard-tape plate (FALK OFF THE ROOF! / Falker mishap lines): dark band with yellow/black caution stripes top + bottom, torn ends
+  function bakeTape(w, h, dpr, stripe) {
     var pad = 6, c = cv((w + pad * 2) * dpr, (h + pad * 2) * dpr), x = c.getContext('2d');
     x.scale(dpr, dpr); x.translate(pad, pad);
     function shape() {
@@ -542,7 +547,7 @@
     x.save(); x.translate(3, 5); shape(); x.fillStyle = 'rgba(8,10,20,0.45)'; x.fill(); x.restore();
     shape(); x.fillStyle = '#16171d'; x.fill();
     x.save(); shape(); x.clip();
-    var sh = h * 0.2, st = h * 0.36;
+    var sh = stripe || h * 0.2, st = sh * 1.8;
     [0, h - sh].forEach(function (y0) {
       x.fillStyle = '#ffd60a'; x.fillRect(0, y0, w, sh);
       x.fillStyle = '#16171d';
@@ -568,7 +573,7 @@
     bn._rows = rows;
     return Math.round(Math.max(12, px));
   }
-  function rowsH(bn, P) { return ((bn._rows || 1) - 1) * P * 0.51; }
+  function rowsH(bn, P) { return ((bn._rows || 1) - 1) * P * (bn.tape ? 0.56 : 0.51); } // tape: the 2-row plate is taller
   function bAbove(bn, P) { return (bn.tape ? P * 0.62 : bn.slot === 'sub' ? P * 0.52 : P * 0.62) + rowsH(bn, P); }
   function bBelow(bn, P) { return (bn.slot === 'sub' ? (bn.sub ? P * 1.06 : bn.tape ? P * 0.62 : P * 0.5) : (bn.sub ? P * 1.08 : P * 0.55)) + rowsH(bn, P); }
   var HUD_TOP = 112;
@@ -844,6 +849,7 @@
 
     flushFalked();
     if (!w || !w.player) return;
+    srkUpdate(dt, w);
     var pl = w.player, st = DL.Game.state;
     updateWarp(dt, pl, st);
     // trail sampling (~60 Hz)
@@ -898,7 +904,7 @@
         for (i = 0; i < n; i++) part('spr', pl.x - dirx * 80 + R(-30, 30), pl.y - diry * 80 + R(-30, 30), -pl.vx * 0.06 + R(-40, 40), -pl.vy * 0.06 + R(-40, 40), R(1.2, 2.0), R(50, 80), R(170, 260), { spr: tint(SPR.smoke, '#3a3133', 'smk'), a0: 0.6, drag: 1.4, layer: 'back', fadeIn: 0.1 });
       }
     }
-    // ---- rocket / fireworks boost
+    // ---- rocket boost
     if (pl.boost) {
       var bl = Math.hypot(pl.boost.ax || 0, pl.boost.ay || 0) || 1;
       var bx = (pl.boost.ax || 0) / bl, by = (pl.boost.ay || 1) / bl;
@@ -909,7 +915,7 @@
       for (i = 0; i < n; i++) part('spr', exX - bx * 40, exY - by * 40, pl.vx * 0.08 + R(-60, 60), pl.vy * 0.08 + R(-60, 60), R(1.0, 1.8), R(36, 56), R(140, 220), { spr: tint(SPR.smoke, '#e4e7ee', 'smk'), a0: 0.7, drag: 1.6, layer: 'back', fadeIn: 0.06 });
       n = rate('rspark', 40, dt);
       for (i = 0; i < n; i++) part('streak', exX, exY, pl.vx * 0.4 - bx * R(400, 900) + R(-250, 250), pl.vy * 0.4 - by * R(400, 900) + R(-250, 250), R(0.25, 0.5), R(2.5, 4), 1, { col: pick(['#fff3b0', '#ffd166', '#ffffff']), add: true, g: 500, drag: 2, len: 0.02 });
-      if (rate('fwork', 5.5, dt)) FX.burst('firework', pl.x - dirx * R(160, 320) + R(-140, 140), pl.y - diry * R(160, 320) + R(-120, 220), { n: 26, speed: R(520, 760), vx: pl.vx * 0.55, vy: pl.vy * 0.55 });
+      if (rate('shockRing', 7, dt)) part('ring', exX - bx * 30, exY - by * 30, pl.vx * 0.6 - bx * 300, pl.vy * 0.6 - by * 300, 0.35, 70, null, { col: 'rgba(255,214,150,0.7)', drag: 1.5, flat: 0.4, lw: 6, add: true, layer: 'back' });
     }
     // ---- angel wings
     if (pl.wings > 0) {
@@ -1068,9 +1074,13 @@
     ctx.globalAlpha = 1;
   }
 
-  /* ------------------------------------------------------------ "FALKED UP!" (Falkbuilt crew slang) */
-  // The banner is driven by the 'falkedUp' {reason} event. Game/object code may emit it; for the classic mishaps
-  // (crash / zap / freeze / missed jump / dirt dump) FX emits it itself one step later unless someone already did.
+  /* ------------------------------------------------------------ Falker mishap banner (Falkbuilt crew humour) */
+  // The banner is driven by the 'falkedUp' {reason} event (internal name kept for compatibility). Game/object code
+  // may emit it; for the classic mishaps (crash / zap / freeze / missed jump) FX emits it itself one step
+  // later unless someone already did. Lines rotate (family-friendly); a missed jump gets its own big
+  // FALK OFF THE ROOF! main banner instead, so it shows no mishap sub banner.
+  FX.MISHAP_LINES = ['OOPS, FALKER!', 'FALK-TASTROPHE!', 'BACK TO THE DRAWING BOARD!', 'FALKER DOWN!'];
+  var mishapIx = (Math.random() * FX.MISHAP_LINES.length) | 0;
   var falk = { pending: null, seen: -1e9, last: -99 };
   function nowMs() { return window.performance && performance.now ? performance.now() : Date.now(); }
   function queueFalked(reason) { if (nowMs() - falk.seen > 400) falk.pending = reason; }
@@ -1080,10 +1090,12 @@
     if (nowMs() - falk.seen > 400) E.emit('falkedUp', { reason: r });
   }
   function showFalked(reason) {
+    if (reason === 'missedJump') return; // FALK OFF THE ROOF! already says it
     var big = reason === 'splat' || reason === 'kaboom';
     if (realT - falk.last < (big ? 0.6 : 4)) return; // one per mishap, never a stream of them
     falk.last = realT;
-    FX.banner('FALKED UP!', { slot: 'sub', tape: true, color: '#ffd60a', stroke: '#101116', size: big ? 46 : 44, style: 'slam', dur: big ? 2.3 : 1.6, delay: big ? 0.55 : reason === 'missedJump' ? 0.45 : 0.28, tilt: -0.04 });
+    var line = FX.MISHAP_LINES[mishapIx++ % FX.MISHAP_LINES.length];
+    FX.banner(line, { slot: 'sub', tape: true, color: '#ffd60a', stroke: '#101116', size: big ? 46 : 44, style: 'slam', dur: big ? 2.3 : 1.7, delay: big ? 0.55 : 0.28, tilt: -0.04 });
   }
 
   /* ------------------------------------------------------------ lightning */
@@ -1239,6 +1251,7 @@
         var hwp = (ctx.measureText(pu.text).width + Math.max(4, size * 0.2)) / 2, hhp = size * 0.62;
         var fitS = Math.min(1, (v.w - 2 * SAFE) / (2 * hwp * 1.1)), smax = Math.max(sc, 1.1) * fitS;
         sc *= fitS;
+        if (pu.follow && v.player) { pu.x = pu.tx = v.player.x + pu.follow.dx; pu.y = pu.ty = v.player.y + pu.follow.dy; }
         var sxp = v.sx(pu.x), syp = v.sy(pu.y + pu.rise) - 50 * zs;
         sxp = clamp(sxp, SAFE + hwp * smax, v.w - SAFE - hwp * smax);
         var yMin = SAFE + hhp * smax, yMax = v.h - Math.max(SAFE, v.h > v.w ? 200 : 110) - hhp * smax; // bottom HUD band
@@ -1572,7 +1585,8 @@
     FX.burst('snow', e.x, e.y - 20, { n: 28, speed: 650, vx: e.vx });
   });
   E.on('missedJump', function (e) {
-    FX.banner('MISSED!', { color: '#ff6b6b', stroke: '#4a0d14', size: 74, sub: 'dropped off the lip...', style: 'drop' });
+    // the one and only place the game says FALK OFF THE ROOF!: big comic hazard-tape slam
+    FX.banner('FALK OFF THE ROOF!', { tape: true, color: '#ffd60a', stroke: '#101116', size: 84, sub: 'missed the jump!', style: 'slam', dur: 2.2, tilt: -0.05, delay: 0.06 }); // delay: lay out against the flight HUD, not the ramp one
     FX.shake(0.3); FX.kick(0, 8);
     FX.burst('snow', e.x, e.y - 10, { n: 30, speed: 380 });
     FX.burst('ice', e.x, e.y - 20, { n: 6, speed: 250 });
@@ -1598,6 +1612,13 @@
     FX.kick(0, -6);
   });
   E.on('stompLand', function (e) {
+    if (e.tired != null && e.tired < 1) { // tired stomp (CFG.STOMP_FATIGUE_*): weaker kick, rest the dash a bit
+      FX.banner(e.tired > 0.5 ? 'TIRED STOMP' : 'TOO TIRED!', { color: '#ffa94d', stroke: '#4a2a0b', size: 50, dur: 1.1, style: 'pop', sub: 'rest your dash a bit' });
+      FX.shake(0.25 + 0.3 * e.tired); FX.kick(0, 10 + 10 * e.tired);
+      FX.burst('snow', e.x, 0, { n: 30, speed: 700 });
+      FX.burst('ring', e.x, 4, { size: 240 + 200 * e.tired, color: 'rgba(255,200,140,0.85)', lw: 12 });
+      return;
+    }
     FX.hitstop(0.075);
     FX.banner('STOMP!', { color: '#74c0fc', stroke: '#0b2a4a', size: 66, dur: 1.1, style: 'slam' });
     FX.shake(0.6); FX.kick(0, 22);
@@ -1637,10 +1658,10 @@
         FX.kick(0, -3);
         break;
       case 'rocket':
-        if (e.kind === 'firework') FX.banner('FIREWORKS!', { color: '#ff6bcb', stroke: '#3d0a2e', size: 62, dur: 1.2, style: 'slam', sub: 'sky-high boost' });
-        else FX.banner('ROCKET BOOST!', { color: '#ff922b', stroke: '#4a1a05', size: 62, dur: 1.2, style: 'slam' });
+        FX.banner('ROCKET BOOST!', { color: '#ff922b', stroke: '#4a1a05', size: 62, dur: 1.2, style: 'slam' });
         FX.burst('spark', e.x, e.y, { n: 34, speed: 950, color: '#ffd166' });
-        FX.burst('firework', e.x, e.y, { n: 36, speed: 820, vx: pvx, vy: pvy });
+        FX.burst('spark', e.x, e.y, { n: 18, speed: 700, color: '#ffffff', vx: pvx, vy: pvy });
+        FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(255,170,80,0.95)', flat: 1, lw: 12, add: true, life: 0.45, vx: pvx, vy: pvy });
         FX.burst('puff', e.x - 40, e.y - 20, { n: 10, speed: 300, color: '#e4e7ee' });
         FX.flash('#ffd8a8', 0.3); FX.shake(0.42); FX.kick(-16, 0); FX.hitstop(0.05);
         break;
@@ -1831,23 +1852,61 @@
     FX.burst('spark', p.x, p.y + 60, { n: 12, speed: 500, color: '#ffe066' });
     FX.shake(0.25); FX.kick(-10, -6);
   });
-  E.on('dirtDump', function () {
-    var p = P(); if (!p) return;
-    FX.banner('DIRT DUMP!', { color: '#d9a066', stroke: '#2b1606', size: 66, style: 'drop', dur: 1.5 });
-    // the bucket load rains down onto the dog (moving with it), then a brown dust cloud
-    for (var i = 0; i < 34; i++) part('debris', p.x + R(-90, 90), p.y + R(40, 260), p.vx * R(0.8, 1) + R(-120, 120), p.vy * 0.5 - R(150, 650), R(0.7, 1.3), R(8, 22), null, { col: pick(['#6b4a2f', '#4e3522', '#8a6440', '#3b2a1c']), col2: 'rgba(255,230,190,0.18)', g: 1500, drag: 0.4, vr: R(-9, 9), ground: true });
-    FX.burst('smoke', p.x, p.y + 30, { n: 8, speed: 160, color: '#8a6a4a', alpha: 0.6 });
-    FX.burst('puff', p.x, p.y + 60, { n: 10, speed: 300, color: '#b08a62', vx: p.vx * 0.5 });
-    FX.shake(0.35); FX.kick(0, 12);
-    queueFalked('dirt');
+  E.on('dirtDump', function (e) {
+    // the crew tips the bucket (objects.js pours the clods onto the snow): a dust burst at the bucket + a cheeky popup
+    if (!e) return;
+    FX.burst('puff', e.x, e.y, { n: 10, speed: 260, color: '#b08a62' });
+    FX.popup('DIRT DELIVERED!', e.x, e.y - 40, { color: '#d9a066', size: 26 });
   });
   var helmetPopped = false;
-  E.on('runStart', function () { helmetPopped = false; falk.last = -99; falk.pending = null; });
+  E.on('runStart', function () { helmetPopped = false; falk.last = -99; falk.pending = null; srk.ride = false; });
   E.on('helmetOn', function () {
     var p = P(); if (!p) return;
     FX.burst('glint', p.x, p.y + 20, { n: 3, color: '#e7f5ff', r: 50, vx: p.vx, vy: p.vy });
     FX.burst('ring', p.x, p.y + 10, { size: 180, color: 'rgba(200,230,255,0.8)', flat: 1, lw: 5, add: true, life: 0.35, vx: p.vx, vy: p.vy });
     if (!helmetPopped) { helmetPopped = true; FX.popup('HELMET ON!', p.x, p.y + 130, { color: '#d0ebff', size: 26, dur: 1.2 }); }
+  });
+  // very rare stainless super-rocket in space (objects.js): spot cue, ride banner + rumble, release puff
+  var srk = { ride: false, t: 0 };
+  FX.spaceRocketRide = function () { return srk.ride; };
+  E.on('spaceRocket', function (e) {
+    var p = P(), ph = e && e.phase, ex = e && e.x != null ? e.x : p && p.x, ey = e && e.y != null ? e.y : p && p.y;
+    if (ph === 'spot') {
+      FX.banner('SUPER ROCKET AHEAD!', { color: '#e9ecef', stroke: '#1b2a4a', size: 42, slot: 'sub', style: 'drop', dur: 2, rays: true, rayColor: '#dee2e6' });
+      if (ex != null) FX.burst('glint', ex, ey, { n: 3, color: '#ffffff', r: 90 });
+    } else if (ph === 'ride') {
+      srk.ride = true; srk.t = 0;
+      FX.hitstop(0.06);
+      FX.banner('NEXT STOP: MARS!', { color: '#ffa36c', stroke: '#3d1206', size: 72, sub: 'super rocket ride!', style: 'slam', dur: 2.2, rays: true, rayColor: '#ffa94d' });
+      FX.flash('#ffe1c2', 0.45); FX.shake(0.55); FX.kick(-10, 18);
+      if (p) {
+        FX.burst('ring', p.x, p.y, { size: 420, color: 'rgba(255,190,120,0.9)', flat: 1, lw: 14, add: true, vx: p.vx * 0.8, vy: p.vy * 0.8 });
+        FX.burst('spark', p.x, p.y - 80, { n: 30, speed: 900, color: '#ffd8a8', vx: p.vx * 0.6, vy: p.vy * 0.6 });
+        FX.burst('smoke', p.x, p.y - 160, { n: 10, speed: 260, color: '#e9ecef', alpha: 0.7 });
+      }
+    } else if (ph === 'release') {
+      srk.ride = false;
+      if (p) {
+        FX.popup('STAGE SEPARATION!', p.x + p.vx * 0.4, p.y + p.vy * 0.4 + 80, { color: '#ffd8a8', size: 28, dur: 1.4 }); // led: the dog is fast up here
+        FX.burst('puff', p.x, p.y - 40, { n: 10, speed: 320, color: '#e9ecef', vx: p.vx * 0.4, vy: p.vy * 0.4 });
+        FX.burst('spark', p.x, p.y, { n: 16, speed: 600, color: '#fff3bf', vx: p.vx * 0.5, vy: p.vy * 0.5 });
+      }
+      FX.kick(-8, 0);
+    }
+  });
+  function srkUpdate(dt, w) { // engine rumble while riding (light, continuous camera shake)
+    if (!srk.ride) return;
+    srk.t += dt;
+    var p = w && w.player;
+    if (!p || DL.Game.state !== 'flight' || p.crashed || srk.t > 20) { srk.ride = false; return; }
+    if (trauma < 0.26) trauma = Math.min(0.26, trauma + dt * 2.6);
+  }
+  // a long stint in space: the dog shivers (dogs.js) -> small BRRR! by the dog
+  E.on('shiver', function () {
+    var p = P(); if (!p || p.crashed) return;
+    // follows the dog (space speeds would leave a world-anchored popup far behind): up-right of the helmet
+    FX.popup('BRRR!', p.x, p.y, { color: '#a5d8ff', size: 26, dur: 1.4, key: 'brrr', follow: { dx: 130, dy: 100 } });
+    FX.burst('flakes', p.x, p.y + 20, { n: 6, speed: 220, vx: p.vx * 0.9, vy: p.vy * 0.9 });
   });
   E.on('mute', function (e) { FX.toast(e.muted ? 'SOUND OFF  (M)' : 'SOUND ON  (M)'); });
   E.on('volume', function (e) { FX.toast('VOLUME ' + Math.round((e.volume || 0) * 100) + '%'); });

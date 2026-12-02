@@ -46,12 +46,25 @@
     FLAP_VY: 640,                // vy set (at least) to this on flap
     FLAP_VX: 15,
     FLAP_COOLDOWN: 0.16,
-    STAMINA_REGEN: 0.5,          // per second while airborne
+    STAMINA_REGEN: 1.0,          // per second in flight (was 0.5: empty->full 200 s -> 100 s for a 100-stamina dog)
     STOMP_ZONE: 300,             // altitude below which SPACE becomes STOMP when descending
     STOMP_VY: -1700,
-    STOMP_COST: 12,
+    STOMP_COST: 0,               // dashing down is free (was 12) and works at zero stamina
+    // Free stomps would make the stomp kick an endless energy source (~1050+ u/s up every bounce, and a chain
+    // keeps a speed floor), so a long burst of stomps tires the dog instead of costing stamina: p.stompTire
+    // +1 per stomp landing, recovers STOMP_TIRE_RECOVER per s. The first STOMP_FATIGUE_AFTER stomps of a burst
+    // are full power (HEAD's 12-stamina stomps allowed ~8 in a row); after that the kick fades over
+    // STOMP_FATIGUE_RAMP stomps into the plain bounce the dog would have made without dashing (never worse
+    // than not stomping, never a cliff), and the chain restarts. A tired bounce that would come down in / just
+    // short of a hole is a full-power stomp instead (hole safety). The dash itself always works.
+    // HUD/FX: p.stompTired (next stomp is tired), stompLand.tired (1 = full power .. 0 = plain bounce).
+    STOMP_FATIGUE_AFTER: 8,
+    STOMP_FATIGUE_RAMP: 2,
+    STOMP_TIRE_RECOVER: 0.03,    // sustained: one full-power stomp per ~33 s (HEAD: 12 stamina at 0.5/s = 24 s, shared with flaps)
+    MIN_AIR_VX: 150,             // objects (arctic wind, storms) can't slow an airborne dog below this: never blown backwards
     STOMP_BOUNCE_VY: 1050,
     STOMP_BOUNCE_VX_MULT: 0.96,
+    STOMP_GRACE: 0.15,           // s after a stomp landing in which SPACE (not ↑/W) is swallowed, not a flap
     HOP_VY: 560,                 // rescue hop when a flap cancels a stomp over / just before a hole
 
     // ground

@@ -102,8 +102,20 @@
   /* ================================================================ astronaut helmet state */
   // On at/above the SPACE milestone, off again once back below 84% of it (hysteresis so it doesn't flicker).
   var HELMET_ON_Y = DL.CFG.SPACE_Y, HELMET_OFF_Y = DL.CFG.SPACE_Y * 0.84, HELMET_POP = 0.42, HELMET_LIFT = 0.5;
-  var helm = { on: false, onAt: -99, offAt: -99 };
-  function resetHelmet() { helm.on = false; helm.onAt = helm.offAt = -99; }
+  var helm = { on: false, onAt: -99, offAt: -99, spT: 0, shv: 0, told: false };
+  function resetHelmet() { helm.on = false; helm.onAt = helm.offAt = -99; helm.spT = 0; helm.shv = 0; helm.told = false; }
+  // Space shiver: after SHIVER_AT s in space (player.spaceT, kept by game.js; own fallback timer otherwise)
+  // the dog shivers inside the helmet, growing over SHIVER_RAMP s; eases out once it heads back down.
+  var SHIVER_AT = 6, SHIVER_RAMP = 12;
+  function shiverUpdate(dt, p) {
+    helm.spT = helm.on ? helm.spT + dt : 0;
+    var spT = typeof p.spaceT === 'number' ? p.spaceT : helm.spT;
+    var warm = p.meteor || (p.heat || 0) > 0.3 || p.crashed;   // a fireball is toasty
+    var target = spT > SHIVER_AT && helm.on && !warm ? 0.35 + 0.65 * clamp((spT - SHIVER_AT) / SHIVER_RAMP, 0, 1) : 0;
+    helm.shv += clamp(target - helm.shv, -dt * 0.9, dt * 1.4);
+    if (spT > SHIVER_AT && helm.on && !warm && !helm.told) { helm.told = true; DL.events.emit('shiver', { x: p.x, y: p.y }); }
+    if (spT <= 0 && !helm.on) helm.told = false;     // a new space stint may shiver (and announce) again
+  }
   function helmetUpdate(dt, w) {
     var st = DL.Game.state, p = w && w.player;
     if (!p || (st !== 'flight' && st !== 'end')) { if (helm.on || helm.offAt > -99) resetHelmet(); return; }
@@ -114,6 +126,7 @@
       helm.on = false; helm.offAt = w.time;
       DL.events.emit('helmetOff', { x: p.x, y: p.y });
     }
+    shiverUpdate(dt, p);
   }
   // -> null | { k: 0..1 put-on progress, off: 0..1 lift-off progress }
   function helmetPose(t) {
@@ -121,7 +134,7 @@
     if (t - helm.offAt >= 0 && t - helm.offAt < HELMET_LIFT) return { k: 1, off: (t - helm.offAt) / HELMET_LIFT };
     return null;
   }
-  Dogs.helmet = function () { return { on: helm.on, onAt: helm.onAt, offAt: helm.offAt }; };   // (debug / tests)
+  Dogs.helmet = function () { return { on: helm.on, onAt: helm.onAt, offAt: helm.offAt, shiver: helm.shv }; };   // (debug / tests)
 
   /* ================================================================ colour */
   function parseHex(h) {
@@ -360,6 +373,7 @@
   function drawEar(ctx, lk, R, P, far) {
     var t = P.t, sp = clamp((P.speed || 0) / 2200, 0, 1), lift = P.earLift || 0;
     var zg = P.zeroG || 0;          // inside the space helmet: no wind, ears squash a little and float
+    var eb = P.earBack || 0;        // shivering: ears pinned back, trembling
     if (zg) { sp *= 1 - zg; lift *= 1 - zg; }
     ctx.save();
     var base = far ? 0.85 : 1;
@@ -368,7 +382,8 @@
       case 'pointy': case 'big': case 'tiny': {
         var eh = lk.ear === 'big' ? 1.35 : lk.ear === 'tiny' ? 0.62 : 1.1, ew = lk.ear === 'big' ? 0.62 : lk.ear === 'tiny' ? 0.4 : 0.5;
         ctx.translate(far ? -R * 0.5 : -R * 0.18, -R * 0.72);
-        ctx.rotate(-0.25 - sp * 0.55 + lift * 0.3 + Math.sin(t * 9) * 0.05 * (P.flap || 0) - zg * (0.2 + Math.sin(t * 1.7 + (far ? 1 : 0)) * 0.08));
+        ctx.rotate(-0.25 - sp * 0.55 + lift * 0.3 + Math.sin(t * 9) * 0.05 * (P.flap || 0) - zg * (0.2 + Math.sin(t * 1.7 + (far ? 1 : 0)) * 0.08)
+          - eb * (0.62 + Math.sin(t * 47 + (far ? 1 : 0)) * 0.07));
         ctx.scale(base, base * (1 - zg * (lk.ear === 'big' ? 0.3 : 0.18)));
         ctx.beginPath(); ctx.moveTo(-R * ew, R * 0.25); ctx.quadraticCurveTo(-R * ew * 0.6, -R * eh * 0.6, -R * 0.05, -R * eh);
         ctx.quadraticCurveTo(R * ew * 0.5, -R * eh * 0.5, R * ew * 0.9, R * 0.2); ctx.closePath();
@@ -385,6 +400,7 @@
         ctx.translate(far ? -R * 0.45 : -R * 0.2, -R * 0.45);
         var swing = 0.15 + sp * 1.05 + lift + Math.sin(t * (6 + sp * 10)) * (0.1 + sp * 0.12);
         if (zg) swing = lerp(swing, 2.6 + Math.sin(t * 1.6 + (far ? 1.2 : 0)) * 0.14, zg);   // zero-g: ears drift up
+        if (eb) swing = lerp(swing, 1.5 + Math.sin(t * 47 + (far ? 1.2 : 0)) * 0.08, eb * 0.85);   // pressed back along the neck
         ctx.rotate(swing);
         ctx.scale(base * (1 - zg * 0.12), base * (1 - zg * 0.3));
         ctx.beginPath(); ctx.moveTo(-R * wd * 0.5, 0);
@@ -461,6 +477,19 @@
       ctx.restore();
     } else if (m === 'o') {
       ell(ctx, mx + rx * 0.3, my + ry * 1.05, ry * 0.32, ry * 0.42); fillStroke(ctx, T('#4a1622'), 2);
+    } else if (m === 'chatter') {
+      // chattering teeth: the lower row snaps up and down fast
+      var jaw = Math.abs(Math.sin(t * 38)) * ry * 0.34 * (P.chatK || 1);
+      var x0 = mx - rx * 0.08, x1 = mx + rx * 0.72, yt = my + ry * 0.55, th = ry * 0.24;
+      ctx.beginPath(); ctx.moveTo(x0, yt); ctx.lineTo(x1, yt - ry * 0.06); ctx.lineTo(x1 - rx * 0.04, yt + th * 2 + jaw); ctx.lineTo(x0 + rx * 0.04, yt + th * 2 + jaw); ctx.closePath();
+      fillStroke(ctx, T('#4a1622'), 2);
+      ctx.fillStyle = T('#ffffff'); ctx.strokeStyle = T(OL); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x0, yt); ctx.lineTo(x1, yt - ry * 0.06); ctx.lineTo(x1, yt - ry * 0.06 + th); ctx.lineTo(x0, yt + th); ctx.closePath(); ctx.fill(); ctx.stroke();
+      var yl = yt + th + jaw;
+      ctx.beginPath(); ctx.moveTo(x0 + rx * 0.04, yl); ctx.lineTo(x1 - rx * 0.04, yl - ry * 0.04); ctx.lineTo(x1 - rx * 0.04, yl + th - ry * 0.04); ctx.lineTo(x0 + rx * 0.04, yl + th); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      for (var q = 1; q < 4; q++) { var qx = lerp(x0, x1, q / 4); ctx.moveTo(qx, yt - ry * 0.02 * q); ctx.lineTo(qx, yt + th - ry * 0.02 * q); ctx.moveTo(qx, yl - ry * 0.01 * q); ctx.lineTo(qx, yl + th - ry * 0.01 * q); }
+      ctx.stroke();
     } else if (m === 'grit') {
       ctx.beginPath(); ctx.moveTo(mx - rx * 0.1, my + ry * 0.62); ctx.lineTo(mx + rx * 0.75, my + ry * 0.55); ctx.lineTo(mx + rx * 0.7, my + ry * 1.05); ctx.lineTo(mx - rx * 0.05, my + ry * 1.05); ctx.closePath();
       fillStroke(ctx, T('#ffffff'), 2);
@@ -527,6 +556,7 @@
     ctx.moveTo(nx - 5.5, ny - 2.5); ctx.quadraticCurveTo(nx + 2, ny - 6, nx + 6, ny - 1); ctx.quadraticCurveTo(nx + 4, ny + 5, nx - 1, ny + 4); ctx.quadraticCurveTo(nx - 7, ny + 2, nx - 5.5, ny - 2.5);
     ctx.fillStyle = T('#1d1820'); ctx.fill();
     ell(ctx, nx - 0.5, ny - 2.2, 2.2, 1.2, -0.3); ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fill();
+    if ((P.shiver || 0) > 0.3) drawNoseIcicle(ctx, nx, ny, R, (P.shiver - 0.3) / 0.7);
     // whisker dots
     ctx.fillStyle = T(shade(muzC, -0.35));
     for (i = 0; i < 3; i++) { ell(ctx, mx + rx * (0.05 + i * 0.18), my + ry * 0.05 - i * 1.2, 0.9, 0.9); ctx.fill(); }
@@ -556,6 +586,80 @@
     ctx.lineWidth = R * 0.13; ctx.strokeStyle = T('#3b4252'); ctx.stroke();
     ctx.lineWidth = 1.6; ctx.strokeStyle = T(OL); ell(ctx, gx, gy, gr + R * 0.07, gr * 1.02 + R * 0.07); ctx.stroke();
     ctx.beginPath(); ctx.arc(gx, gy, gr * 0.7, -2.6, -1.6); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  /* ---------------------------------------------------------- space shiver bits */
+  function noseXY(lk) {
+    var R = lk.head, sn = lk.snL, sh = lk.snH, mx = R * 0.62 + sn * 0.45, rx = sn * 0.62 + R * 0.2;
+    return [mx + rx * 0.88, R * 0.3 - sh * 0.42];
+  }
+  // a little frozen drip hanging off the nose (head coords), grows with k 0..1
+  function drawNoseIcicle(ctx, nx, ny, R, k) {
+    var len = 3 + k * R * 0.3, w = 2.2 + k * 1.2, bx = nx - 0.5, by = ny + 3.6;
+    ctx.beginPath(); ctx.moveTo(bx - w, by - 0.5); ctx.lineTo(bx + w, by - 0.2); ctx.quadraticCurveTo(bx + 0.6, by + len * 0.6, bx + 0.2, by + len); ctx.quadraticCurveTo(bx - 0.6, by + len * 0.5, bx - w, by - 0.5);
+    var ig = ctx.createLinearGradient(bx, by, bx, by + len);
+    ig.addColorStop(0, 'rgba(225,245,255,0.98)'); ig.addColorStop(1, 'rgba(160,215,255,0.9)');
+    ctx.fillStyle = ig; ctx.fill();
+    ctx.strokeStyle = 'rgba(70,120,170,0.85)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx - w * 0.3, by + 1); ctx.lineTo(bx - 0.2, by + len * 0.6); ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 0.9; ctx.stroke();
+  }
+  // breath fog inside the dome (head coords): puffs rise from the nose and a misty patch blooms on the glass
+  function drawBreath(ctx, lk, P, g) {
+    var k = P.shiver || 0, hl = helmetLook(P);
+    if (k < 0.03 || hl.al < 0.05 || P.noGlow) return;
+    var t = P.t || 0, n = noseXY(lk), nx = n[0], ny = n[1], R = lk.head, r = g.r * hl.sc;
+    ctx.save();
+    ell(ctx, g.cx, g.cy, r - 1.5, r - 1.5); ctx.clip();
+    ctx.globalAlpha = hl.al;
+    var PER = 1.25, cyc = t / PER, f = cyc - Math.floor(cyc);
+    // misty patch on the glass in front of the snout: blooms on each exhale, then clears
+    var ang = Math.atan2(ny - 2 - g.cy, nx - g.cx), gx = g.cx + Math.cos(ang) * r * 0.86, gy = g.cy + Math.sin(ang) * r * 0.86;
+    var bloom = (f < 0.25 ? f / 0.25 : 1 - (f - 0.25) / 0.75) * 0.55 + 0.25;
+    var mg = ctx.createRadialGradient(gx, gy, 0, gx, gy, R * 0.75);
+    mg.addColorStop(0, 'rgba(240,248,255,' + (0.55 * k * bloom).toFixed(3) + ')'); mg.addColorStop(1, 'rgba(240,248,255,0)');
+    ctx.fillStyle = mg; ctx.fillRect(gx - R, gy - R, R * 2, R * 2);
+    // two staggered puffs per breath, curling up the inside of the glass
+    for (var i = 0; i < 2; i++) {
+      var fi = f - i * 0.16; if (fi < 0 || fi > 0.75) continue;
+      var u = fi / 0.75, px = nx + 3 + u * R * 0.22 - u * u * R * 0.3, py = ny - 2 - u * R * 0.75, pr = 2.4 + u * R * 0.3;
+      ctx.fillStyle = 'rgba(245,250,255,' + ((1 - u * 0.8) * 0.72 * k).toFixed(3) + ')';
+      ell(ctx, px, py, pr, pr * 0.8); ctx.fill();
+      ell(ctx, px + pr * 0.7, py + pr * 0.2, pr * 0.65, pr * 0.55); ctx.fill();
+      ell(ctx, px - pr * 0.6, py + pr * 0.3, pr * 0.55, pr * 0.45); ctx.fill();
+    }
+    ctx.restore();
+  }
+  // frost creeping in from the rim of the glass (dome coords, radius r)
+  var FROST = (function () {
+    var a = [], seed = 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    for (var i = 0; i < 16; i++) a.push({ a: i / 16 * TAU + rnd() * 0.3, l: 0.12 + rnd() * 0.16, b: 0.35 + rnd() * 0.3, on: rnd() * 0.55 });
+    return a;
+  })();
+  function drawFrost(ctx, P, r, nAng) {
+    var k = P.shiver || 0;
+    if (k < 0.03 || P.noGlow) return;
+    var rg = ctx.createRadialGradient(0, 0, r * (0.98 - 0.3 * k), 0, 0, r);
+    rg.addColorStop(0, 'rgba(232,246,255,0)'); rg.addColorStop(1, 'rgba(232,246,255,' + (0.6 * k).toFixed(3) + ')');
+    ell(ctx, 0, 0, r, r); ctx.fillStyle = rg; ctx.fill();
+    ctx.lineCap = 'round';
+    for (var i = 0; i < FROST.length; i++) {
+      var f = FROST[i], v = clamp((k - f.on) / 0.35, 0, 1);
+      if (v <= 0) continue;
+      var da = Math.abs(Math.atan2(Math.sin(f.a - nAng), Math.cos(f.a - nAng)));
+      if (da < 0.45) continue;                                     // the collar sits there
+      var L = r * f.l * (0.4 + 0.6 * v), c = Math.cos(f.a), s = Math.sin(f.a);
+      var x0 = c * r * 0.97, y0 = s * r * 0.97, x1 = c * (r * 0.97 - L), y1 = s * (r * 0.97 - L);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      for (var b = 1; b <= 2; b++) {        // fern side branches
+        var m = b / 3, bx = lerp(x0, x1, m), by = lerp(y0, y1, m), bl = L * f.b * (1 - m * 0.5);
+        var a1 = f.a + Math.PI + 0.75, a2 = f.a + Math.PI - 0.75;
+        ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(a1) * bl, by + Math.sin(a1) * bl);
+        ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(a2) * bl, by + Math.sin(a2) * bl);
+      }
+      ctx.strokeStyle = 'rgba(70,120,180,' + (0.35 * v).toFixed(3) + ')'; ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.strokeStyle = 'rgba(245,252,255,' + (0.9 * v).toFixed(3) + ')'; ctx.lineWidth = 1.2; ctx.stroke();
+    }
   }
 
   /* ---------------------------------------------------------- astronaut bubble helmet */
@@ -594,6 +698,7 @@
     ell(ctx, 0, 0, r, r); ctx.fillStyle = gg; ctx.fill();
     ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(22,32,66,0.6)'; ctx.stroke();      // ink edge: reads on bright cloud tops
     ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(228,244,255,0.95)'; ctx.stroke();   // pale glass edge: reads against space
+    drawFrost(ctx, P, r, nAng);
     // collar ring where the neck goes in (in front of the glass edge)
     ctx.save();
     ctx.rotate(nAng);
@@ -616,6 +721,11 @@
     var tx = ax + Math.cos(ad) * 13, ty = ay + Math.sin(ad) * 13, on = (t * 2.2) % 1 < 0.5;
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(tx, ty);
     ctx.strokeStyle = T(OL); ctx.lineWidth = 3.4; ctx.stroke(); ctx.strokeStyle = '#c3ccd9'; ctx.lineWidth = 1.6; ctx.stroke();
+    if ((P.shiver || 0) > 0.45) {           // tiny icicle under the antenna rod
+      var ik = (P.shiver - 0.45) / 0.55, ix = (ax + tx) / 2, iy = (ay + ty) / 2 + 1, il = 2.5 + ik * 6;
+      ctx.beginPath(); ctx.moveTo(ix - 2, iy); ctx.lineTo(ix + 2, iy); ctx.lineTo(ix + 0.2, iy + il); ctx.closePath();
+      ctx.fillStyle = 'rgba(215,240,255,0.95)'; ctx.fill(); ctx.strokeStyle = 'rgba(70,120,170,0.8)'; ctx.lineWidth = 0.8; ctx.stroke();
+    }
     if (on && !P.noGlow) {
       var ag = ctx.createRadialGradient(tx, ty, 0, tx, ty, 9);
       ag.addColorStop(0, 'rgba(255,80,80,0.7)'); ag.addColorStop(1, 'rgba(255,80,80,0)');
@@ -885,7 +995,7 @@
     ctx.translate(hx, hy);
     ctx.rotate(hr);
     drawHead(ctx, dog, P);
-    if (hg) drawHelmet(ctx, P, hg, nAng);
+    if (hg) { drawBreath(ctx, lk, P, hg); drawHelmet(ctx, P, hg, nAng); }
     ctx.restore();
     if (P.wings) drawHalo(ctx, P, hx + 2, hg ? hy + hg.cy - hg.r * helmetLook(P).sc - 8 : hy - R * 1.45);
     // heat glow overlay (warming up before the meteor)
@@ -1073,6 +1183,15 @@
       P.tint = { c: [150, 205, 255], a: 0.18 + cold * 0.4 };
       if (!frozen && cold > 0.4) { P.mouth = 'grit'; P.expr = 'wide'; }
     }
+    // space shiver (long stint in space, helmet on): teeth chatter, ears pinned back, worried brow, frosty tint
+    var shv = hp && !p.meteor ? helm.shv : 0;
+    if (shv > 0.01) {
+      P.shiver = shv; P.earBack = clamp(shv * 1.6, 0, 1); P.chatK = 0.5 + 0.5 * shv;
+      if (P.mouth !== 'o' || shv > 0.5) P.mouth = 'chatter';
+      P.brow = Math.min(P.brow, -0.7 * clamp(shv * 2, 0, 1));
+      if (P.expr === 'open' || P.expr === 'happy') P.expr = shv > 0.6 && Math.sin(t * 2.3) > 0.55 ? 'squeeze' : 'open';
+      if (!P.tint) P.tint = { c: [150, 205, 255], a: 0.08 + shv * 0.2 };
+    }
     if (frozen) { P.t = frozenAt; P.expr = 'wide'; P.mouth = 'o'; P.flap = 0; P.blink = false; }
     if (P.dirt > 0.02 && !P.tint) P.tint = { c: [112, 80, 48], a: 0.2 * P.dirt };
     // zapped: skeleton flash, then frazzled + dizzy
@@ -1085,11 +1204,14 @@
     // ---- draw
     var hk = Dogs.heroScale(view), zk = view.z * hk;
     var shiver = cold > 0.4 && !frozen ? Math.sin(t * 60) * 1.5 * cold : 0;
+    var sk = P.shiver && !frozen ? P.shiver * (0.65 + 0.35 * Math.sin(t * 3.1)) : 0;   // shivers come in waves
+    var sjx = sk ? (Math.sin(t * 71) * 2.2 + Math.sin(t * 113) * 1.1) * sk : 0, sjy = sk ? Math.sin(t * 89) * 1.2 * sk : 0, sjr = sk ? Math.sin(t * 67) * 0.035 * sk : 0;
     var stompRot = p.stomping ? 0.35 + Math.sin(t * 30) * 0.06 : 0;
     function xf(c) {
       c.scale(zk, zk);
       if (squash > 0.01) c.scale(1 + squash * 0.25, 1 - squash * 0.25);
       if (shiver) c.translate(shiver, 0);
+      if (sk) { c.translate(sjx, sjy); c.rotate(sjr); }
       c.rotate(-angle);
       if (stompRot) c.rotate(stompRot);
     }

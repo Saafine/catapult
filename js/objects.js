@@ -14,6 +14,7 @@
  *   DL.Objects.draw(ctx, view, layer)       layer 'back' | 'front'
  *   DL.Objects.TYPES                        list of type names
  *   DL.Objects.TUNE                         all strengths / spawn rates (live-tweakable)
+ *   DL.Objects.extent(o)                    -> [left, right, bottom, top] world box of the object's art
  *
  * Spawning: the world is a grid of cells. Ground cells (one per CHUNK of x)
  * hold ground objects + the low sky (y < BAND). Sky cells (chunk, band b>=1)
@@ -31,35 +32,43 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
   var T = (O.TUNE = {
     present: { stamina: 4, goldStamina: 18, goldCount: 5, vx: 10, fallDamp: 0.96, magnetR: 130, comboWindow: 1.4, comboBonus: 1 },
     rocket: { t: 1.2, ax: 1500, ay: 3000, minVy: 250 },
-    firework: { t: 1.15, ax: 800, ay: 2900, minVy: 400 },
     wings: { t: 7 },
     reindeer: { vx: 650, vy: 1250, stompVy: 1550, airVx: 520, airVy: 950 },
     chinook: { lift: 2600, coldMelt: 1.5 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
-    ufo: { t: 4.5, vx: 4200 },
-    // boost lanes: above the cloud deck a line of gifts leads to a guaranteed rocket/firework.
+    // UFO: a rare easter egg near ORBIT. Once per run, the first time the dog climbs above minY (just under the
+    // ORBIT milestone), a seeded roll with `chance` decides whether a saucer swoops in from off-screen ahead.
+    ufo: { t: 4.5, vx: 4200, minY: 15600, chance: 0.055 },
+    // very rare stainless super-rocket cruising through space ('MARS EXPRESS'). Once per run, after minSpaceT s in
+    // space (and a calm moment: ~75% of space runs qualify), a seeded roll with `chance` sends one in from off-screen
+    // ahead (edge cue first; ~1 in 40 space runs), placed across the dog's
+    // path. Touch it = hitch a ride (tow kind 'spaceRocket'): big forward/up boost, then release.
+    // ang: cruise pitch (rad), speed: cruise speed as a fraction of the dog's vx (min minSpeed), len/rad: body size (u).
+    spaceRocket: { chance: 0.032, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
+                   ride: { t: 2.6, vx: 4700, vy: 1500, releaseVx: 300, releaseVy: 650 } },
+    // boost lanes: above the cloud deck a line of gifts leads to a guaranteed rocket.
     // launch lane (only after a PERFECT jump) after launchKm if y >= launchMinY; then only while minY <= y <= maxY. gapKm: km between lanes (+growKm per lane);
     // climb: how fast (u/s at the dog's speed) the lane rises from its entry point, so you must flap along it to reach the prize.
     lane: { launchKm: 3, launchMinY: 1100, minY: 2700, maxY: 4800, minVy: -900, gapKm: [5, 7], growKm: 2.5, max: 3, n: 7, dx: 230, climb: 520, launchClimb: 560, riseMin: 30, riseMax: 95, magnetR: 150, rocketMagnetR: 220 },
     // stomp-bounce chains: each consecutive stomp landing (no plain landing in between) adds
     // `step` to the horizontal speed multiplier (cap `max`) and `vyStep` to the bounce height.
     chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 },
-    // spawn-rate multipliers. rocket: applied to every random rocket/firework placement (+15% rockets per run).
+    // spawn-rate multipliers. rocket: applied to every random rocket placement (+15% rockets per run).
     spawn: { rocket: 1.16 },
     // Falkbuilt heavy-lift helicopter hauling a bucket of dirt (rare: `chance` per run, appears between km[0]..km[1]
-    // once the dog is below maxY; gives up past deadlineKm). Skids = hitch a ride (tow), bucket = dirt dump (p.dirty).
+    // once the dog is below maxY; gives up past deadlineKm). Touching any part of it (body, skids or the bucket) = a
+    // chopper ride (tow up and forward, released with a kick); the crew tips the bucket and the dirt lands on the snow.
     heli: { scale: 1.2, chance: 0.22, km: [4, 18], deadlineKm: 40, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
-            ride: { t: 1.7, vx: 1800, rise: 650, releaseVy: 420, releaseVx: 120 },
-            dirty: 4, dirtyVxMul: 0.86, dirtyVy: 220, dirtyDrag: 0.05 },
+            ride: { t: 2.6, vx: 2300, rise: 950, releaseVy: 650, releaseVx: 420 }, grabT: 0.45, dumpT: 1.5 },
     // hole warnings: holes in the landing path pulse once the dog is this low (and descending) or sliding
     holeWarn: { alt: 470, slideT: 1.3 }
   });
@@ -73,8 +82,10 @@
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
+    w.srocket = null; w.ufoRoll = null;
+    w.dirtPiles = [];
     if (w.player) w.player.dirty = 0;
-    parts.length = 0; shells.length = 0;
+    parts.length = 0;
   };
 
   function make(type, x, y, extra) {
@@ -96,7 +107,8 @@
     hole: { w: 240, y: 0 },
     crater: { w: 340, y: 0 },
     ufo: { r: 150 },
-    helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 }
+    helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 },
+    spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -104,6 +116,7 @@
     o.y = y != null ? y : (d.y != null ? d.y : 0);
     if (opts) for (var k in opts) o[k] = opts[k];
     if (type === 'reindeer' && o.variant === 'flying' && (y == null || y < 200)) o.y = 900;
+    if (type === 'rocket') o.variant = 'rocket'; // no firework pickups any more: a legacy {variant:'firework'} is a rocket
     o.px = o.x; o.py = o.y;
     (w.objects = w.objects || []).push(o);
     return o;
@@ -245,7 +258,8 @@
     // ---- low sky
     var arcs = r.int(1, 2);
     for (var k = 0; k < arcs; k++) c.randomGifts(r.next() < 0.65 ? 200 : 1200, r.next() < 0.65 ? 1300 : 2100, 0.06);
-    if (r.chance(0.30 * RM())) c.place('rocket', 300, 2200, 120, { variant: r.chance(0.4) ? 'firework' : 'rocket' });
+    // (the r.chance() calls that used to pick a firework variant are kept: same seed -> same world, same rocket count)
+    if (r.chance(0.30 * RM())) { r.chance(0.4); c.place('rocket', 300, 2200, 120); }
     if (r.chance(0.08)) c.place('wings', 500, 2200, 120);
     if (r.chance(0.07)) c.place('sleigh', 1400, 2300, 260);
     if (km > 2 && r.chance(0.06)) c.place('reindeer', 700, 2000, 200, { variant: 'flying', vx: 260 });
@@ -254,7 +268,7 @@
     if (r.chance(0.07)) {
       // ring of gifts around a prize
       var ringX = r.range(x0 + 300, x1 - 300), ringY = r.range(700, 1900);
-      if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); O.spawn(w, r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings', ringX, ringY, r.chance(0.5) ? { variant: 'firework' } : null); }
+      if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); var prize = r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings'; r.chance(0.5); O.spawn(w, prize, ringX, ringY); }
     }
   }
 
@@ -267,13 +281,13 @@
     if (y0 >= CFG.SPACE_Y) {
       // space: sparse, golden gifts, a rare rocket
       if (r.chance(0.4)) c.randomGifts(lo, hi, 0.35);
-      if (r.chance(0.06 * RM())) c.place('rocket', lo, hi, 120, { variant: 'rocket' });
+      if (r.chance(0.06 * RM())) c.place('rocket', lo, hi, 120);
       return;
     }
     var low = b === 1;
     var arcs = r.chance(low ? 0.75 : 0.5) ? 1 : 0;
     for (var k = 0; k < arcs; k++) c.randomGifts(lo, hi, low ? 0.12 : 0.2);
-    if (r.chance((low ? 0.18 : 0.10) * RM())) c.place('rocket', lo, hi, 120, { variant: r.chance(0.45) ? 'firework' : 'rocket' });
+    if (r.chance((low ? 0.18 : 0.10) * RM())) { r.chance(0.45); c.place('rocket', lo, hi, 120); }
     if (r.chance(low ? 0.07 : 0.05)) c.place('wings', lo, hi, 120);
     if (r.chance(low ? 0.12 : 0.06)) c.place('sleigh', lo, hi, 260);
     if (low && r.chance(0.05)) c.place('reindeer', lo, hi, 200, { variant: 'flying', vx: 260 });
@@ -319,11 +333,11 @@
     if (U.toKm(p.x) > H.deadlineKm) { hz.done = true; return; }
     if (p.tow || p.meteor || p.boost || p.crashed || p.onGround || p.vx < 600 || p.y > H.maxY || p.y < 120) return;
     var view = viewRect(w, 0);
-    var x = Math.max(view ? view.r + 420 : p.x + 2400, p.x + 1600);
+    var x = Math.max(view ? view.r + 520 : p.x + 2500, p.x + 1600);
     var vh = Math.min(H.vx, p.vx * 0.3);
     var meet = x + vh * (x - p.x) / Math.max(300, p.vx - vh);
     var y0 = U.clamp(predictPath(w, p, [meet])[0] + hz.off, H.minY, H.topY), y = null, fallback = null;
-    // keep clear of an active boost lane (its gifts / prize firework + label) and of loose rockets/fireworks/wings:
+    // keep clear of an active boost lane (its gifts / prize rocket + label) and of loose rockets/wings:
     // try the planned height, then nudge it; if every height sits on a lane, wait until the dog is past it
     var tries = [0, 280, -280, 560, -560];
     for (var t = 0; t < tries.length && y == null; t++) {
@@ -385,10 +399,72 @@
   }
   // where the helicopter sits while the dog hangs from its front skid
   function heliTowPos(px, py) { var k = T.heli.scale; return [px - 80 * k, py + 105 * k + 20]; }
+  // ...eased in from wherever the dog grabbed it (a bucket grab starts ~500 u below the skids)
+  function heliTowAt(o, px, py, t) {
+    var P = heliTowPos(px, py), g = U.clamp(t / T.heli.grabT, 0, 1), k = 1 - g * g * (3 - 2 * g);
+    return [P[0] + (o.gox || 0) * k, P[1] + (o.goy || 0) * k];
+  }
+
+  /* ------------------------------------------------------------ space super-rocket */
+  // Very rare easter egg: a big stainless super-rocket ('MARS EXPRESS') cruising through space. Once per run, after
+  // TUNE.spaceRocket.minSpaceT s in space, a seeded roll decides whether one comes. It enters from beyond the right
+  // edge (edge cue first; emits spaceRocket {phase:'spot'}), climbing across the dog's no-input path. Touch = ride.
+  function easterBusy(w, type) {
+    var l = w.objects || [];
+    for (var i = 0; i < l.length; i++) if (l[i].type === type && l[i].phase !== 'leave') return true;
+    return false;
+  }
+  function spaceRocketBusy(w) { return easterBusy(w, 'spaceRocket'); }
+  function spaceRocketDirector(w, p, flying) {
+    var R = T.spaceRocket, sz = w.srocket || (w.srocket = { roll: null, done: false, obj: null });
+    if (sz.done || !flying || p.crashed || p.tow || p.meteor || p.boost || p.vx < 700) return;
+    if (p.y < CFG.SPACE_Y || (typeof p.spaceT === 'number' ? p.spaceT : 99) < R.minSpaceT) return;
+    if (sz.roll == null) sz.roll = cellRng(w, 913, 95).chance(R.chance);
+    if (!sz.roll) { sz.done = true; return; }
+    // wait for a calm moment (not plunging out of space) so the meeting happens up here
+    if (easterBusy(w, 'ufo') || p.vy < -450 || predictPath(w, p, [p.x + 3 * p.vx])[0] < CFG.SPACE_Y * 0.85) return;
+    sz.done = true;
+    sz.obj = spawnSpaceRocketAhead(w, p);
+  }
+  // geometry: o.ang = pitch (rad, from +x), body axis from the engines (-0.48 len) to the nose tip (+0.52 len)
+  function srAxis(o) {
+    var R = T.spaceRocket, c = Math.cos(o.ang), s = Math.sin(o.ang);
+    return { c: c, s: s, tx: o.x - c * R.len * 0.48, ty: o.y - s * R.len * 0.48, nx: o.x + c * R.len * 0.52, ny: o.y + s * R.len * 0.52 };
+  }
+  function srTouch(o, x, y) {
+    var R = T.spaceRocket, A = srAxis(o), dx = A.nx - A.tx, dy = A.ny - A.ty;
+    var k = U.clamp(((x - A.tx) * dx + (y - A.ty) * dy) / (dx * dx + dy * dy), 0, 1);
+    var ex = A.tx + dx * k - x, ey = A.ty + dy * k - y, rad = R.rad * (k > 0.78 ? 0.75 : 1) + R.hitPad;
+    return ex * ex + ey * ey < rad * rad;
+  }
+  // rocket centre relative to the riding dog: the dog clings to the upper side, a little ahead of the middle
+  function srRideOffset(a) {
+    var R = T.spaceRocket, c = Math.cos(a), s = Math.sin(a), up = R.rad + 40, ahead = R.len * 0.12;
+    return [s * up - c * ahead, -c * up - s * ahead];
+  }
+  function spawnSpaceRocketAhead(w, p, opts) {
+    var R = T.spaceRocket, a = R.ang, view = viewRect(w, 0);
+    var hv = Math.max(R.minSpeed, p.vx * R.speed), vy = hv * Math.tan(a);
+    // whole thing (flame plume included) starts just beyond the right screen edge
+    var back = Math.cos(a) * (R.len * 0.48 + R.flame) + 160;
+    var x = Math.max(view ? view.r + back : p.x + 3200, p.x + 2000);
+    var tm = (x - p.x) / Math.max(300, p.vx - hv);
+    var ym = predictPath(w, p, [x + hv * tm])[0];
+    var r = cellRng(w, 914, 96), y = ym - vy * tm + r.range(-140, 140);
+    // ...but enter from the right edge within sight (it then steers onto the dog's path)
+    if (view) y = U.clamp(y, p.y - (view.t - view.b) * 0.3, p.y + (view.t - view.b) * 0.25);
+    var o = O.spawn(w, 'spaceRocket', x, y, { vx: hv, vy: vy, ang: a });
+    if (opts) for (var k in opts) o[k] = opts[k];
+    var e = O.extent(o); // plume included: nudge it fully past the right edge
+    if (view && e[0] < view.r + 20) { o.x += view.r + 20 - e[0]; o.px = o.x; }
+    return o;
+  }
+  /** debug / QA: send the super-rocket in now (ahead of the dog, edge cue first). */
+  O.spawnSpaceRocket = function (w) { w = w || DL.Game.world; (w.srocket || (w.srocket = {})).done = true; return spawnSpaceRocketAhead(w, w.player); };
 
   /* ------------------------------------------------------------ boost lanes */
-  // Lanes of glowing gifts that lead to a guaranteed rocket/firework, so a skilled
-  // flyer can push further on purpose. Lane 0 is a "launch lane" (a firework, offered
+  // Lanes of glowing gifts that lead to a guaranteed rocket, so a skilled
+  // flyer can push further on purpose. Lane 0 is a "launch lane" (offered
   // after a PERFECT jump once past TUNE.lane.launchKm and flying high); lanes otherwise only appear while
   // you are above the cloud deck (y >= minY), every few km (the gap grows, max per run).
   // Each lane is placed just off-screen ahead along the dog's predicted no-input path
@@ -437,7 +513,7 @@
     for (k = 0; k < L.n; k++) pts.push([xs[k], ys + k * rise + Math.sin(k / (L.n - 1) * Math.PI) * 30]);
     var ry = pts[L.n - 1][1] + rise * (rx - xs[L.n - 1]) / L.dx + 30;
     var y0 = Math.min(pts[0][1], ry), y1 = Math.max(pts[0][1], ry);
-    // never put a lane under the Falkbuilt helicopter (rotor over the FIREWORK! label): move it or wait
+    // never put a lane under the Falkbuilt helicopter (rotor over the ROCKET! label): move it or wait
     if (!laneClearOfHeli(w, p, x0, rx, y0, y1, viewRect(w, 0))) return;
     // clear the lane of storms / arctic wind that are still off-screen
     for (var i = w.objects.length - 1; i >= 0; i--) {
@@ -448,15 +524,15 @@
       if (view && o.x - hw < view.r) continue;
       w.objects.splice(i, 1);
     }
-    var fw = launch || (lz.n % 2 === 1 ? r.chance(0.6) : r.chance(0.35));
-    var rocket = O.spawn(w, 'rocket', rx, ry, { variant: fw ? 'firework' : 'rocket', lane: true });
+    if (!launch) r.chance(lz.n % 2 === 1 ? 0.6 : 0.35); // old firework roll, kept so lanes stay seed-identical
+    var rocket = O.spawn(w, 'rocket', rx, ry, { lane: true });
     var gifts = [];
     for (k = 0; k < pts.length; k++) gifts.push(O.spawn(w, 'present', pts[k][0], pts[k][1], k === pts.length - 1 && r.chance(0.5) ? { lane: true, golden: true, r: 58 } : { lane: true }));
     pts.push([rx, ry]);
     O.spawn(w, 'lane', (x0 + rx) / 2, (y0 + y1) / 2, { w: rx - x0 + 400, h: y1 - y0 + 400, pts: pts, rocket: rocket, gifts: gifts, idx: lz.n });
     lz.n++;
     lz.nextX = rx + U.fromKm(r.range(L.gapKm[0], L.gapKm[1]) + L.growKm * (lz.n - 1));
-    E.emit('boostLane', { x: x0, y: pts[0][1], rocketX: rx, rocketY: ry, kind: fw ? 'firework' : 'rocket', n: lz.n, launch: launch });
+    E.emit('boostLane', { x: x0, y: pts[0][1], rocketX: rx, rocketY: ry, kind: 'rocket', n: lz.n, launch: launch });
   }
 
   /* ------------------------------------------------------------ helpers */
@@ -470,22 +546,12 @@
   function rnd(a, b) { return a + (b - a) * Math.random(); }
 
   /* ------------------------------------------------------------ local object particles (cosmetic) */
-  var parts = [], shells = [];
+  var parts = [];
   function part(kind, x, y, vx, vy, life, size, color, opt) {
     if (parts.length > 500) return;
     var q = { kind: kind, x: x, y: y, vx: vx, vy: vy, life: life, max: life, size: size, color: color, g: 0, drag: 1.5, rot: rnd(0, TAU), spin: rnd(-6, 6) };
     if (opt) for (var k in opt) q[k] = opt[k];
     parts.push(q);
-  }
-  var FIREWORK_COLS = ['#ff6b6b', '#ffd43b', '#69db7c', '#4dabf7', '#da77f2', '#ffffff', '#ffa94d'];
-  function firework(x, y, col, n, ivx, ivy) {
-    n = n || 34; ivx = ivx || 0; ivy = ivy || 0;
-    var col2 = FIREWORK_COLS[(FIREWORK_COLS.indexOf(col) + 3) % FIREWORK_COLS.length];
-    for (var k = 0; k < n; k++) {
-      var a = k / n * TAU + rnd(-0.08, 0.08), s = rnd(500, 760);
-      part('shell', x, y, Math.cos(a) * s + ivx, Math.sin(a) * s + ivy, rnd(0.9, 1.3), rnd(6, 9), k % 3 ? col : col2, { g: 380, drag: 1.6 });
-    }
-    part('flash', x, y, ivx, ivy, 0.25, 220, col, { drag: 0 });
   }
   function updateParts(dt, w) {
     for (var i = parts.length - 1; i >= 0; i--) {
@@ -504,11 +570,14 @@
       q.vx *= d; q.vy *= d;
       q.x += q.vx * dt; q.y += q.vy * dt;
       q.rot += q.spin * dt;
-    }
-    for (var j = shells.length - 1; j >= 0; j--) {
-      var s = shells[j];
-      s.t -= dt;
-      if (s.t <= 0) { var pl = w.player; firework(pl.x + s.dx, pl.y + s.dy, s.col, 34, pl.vx * 0.75, pl.vy * 0.5); shells.splice(j, 1); }
+      if (q.pile && q.y <= 0) {
+        // a clod from the helicopter bucket lands: the heap starts where the first one hits and grows
+        var pl = q.pile;
+        if (pl.x == null) pl.x = q.x + 120;
+        pl.amt = Math.min(1, pl.amt + 0.012);
+        if (Math.random() < 0.12) parts.push({ kind: 'dust', x: q.x, y: 10, vx: q.vx * 0.3, vy: rnd(40, 120), life: 0.7, max: 0.7, size: rnd(14, 26), color: '150,112,72', g: 0, drag: 1.5, rot: 0, spin: 0 });
+        parts.splice(i, 1);
+      }
     }
   }
 
@@ -519,20 +588,25 @@
     var flying = DL.Game.state === 'flight';
     generate(w);
 
-    // UFO appears once per run when in space
-    if (flying && !w.flags.ufoUsed && !w.ufoSpawned && p.y > CFG.SPACE_Y * 0.97) {
-      w.ufoSpawned = true;
-      O.spawn(w, 'ufo', p.x + 1800, p.y + 700, { phase: 'approach' });
+    // UFO: rare easter egg near ORBIT (seeded roll the first time the dog climbs above TUNE.ufo.minY)
+    if (flying && !w.flags.ufoUsed && !w.ufoSpawned && p.y > T.ufo.minY) {
+      if (w.ufoRoll == null) w.ufoRoll = cellRng(w, 912, 94).chance(T.ufo.chance);
+      if (!w.ufoRoll) w.ufoSpawned = true;
+      else if (!p.tow && !p.crashed && !spaceRocketBusy(w)) {
+        w.ufoSpawned = true;
+        // swoop in from just beyond the right screen edge (never pops into view)
+        var uv = viewRect(w, 0);
+        O.spawn(w, 'ufo', Math.max(uv ? uv.r + 330 : p.x + 2400, p.x + 1800), p.y + 700, { phase: 'approach', vx: p.vx * 0.6 });
+      }
     }
+    spaceRocketDirector(w, p, flying);
 
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
 
-    // covered in dirt (helicopter bucket): a modest drag until it shakes off
-    if (p.dirty > 0) {
-      p.dirty = flying && !p.crashed ? Math.max(0, p.dirty - dt) : p.dirty;
-      if (flying && !p.tow && !p.crashed) p.vx -= p.vx * T.heli.dirtyDrag * dt;
-    }
+    // dirt piles dumped by the helicopter: forget them once far behind
+    var piles = w.dirtPiles || (w.dirtPiles = []);
+    for (var pi = piles.length - 1; pi >= 0; pi--) if (piles[pi].x != null && piles[pi].x < p.x - BEHIND * 2) piles.splice(pi, 1);
     // hole warnings: where would the dog touch down from here?
     var hwX0 = 0, hwX1 = -1, hwLand = null;
     if (flying && !p.crashed && !p.tow) {
@@ -587,14 +661,13 @@
           if (!o.used && flying && !p.meteor && touch(p, o, 55)) {
             o.used = true;
             if (o.lane && w.lanes) w.lanes.hit++;
-            var fw = o.variant === 'firework', R = fw ? T.firework : T.rocket;
-            p.boost = { kind: fw ? 'firework' : 'rocket', t: R.t, ax: R.ax, ay: R.ay };
+            var R = T.rocket;
+            p.boost = { kind: 'rocket', t: R.t, ax: R.ax, ay: R.ay };
             p.vy = Math.max(p.vy, R.minVy);
             p.onGround = false; p.stomping = false;
             if (p.frozen > 0) DL.Game.thaw(true);
             w.stats.boosts++;
             pickup(w, o, { kind: p.boost.kind });
-            if (fw) for (var f = 0; f < 4; f++) shells.push({ t: 0.18 + f * 0.27, dx: rnd(-200, 500), dy: rnd(150, 500), col: FIREWORK_COLS[(o.seed + f) % FIREWORK_COLS.length] });
             list.splice(i, 1);
           }
           break;
@@ -729,7 +802,7 @@
           if (o.phase === 'fly') {
             o.x += o.vx * dt; o.y += Math.sin(o.t * 1.1 + o.seed) * 22 * dt;
           } else if (o.phase === 'tow') {
-            var tp = heliTowPos(p.x, p.y); o.x = tp[0]; o.y = tp[1];
+            var tp = heliTowAt(o, p.x, p.y, o.t); o.x = tp[0]; o.y = tp[1];
             if (!p.tow || p.tow.obj !== o) { o.phase = 'leave'; o.t = 0; o.vx = Math.max(900, p.vx * 0.8); }
           } else if (o.phase === 'leave') {
             o.x += o.vx * dt; o.y += 420 * dt;
@@ -741,32 +814,88 @@
           o.swing += o.swingV * dt;
           var B = heliBucket(o);
           if (o.phase === 'fly' && !o.dumped && Math.random() < dt * 9) part('dirt', B[0] + rnd(-45, 45), B[1] - 40, o.vx * 0.6 + rnd(-30, 30), rnd(-80, 0), rnd(1, 1.6), rnd(5, 9), Math.random() < 0.5 ? '#6b4a2b' : '#8a6239', { g: 900, drag: 0.4 });
-          if (o.dumped && o.dumpT < 1.1) {
+          if (o.dumped) {
+            // the tipped bucket pours its load: clods fall all the way down and heap up on the snow
             o.dumpT += dt;
-            for (var dd = 0; dd < 3; dd++) part('dirt', B[0] + rnd(-30, 30), B[1] - 30, o.vx * 0.5 + rnd(-90, 90), rnd(-260, -60), rnd(0.9, 1.5), rnd(7, 13), dd % 2 ? '#5a3d22' : '#8a6239', { g: 1000, drag: 0.4 });
+            var bvx = o.phase === 'tow' ? p.vx : o.vx;
+            if (o.dumpT < H.dumpT) for (var dd = 0; dd < 4; dd++) part('dirt', B[0] + rnd(-40, 40), B[1] - rnd(10, 50), bvx * rnd(0.45, 0.65) + rnd(-90, 90), rnd(-300, -40), 6, rnd(8, 17), dd % 2 ? '#5a3d22' : '#8a6239', { g: 1000, drag: 0.35, pile: o.pile });
+            if (o.dumpT < H.dumpT * 0.8 && Math.random() < dt * 14) part('dust', B[0] + rnd(-40, 40), B[1] - 60, bvx * 0.5, rnd(-200, -80), rnd(0.8, 1.3), rnd(40, 70), '150,112,72', { drag: 1.2 });
           }
-          if (flying && !p.meteor && !p.tow && !p.crashed && o.phase === 'fly') {
-            var hk = H.scale, hx = (p.x - (o.x + 50 * hk)) / (230 * hk), hy = (p.y - (o.y - 30 * hk)) / (105 * hk);
-            if (!o.used && hx * hx + hy * hy < 1) {
-              // hitch a ride on the skids: a short tow up and forward
-              var HR = H.ride;
-              o.used = true; o.phase = 'tow'; o.t = 0;
+          if (flying && !p.meteor && !p.tow && !p.crashed && o.phase === 'fly' && !o.used) {
+            var hk = H.scale, hx = (p.x - (o.x + 50 * hk)) / (230 * hk), hy = (p.y - (o.y - 30 * hk)) / (105 * hk), bR = H.bucketR * hk + 40;
+            if (hx * hx + hy * hy < 1 || U.dist2(p.x, p.y, B[0], B[1]) < bR * bR) {
+              // grab on anywhere (skids, body or the bucket): a chopper ride up and forward, and the crew dumps the dirt
+              var HR = H.ride, tp0 = heliTowPos(p.x, p.y);
+              o.used = true; o.phase = 'tow'; o.t = 0; o.gox = o.x - tp0[0]; o.goy = o.y - tp0[1];
+              o.dumped = true; o.dumpT = 0; o.swingV += 2.4;
+              o.pile = { x: null, amt: 0, seed: o.seed || 1 };
+              (w.dirtPiles || (w.dirtPiles = [])).push(o.pile);
               p.tow = { kind: 'heli', t: HR.t, vx: Math.max(p.vx, HR.vx), vy: 0, ty: p.y + HR.rise, releaseVy: HR.releaseVy, releaseVx: HR.releaseVx, obj: o };
               p.stomping = false; p.onGround = false; p.fallT = 0;
               if (p.frozen > 0) DL.Game.thaw(false);
               E.emit('tow', { kind: 'heli', phase: 'start', x: p.x, y: p.y });
               E.emit('heliRide', { x: p.x, y: p.y, obj: o });
-            } else if (!o.dumped && U.dist2(p.x, p.y, B[0], B[1]) < (H.bucketR * hk + 40) * (H.bucketR * hk + 40)) {
-              // straight into the dirt bucket: falked up
-              o.dumped = true; o.dumpT = 0; o.swingV += p.vx > 0 ? 2.4 : -2.4;
-              p.dirty = H.dirty;
-              p.vx *= H.dirtyVxMul; p.vy -= H.dirtyVy; p.stomping = false;
-              for (var dk = 0; dk < 36; dk++) part('dirt', p.x + rnd(-50, 50), p.y + rnd(-30, 60), p.vx * rnd(0.55, 0.95) + rnd(-380, 380), p.vy * 0.5 + rnd(-200, 520), rnd(0.7, 1.4), rnd(6, 14), dk % 3 ? '#6b4a2b' : '#3f2a17', { g: 1100, drag: 0.6 });
-              for (var dp = 0; dp < 8; dp++) part('dust', p.x + rnd(-60, 60), p.y + rnd(-40, 40), p.vx * rnd(0.6, 0.9) + rnd(-120, 120), p.vy * 0.4 + rnd(-40, 160), rnd(0.8, 1.3), rnd(60, 110), '150,112,72', { drag: 1.2 });
-              if (DL.FX) { DL.FX.burst('debris', p.x, p.y, { n: 12, speed: 520, vx: p.vx * 0.3 }); DL.FX.shake(0.25); }
-              E.emit('dirtDump', { x: p.x, y: p.y, obj: o });
-              E.emit('falkedUp', { reason: 'dirt', x: p.x, y: p.y });
+              E.emit('dirtDump', { x: B[0], y: B[1], obj: o });
             }
+          }
+          break;
+        }
+        case 'spaceRocket': {
+          var SR = T.spaceRocket;
+          if (!o.spotted && flying) { o.spotted = true; E.emit('spaceRocket', { phase: 'spot', x: o.x, y: o.y, obj: o }); }
+          if (o.phase === 'cruise') {
+            // gently steer the climb so the body crosses the dog's height when the dog catches up (cartoon autopilot)
+            if (flying && !p.crashed && !p.tow && o.x > p.x + 150 && p.vx > o.vx + 150) {
+              if ((o.steerT = (o.steerT || 0) - dt) <= 0) {
+                // aim for where the dog's no-input arc will be when it catches up (re-planned 10x a second)
+                o.steerT = 0.1;
+                var tmr = U.clamp((o.x - p.x) / (p.vx - o.vx), 0.4, 6);
+                o.wantVy = U.clamp((predictPath(w, p, [o.x + o.vx * tmr])[0] - o.y) / tmr, o.vx * 0.06, o.vx * 1.2); // always climbing
+              }
+              o.vy = U.approach(o.vy, o.wantVy, SR.steer, dt);
+            }
+            o.x += o.vx * dt; o.y += o.vy * dt;
+            o.ang = U.approach(o.ang, Math.atan2(o.vy, o.vx), 1.5, dt);
+            if (o.t > 30) { o.phase = 'leave'; o.t = 0; }
+            if (flying && !p.meteor && !p.tow && !p.crashed && srTouch(o, p.x, p.y)) {
+              // hitch a ride: NEXT STOP: MARS!
+              var RR = SR.ride;
+              o.phase = 'ride'; o.t = 0; o.used = true;
+              p.tow = { kind: 'spaceRocket', t: RR.t, vx: Math.max(p.vx, RR.vx), vy: RR.vy, releaseVx: RR.releaseVx, releaseVy: RR.releaseVy, obj: o };
+              p.stomping = false; p.onGround = false; p.fallT = 0; p.boost = null; p.wings = 0;
+              if (p.frozen > 0) DL.Game.thaw(false);
+              w.flags.spaceRocketUsed = true;
+              o.grab = [o.x - p.x, o.y - p.y];
+              o.offX = o.grab[0]; o.offY = o.grab[1];
+              E.emit('spaceRocket', { phase: 'ride', x: p.x, y: p.y, obj: o });
+            }
+          } else if (o.phase === 'ride') {
+            var held = flying && !p.crashed && p.tow && p.tow.obj === o;
+            if (held) {
+              o.ang = U.approach(o.ang, Math.atan2(p.vy, p.vx), 2.5, dt);
+              var ro = srRideOffset(o.ang), kb = U.smoothstep(0, 0.4, o.t);
+              o.offX = U.lerp(o.grab[0], ro[0], kb); o.offY = U.lerp(o.grab[1], ro[1], kb);
+              o.x = p.x + o.offX; o.y = p.y + o.offY;
+              o.vx = p.vx; o.vy = p.vy;
+            }
+            // let go just before the tow timer runs out (we release here, so no generic tow-end popup)
+            if (!held || p.tow.t <= 0.02) {
+              if (held) { p.vx += p.tow.releaseVx || 0; p.vy += p.tow.releaseVy || 0; p.tow = null; }
+              o.phase = 'leave'; o.t = 0;
+              if (flying && !p.crashed) E.emit('spaceRocket', { phase: 'release', x: p.x, y: p.y, obj: o });
+            }
+          } else if (o.phase === 'leave') {
+            // full throttle: pitches up and powers away toward Mars
+            var lsp = Math.hypot(o.vx, o.vy) + 2600 * dt;
+            o.ang = U.approach(o.ang, 1.0, 0.9, dt);
+            o.vx = Math.cos(o.ang) * lsp; o.vy = Math.sin(o.ang) * lsp;
+            o.x += o.vx * dt; o.y += o.vy * dt;
+            if (o.t > 6) { list.splice(i, 1); break; }
+          }
+          // a few sparks shed from the plume
+          if (Math.random() < dt * (o.phase === 'cruise' ? 10 : 22)) {
+            var SA = srAxis(o), fl = SR.flame * rnd(0.5, 1.05);
+            part('star', SA.tx - SA.c * fl + rnd(-40, 40), SA.ty - SA.s * fl + rnd(-40, 40), o.vx * 0.35 + rnd(-90, 90), o.vy * 0.35 + rnd(-90, 90), rnd(0.35, 0.7), rnd(8, 14), Math.random() < 0.5 ? '#ffd8a8' : '#fff3bf', { drag: 2 });
           }
           break;
         }
@@ -803,10 +932,6 @@
     p.updraft = inUpdraft ? 1 : 0;
     if (!inWind && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
 
-    // strapped-rocket / firework trail sparkles
-    if (p.boost && (p.boost.kind === 'firework') && Math.random() < dt * 50) {
-      part('shell', p.x - 40, p.y - 10, -p.vx * 0.2 + rnd(-200, 200), -p.vy * 0.2 + rnd(-200, 200), rnd(0.4, 0.7), rnd(4, 7), FIREWORK_COLS[(Math.random() * FIREWORK_COLS.length) | 0], { g: 200, drag: 2 });
-    }
     updateParts(dt, w);
   };
 
@@ -828,6 +953,14 @@
   };
 
   O.addCrater = function (w, x) { return O.spawn(w, 'crater', x, 0); };
+
+  // lay out the ground cells ahead right at run start (not on the first flight frame), so the tutorial gifts just
+  // past the lip are already there during the gauge/ramp instead of popping into view at takeoff
+  E.on('runStart', function () {
+    var w = DL.Game.world;
+    if (!w || !w.objects || w.noSpawn) return;
+    while (w.genChunk * CHUNK < AHEAD) { genGround(w, w.genChunk); w.genChunk++; }
+  });
 
   // stomp chains + boost lanes: tell the player what they just earned
   E.on('stompLand', function (e) {
@@ -873,10 +1006,10 @@
 
   // ---- sprite cache (static art rendered once at 2x)
   var SPR = {}, SPR_SCALE = 2;
-  function sprite(key, w, h, ax, ay, fn) {
+  function sprite(key, w, h, ax, ay, fn, scale) {
     var s = SPR[key];
     if (!s) {
-      var m = DL.makeCanvas(w, h, SPR_SCALE);
+      var m = DL.makeCanvas(w, h, scale || SPR_SCALE);
       m.ctx.translate(ax, ay);
       fn(m.ctx);
       s = SPR[key] = { c: m.canvas, w: w, h: h, ax: ax, ay: ay };
@@ -896,6 +1029,32 @@
     return o.x + hw > v.left - pad && o.x - hw < v.right + pad && o.y - hh < v.top + pad && o.y + hh > v.bottom - pad;
   }
 
+  /** World box [left, right, bottom, top] that holds an object's art (sprites, labels, glows, beams, plumes). */
+  O.extent = function (o) {
+    var x = o.x, y = o.y, k;
+    switch (o.type) {
+      case 'present': k = o.golden ? 1.3 : 1; return [x - 80 * k, x + 80 * k, y - 95 * k, y + 95 * k];
+      case 'rocket': return [x - 160, x + 160, y - 160, y + 160];
+      case 'wings': return [x - 110, x + 110, y - 110, y + 110];
+      case 'reindeer': return o.variant === 'flying' ? [x - 160, x + 160, y - 130, y + 150] : [x - 300, x + 140, -20, 310];
+      case 'trampoline': return [x - 240, x + 240, -20, 180];
+      case 'hole': return [x - o.w / 2 * 1.55 - 100, x + o.w / 2 * 1.55 + 20, -80, 240];
+      case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
+      case 'chinook': return [x - o.w * 1.2, x + o.w * 1.2, 0, o.h + 200];
+      case 'sleigh': return [x - 150, x + 620, y - 100, y + 190];
+      case 'storm': k = o.r / 250; return [x - 340 * k, x + 340 * k, y - 320 * k, y + 230 * k];
+      case 'wind': return [x - o.w / 2 - 120, x + o.w / 2 + 180, y - o.h / 2 - 120, y + o.h / 2 + 200];
+      case 'lane': return [x - o.w / 2, x + o.w / 2, y - o.h / 2, y + o.h / 2 + 300];
+      case 'ufo': return [x - 200, x + 200, y - 380, y + 130];
+      case 'helicopter': return [x - 420, x + 360, y - 1000, y + 220];
+      case 'spaceRocket': {
+        var A = srAxis(o), fl = T.spaceRocket.flame * 1.15, ex = A.tx - A.c * fl, ey = A.ty - A.s * fl, pad = T.spaceRocket.rad + 90;
+        return [Math.min(ex, A.nx) - pad, Math.max(ex, A.nx) + pad, Math.min(ey, A.ny) - pad, Math.max(ey, A.ny) + pad];
+      }
+    }
+    return [x - 150, x + 150, y - 150, y + 150];
+  };
+
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
@@ -903,11 +1062,13 @@
       var o = list[i], fn = D[o.type];
       if (!fn) continue;
       if (o.type === 'chinook') { if (o.x + o.w < v.left - 400 || o.x - o.w > v.right + 400) continue; }
+      else if (o.type === 'spaceRocket') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
       else if (!visible(v, o, o.type === 'ufo' || o.type === 'sleigh' ? 1200 : 700)) continue;
+      if (O._trace) O._trace(o, layer); // debug/QA hook: which objects were drawn this frame (pop-in checks)
       ctx.save();
       try { fn(ctx, v, o, w); } finally { ctx.restore(); }
     }
-    if (layer === 'back') drawAttached(ctx, v, w);
+    if (layer === 'back') { drawDirtPiles(ctx, v, w); drawAttached(ctx, v, w); }
     else {
       drawParts(ctx, v);
       if (v.state === 'flight') { ctx.save(); try { drawEdgeCues(ctx, v, w); drawChainBadge(ctx, v, w); } finally { ctx.restore(); } }
@@ -969,66 +1130,8 @@
     ng.addColorStop(0, '#c99700'); ng.addColorStop(0.4, '#fff1a8'); ng.addColorStop(1, '#b07d00');
     c.fillStyle = ng; c.beginPath(); c.moveTo(x - wdt / 2 - 2, -len * 0.5); c.quadraticCurveTo(x - wdt * 0.2, -len * 0.82, x, -len * 0.9); c.quadraticCurveTo(x + wdt * 0.2, -len * 0.82, x + wdt / 2 + 2, -len * 0.5); c.closePath(); c.fill(); c.stroke();
   }
-  // festive firework rocket: long striped paper tube, star-tipped nose cone, gold foil fins, a long
-  // guide stick and a twisted fuse. Magenta/gold spiral paper (the plain rocket is red/white with blue fins).
-  var FW = { tubeTop: -74, tubeBot: 40, half: 17, tip: -128, fuseX: -3, fuseY: 66 };
-  function fireworkRocket(c) {
-    var h = FW.half, t0 = FW.tubeTop, t1 = FW.tubeBot, k;
-    // guide stick (lashed to the side of the tube, trailing far behind)
-    c.lineCap = 'round';
-    c.strokeStyle = '#7a5530'; c.lineWidth = 6; c.beginPath(); c.moveTo(h + 4, -24); c.lineTo(h + 4, 150); c.stroke();
-    c.strokeStyle = '#c9a06b'; c.lineWidth = 2; c.beginPath(); c.moveTo(h + 3, -22); c.lineTo(h + 3, 148); c.stroke();
-    // gold foil fins
-    var fg = c.createLinearGradient(-h - 22, 0, h + 22, 0);
-    fg.addColorStop(0, '#b07d00'); fg.addColorStop(0.5, '#fff1a8'); fg.addColorStop(1, '#b07d00');
-    c.fillStyle = fg; c.strokeStyle = '#7a5200'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(-h, t1 - 34); c.lineTo(-h - 22, t1 + 14); c.lineTo(-h - 18, t1 + 20); c.lineTo(-h, t1 + 4); c.closePath(); c.fill(); c.stroke();
-    c.beginPath(); c.moveTo(h, t1 - 34); c.lineTo(h + 22, t1 + 14); c.lineTo(h + 18, t1 + 20); c.lineTo(h, t1 + 4); c.closePath(); c.fill(); c.stroke();
-    // twisted green fuse out of the nozzle
-    c.strokeStyle = '#2f9e44'; c.lineWidth = 4;
-    c.beginPath(); c.moveTo(0, t1 + 4); c.bezierCurveTo(8, t1 + 12, -10, t1 + 18, FW.fuseX, FW.fuseY); c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 1.2; c.setLineDash([3, 3]);
-    c.beginPath(); c.moveTo(0, t1 + 4); c.bezierCurveTo(8, t1 + 12, -10, t1 + 18, FW.fuseX, FW.fuseY); c.stroke(); c.setLineDash([]);
-    // nozzle
-    c.fillStyle = '#495057'; rr(c, -h * 0.6, t1 - 2, h * 1.2, 9, 3); c.fill();
-    // the tube: magenta paper with gold + white spiral stripes and little stars
-    c.save();
-    rr(c, -h, t0, h * 2, t1 - t0, 5); c.clip();
-    c.fillStyle = '#c2255c'; c.fillRect(-h, t0, h * 2, t1 - t0);
-    for (k = -6; k < 12; k++) {
-      var y0 = t0 + k * 22;
-      c.fillStyle = '#ffd43b'; c.beginPath(); c.moveTo(-h, y0); c.lineTo(h, y0 - 16); c.lineTo(h, y0 - 7); c.lineTo(-h, y0 + 9); c.closePath(); c.fill();
-      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-h, y0 + 11); c.lineTo(h, y0 - 5); c.lineTo(h, y0 - 2); c.lineTo(-h, y0 + 14); c.closePath(); c.fill();
-    }
-    c.fillStyle = '#ffffff';
-    star4(c, -6, t0 + 30, 4.5); star4(c, 7, t0 + 62, 4); star4(c, -5, t0 + 92, 4.5);
-    var cg = c.createLinearGradient(-h, 0, h, 0);
-    cg.addColorStop(0, 'rgba(40,0,30,0.55)'); cg.addColorStop(0.32, 'rgba(255,255,255,0.28)'); cg.addColorStop(0.5, 'rgba(255,255,255,0)'); cg.addColorStop(1, 'rgba(40,0,30,0.6)');
-    c.fillStyle = cg; c.fillRect(-h, t0, h * 2, t1 - t0);
-    c.restore();
-    c.strokeStyle = '#6b0f35'; c.lineWidth = 2.5; rr(c, -h, t0, h * 2, t1 - t0, 5); c.stroke();
-    // silver foil collars
-    var sg = c.createLinearGradient(-h, 0, h, 0);
-    sg.addColorStop(0, '#868e96'); sg.addColorStop(0.4, '#f8f9fa'); sg.addColorStop(1, '#868e96');
-    c.fillStyle = sg; c.fillRect(-h - 1, t0 - 2, h * 2 + 2, 8); c.fillRect(-h - 1, t1 - 10, h * 2 + 2, 8);
-    // nose cone: gold paper with a red ring and a star on the tip
-    var ng = c.createLinearGradient(-h, 0, h, 0);
-    ng.addColorStop(0, '#c99700'); ng.addColorStop(0.4, '#fff1a8'); ng.addColorStop(1, '#b07d00');
-    c.fillStyle = ng; c.strokeStyle = '#7a5200'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(-h - 3, t0 - 1); c.quadraticCurveTo(-h * 0.3, t0 - 34, 0, FW.tip); c.quadraticCurveTo(h * 0.3, t0 - 34, h + 3, t0 - 1); c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = '#e03131'; c.beginPath(); c.moveTo(-h * 0.62, t0 - 18); c.lineTo(h * 0.62, t0 - 18); c.lineTo(h * 0.5, t0 - 25); c.lineTo(-h * 0.5, t0 - 25); c.closePath(); c.fill();
-    c.fillStyle = '#ffffff'; star4(c, 0, FW.tip - 2, 9);
-    // painted sparkle accents around it
-    c.fillStyle = '#fff3bf'; star4(c, -34, -70, 7); star4(c, 36, -104, 6); star4(c, -30, 6, 5);
-  }
-  function rocketSprite(variant) {
-    if (variant === 'firework') {
-      return sprite('rocket-firework', 170, 330, 85, 160, function (c) {
-        glowDisc(c, 0, -30, 92, '255,150,220', 0.6);
-        fireworkRocket(c);
-      });
-    }
-    return sprite('rocket-' + variant, 170, 260, 85, 130, function (c) {
+  function rocketSprite() {
+    return sprite('rocket', 170, 260, 85, 130, function (c) {
       glowDisc(c, 0, 0, 82, '255,190,110', 0.55);
       c.strokeStyle = '#8d6e4a'; c.lineWidth = 4; c.lineCap = 'round';
       c.beginPath(); c.moveTo(0, 40); c.lineTo(0, 112); c.stroke();
@@ -1217,6 +1320,110 @@
     });
   }
 
+  /* ------------------------------------------------------------ space super-rocket art */
+  // Generic two-stage stainless super-rocket, nose up (-y), engines at +y, origin = object position: nose tip y=-562,
+  // ship y -330..-46 (forward + aft flaps), vented interstage -46..-20, booster -20..+456 (grid fins at the top),
+  // engine bells to +518. Local -x is the world-up side when flying (lit, where a riding dog clings on).
+  function steelGrad(c, R) {
+    var g = c.createLinearGradient(-R, 0, R, 0);
+    g.addColorStop(0, '#5c636a'); g.addColorStop(0.14, '#a7afb7'); g.addColorStop(0.28, '#f8f9fa'); g.addColorStop(0.4, '#dde2e6');
+    g.addColorStop(0.6, '#aeb6bd'); g.addColorStop(0.84, '#737b83'); g.addColorStop(1, '#454b51');
+    return g;
+  }
+  function spaceRocketSprite() {
+    return sprite('srocket', 340, 1130, 170, 572, function (c) {
+      var R = 74, y, sd;
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      // engine bells
+      for (var e = -1; e <= 1; e++) {
+        var bx = e * 44, bg = c.createLinearGradient(bx - 22, 0, bx + 22, 0);
+        bg.addColorStop(0, '#25292d'); bg.addColorStop(0.45, '#8d959d'); bg.addColorStop(1, '#1d2125');
+        c.fillStyle = bg; c.beginPath(); c.moveTo(bx - 13, 466); c.lineTo(bx + 13, 466); c.lineTo(bx + 21, 518); c.lineTo(bx - 21, 518); c.closePath(); c.fill();
+        c.fillStyle = '#ffc078'; c.beginPath(); c.ellipse(bx, 516, 18, 4, 0, 0, TAU); c.fill();
+      }
+      // booster + ship hull (one silhouette, ogive nose)
+      c.fillStyle = steelGrad(c, R);
+      c.beginPath();
+      c.moveTo(-R, 456); c.lineTo(-R, -330); c.bezierCurveTo(-R, -446, -40, -534, 0, -562);
+      c.bezierCurveTo(40, -534, R, -446, R, -330); c.lineTo(R, 456); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(40,46,52,0.75)'; c.lineWidth = 3; c.stroke();
+      // engine skirt
+      c.fillStyle = '#3d4349'; rr(c, -R - 3, 448, R * 2 + 6, 22, 7); c.fill();
+      // weld seams: slightly curved rings (it's a cylinder) + a few vertical stringers
+      c.strokeStyle = 'rgba(55,61,67,0.32)'; c.lineWidth = 1.6;
+      c.beginPath();
+      for (y = 6; y < 446; y += 44) { c.moveTo(-R, y); c.quadraticCurveTo(0, y + 7, R, y); }
+      for (y = -88; y > -330; y -= 44) { c.moveTo(-R, y); c.quadraticCurveTo(0, y + 7, R, y); }
+      c.moveTo(-R * 0.55, -320); c.lineTo(-R * 0.55, 446); c.moveTo(R * 0.5, -320); c.lineTo(R * 0.5, 446);
+      c.stroke();
+      // long specular streak on the lit side + soft shadow side
+      c.fillStyle = 'rgba(255,255,255,0.42)'; rr(c, -36, -420, 9, 860, 4); c.fill();
+      c.fillStyle = 'rgba(20,26,34,0.16)'; c.fillRect(R * 0.62, -330, R * 0.38, 786);
+      // vented hot-staging ring between booster and ship
+      c.fillStyle = '#2f3438'; c.fillRect(-R - 2, -46, R * 2 + 4, 26);
+      c.fillStyle = '#8d959d'; for (var vs = -R + 6; vs < R - 8; vs += 14) c.fillRect(vs, -41, 7, 16);
+      // grid fins at the top of the booster (both sides)
+      for (sd = -1; sd <= 1; sd += 2) {
+        c.save(); c.scale(sd, 1);
+        c.fillStyle = '#4a5056'; c.fillRect(R - 3, 2, 12, 22);
+        c.strokeStyle = '#353a40'; c.lineWidth = 4; c.strokeRect(R + 9, -16, 54, 54);
+        c.lineWidth = 2; c.beginPath();
+        for (var gk = 1; gk < 5; gk++) { var gg = gk * 10.8; c.moveTo(R + 9 + gg, -16); c.lineTo(R + 9 + gg, 38); c.moveTo(R + 9, -16 + gg); c.lineTo(R + 63, -16 + gg); }
+        c.stroke();
+        c.restore();
+      }
+      // aft flaps (ship) and forward flaps (nose)
+      for (sd = -1; sd <= 1; sd += 2) {
+        c.save(); c.scale(sd, 1);
+        var fg = c.createLinearGradient(R, 0, R + 54, 0);
+        fg.addColorStop(0, '#7d858d'); fg.addColorStop(1, '#4a5056');
+        c.fillStyle = fg; c.strokeStyle = '#353a40'; c.lineWidth = 2.5;
+        c.beginPath(); c.moveTo(R - 2, -156); c.lineTo(R + 44, -130); c.lineTo(R + 52, -62); c.lineTo(R - 2, -56); c.closePath(); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(R - 14, -440); c.lineTo(R + 22, -420); c.lineTo(R + 26, -366); c.lineTo(R - 4, -360); c.closePath(); c.fill(); c.stroke();
+        c.restore();
+      }
+      // passenger portholes near the nose
+      for (var w2 = 0; w2 < 3; w2++) {
+        var wy = -300 + w2 * 34;
+        c.fillStyle = '#1c2a3a'; c.beginPath(); c.arc(-20, wy, 9, 0, TAU); c.fill();
+        c.strokeStyle = '#ced4da'; c.lineWidth = 2.5; c.stroke();
+        c.fillStyle = 'rgba(160,210,255,0.8)'; c.beginPath(); c.arc(-23, wy - 3, 3, 0, TAU); c.fill();
+      }
+      // red maple leaf on the ship + the name down the booster (no real-world logos)
+      c.save(); c.translate(14, -190); c.scale(0.62, 0.62);
+      if (DL.Scenery && DL.Scenery.mapleLeaf) DL.Scenery.mapleLeaf(c, '#d62828'); else { c.fillStyle = '#d62828'; c.beginPath(); c.arc(0, 0, 18, 0, TAU); c.fill(); }
+      c.restore();
+      c.save(); c.translate(-6, 230); c.rotate(-Math.PI / 2);
+      c.font = '900 33px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = 'rgba(30,34,40,0.85)'; c.fillText('MARS EXPRESS', 0, 0);
+      c.restore();
+    });
+  }
+  // engine plume (local coords: engines at y=+512, plume streams toward +y). power: 1 cruise, >1 riding / leaving
+  function srFlame(c, t, power) {
+    var L = T.spaceRocket.flame * power * (0.92 + 0.06 * Math.sin(t * 41) + 0.04 * Math.sin(t * 67)), y0 = 512;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    glowDisc(c, 0, y0 + 40, 230 * Math.min(1.4, power), '255,160,80', 0.32);
+    var g = c.createLinearGradient(0, y0, 0, y0 + L);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.12, 'rgba(255,238,180,0.9)'); g.addColorStop(0.45, 'rgba(255,150,60,0.55)'); g.addColorStop(1, 'rgba(255,90,30,0)');
+    c.fillStyle = g;
+    c.beginPath(); c.moveTo(-66, y0); c.bezierCurveTo(-118, y0 + L * 0.35, -64, y0 + L * 0.8, 0, y0 + L); c.bezierCurveTo(64, y0 + L * 0.8, 118, y0 + L * 0.35, 66, y0); c.closePath(); c.fill();
+    // three blue-white cores, one per bell
+    for (var e = -1; e <= 1; e++) {
+      var cg = c.createLinearGradient(0, y0, 0, y0 + L * 0.34);
+      cg.addColorStop(0, 'rgba(220,240,255,0.95)'); cg.addColorStop(1, 'rgba(160,200,255,0)');
+      c.fillStyle = cg; c.beginPath(); c.moveTo(e * 44 - 16, y0); c.quadraticCurveTo(e * 40, y0 + L * 0.4, e * 30, y0 + L * 0.36); c.quadraticCurveTo(e * 48, y0 + L * 0.2, e * 44 + 16, y0); c.closePath(); c.fill();
+    }
+    // shock diamonds
+    for (var k = 0; k < 4; k++) {
+      var dy = y0 + L * (0.16 + k * 0.12), dw = 20 - k * 3, dh = 30 - k * 4;
+      c.fillStyle = 'rgba(255,255,230,' + (0.55 - k * 0.11) + ')';
+      c.beginPath(); c.moveTo(0, dy - dh); c.lineTo(dw, dy); c.lineTo(0, dy + dh); c.lineTo(-dw, dy); c.closePath(); c.fill();
+    }
+    c.restore();
+  }
+
   /* ------------------------------------------------------------ Falkbuilt helicopter */
   // heavy-lift helicopter facing west (+x), body centre at the origin, y down. Skids at y=+80,
   // cargo hook at (40,+50), main rotor mast top at (41,-76), tail rotor hub at (-252,-58).
@@ -1307,8 +1514,6 @@
       c.fillStyle = '#343a40'; rr(c, -74, -48, 148, 12, 4); c.fill();
       c.strokeStyle = 'rgba(70,25,0,0.6)'; c.lineWidth = 3;
       c.beginPath(); c.moveTo(-34, -36); c.lineTo(-28, 52); c.moveTo(0, -36); c.lineTo(0, 56); c.moveTo(34, -36); c.lineTo(28, 52); c.stroke();
-      c.fillStyle = '#ffffff'; c.font = '900 15px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText('DIRT', 0, 8);
       c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(-56, -32, 10, 70);
     });
   }
@@ -1366,11 +1571,45 @@
     ctx.stroke();
     ctx.restore();
   }
+  // arctic wind art: deterministic hash, a soft icy mist puff and four lumpy frost-cloud billows (sprite-cached)
+  function windHash(a, b, c) { var x = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return x - Math.floor(x); }
+  function windPuffSprite() {
+    return sprite('windpuff', 128, 128, 64, 64, function (c) {
+      var g = c.createRadialGradient(0, 0, 0, 0, 0, 64);
+      g.addColorStop(0, 'rgba(150,210,255,0.56)'); g.addColorStop(0.45, 'rgba(140,204,255,0.36)'); g.addColorStop(0.78, 'rgba(135,200,255,0.09)'); g.addColorStop(1, 'rgba(140,205,255,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(0, 0, 64, 0, TAU); c.fill();
+    }, 0.5);
+  }
+  var mistBufs = []; // shared low-res offscreen buffers for the wind's soft mist body (slot 0) and frost rim (slot 1)
+  function mistBuffer(w, h, slot) {
+    var m = mistBufs[slot || 0];
+    if (!m || m.c.width !== w || m.c.height !== h) {
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      m = mistBufs[slot || 0] = { c: c, ctx: c.getContext('2d') };
+    }
+    return m;
+  }
+  function windBillowSprite(k) {
+    return sprite('windbillow' + k, 220, 220, 110, 110, function (c) {
+      // faint steel-blue halo so the frosty rim still reads against a pale sky / white clouds
+      var g = c.createRadialGradient(0, 10, 8, 0, 10, 106);
+      g.addColorStop(0, 'rgba(50,120,205,0.38)'); g.addColorStop(0.6, 'rgba(70,140,220,0.17)'); g.addColorStop(1, 'rgba(75,145,220,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(0, 10, 106, 0, TAU); c.fill();
+      for (var n = 0; n < 7; n++) {
+        var a = windHash(k, n, 1) * TAU, d = 10 + windHash(k, n, 2) * 42, x = Math.cos(a) * d, y = Math.sin(a) * d * 0.7, r = 24 + windHash(k, n, 3) * 28;
+        var lg = c.createRadialGradient(x - r * 0.25, y - r * 0.35, r * 0.1, x, y, r);
+        lg.addColorStop(0, 'rgba(255,255,255,0.82)'); lg.addColorStop(0.55, 'rgba(220,238,255,0.52)'); lg.addColorStop(1, 'rgba(185,222,255,0)');
+        c.fillStyle = lg; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+      }
+    }, 0.75); // soft art drawn small on screen: a low-res cache is plenty (and cheap to scale)
+  }
   // six-armed frosty snowflake medallion marking the arctic wind's entry edge (screen px)
   function snowflakeEmblem(ctx, x, y, r, t) {
     ctx.save();
     ctx.translate(x, y); ctx.rotate(t * 0.4);
-    ctx.fillStyle = 'rgba(30,95,170,0.55)'; ctx.beginPath(); ctx.arc(0, 0, r * 1.25, 0, TAU); ctx.fill();
+    var eg = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 1.5); // soft frosty glow instead of a hard disc
+    eg.addColorStop(0, 'rgba(30,95,170,0.62)'); eg.addColorStop(0.6, 'rgba(40,110,190,0.38)'); eg.addColorStop(1, 'rgba(60,130,210,0)');
+    ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, 0, TAU); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = Math.max(2, r * 0.13); ctx.lineCap = 'round';
     ctx.beginPath();
     for (var k = 0; k < 6; k++) {
@@ -1392,18 +1631,24 @@
     var list = w.objects, S = 2600;
     for (var i = 0; i < list.length; i++) {
       var o = list[i], ty = o.type;
-      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter') continue;
+      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter' && ty !== 'ufo' && ty !== 'spaceRocket') continue;
       if (ty === 'helicopter' && o.phase !== 'fly') continue;
-      var hsk = T.heli.scale, left = ty === 'helicopter' ? o.x - 270 * hsk : o.x - o.w / 2;
+      if (ty === 'ufo' && o.phase !== 'approach') continue;
+      if (ty === 'spaceRocket' && o.phase !== 'cruise') continue;
+      var hsk = T.heli.scale, ex = ty === 'ufo' ? O.extent(o) : null;
+      if (ty === 'spaceRocket') { var A = srAxis(o); ex = [Math.min(A.tx, A.nx) - 90, 0, Math.min(A.ty, A.ny) - 90, Math.max(A.ty, A.ny) + 90]; }
+      var left = ty === 'helicopter' ? o.x - 270 * hsk : ex ? ex[0] + (ty === 'ufo' ? 20 : 0) : o.x - o.w / 2;
       var d = left - v.right, inPx = -d * v.z;
+      // the super-rocket may also climb in from below the bottom-right corner: off-screen below counts too
+      if (ty === 'spaceRocket') { d = Math.max(d, v.bottom - ex[3]); inPx = -d * v.z; }
       var hold = ty === 'chinook' ? 150 + 0.12 * o.w * v.z : ty === 'wind' ? 40 : 120;
       if (d > S || inPx > hold) continue;
-      var yt = ty === 'wind' ? o.y + o.h / 2 : ty === 'chinook' ? o.h : o.y + 120 * hsk;
-      var yb = ty === 'wind' ? o.y - o.h / 2 : ty === 'chinook' ? 0 : o.y - 540 * hsk;
+      var yt = ty === 'wind' ? o.y + o.h / 2 : ty === 'chinook' ? o.h : ex ? ex[3] : o.y + 120 * hsk;
+      var yb = ty === 'wind' ? o.y - o.h / 2 : ty === 'chinook' ? 0 : ex ? ex[2] : o.y - 540 * hsk;
       var st = U.clamp(v.sy(yt), 0, v.h - 70), sb = U.clamp(v.sy(yb), 70, v.h);
       if (sb - st < 70) { var mid = (st + sb) / 2; st = mid - 35; sb = mid + 35; }
       var a = d >= 0 ? 0.95 * (1 - d / S) + 0.05 : 1 - U.smoothstep(hold * 0.35, hold, inPx), wdt = 120;
-      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : '255,212,60';
+      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : '255,212,60';
       var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
       g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
       ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
@@ -1414,7 +1659,21 @@
         var ax = v.w - 52 - k * 13 + bob;
         ctx.beginPath(); ctx.moveTo(ax - 8, ay); ctx.lineTo(ax, ay - 8); ctx.lineTo(ax, ay + 8); ctx.closePath(); ctx.fill();
       }
-      if (ty === 'helicopter') {
+      if (ty === 'spaceRocket') {
+        // tiny steel rocket with a flickering flame next to the arrows
+        ctx.save(); ctx.translate(v.w - 26, ay - 34); ctx.rotate(0.6);
+        ctx.globalAlpha = Math.min(1, a * 1.4);
+        ctx.fillStyle = '#ffb347'; ctx.beginPath(); ctx.moveTo(-4, 13); ctx.lineTo(0, 22 + 5 * Math.abs(Math.sin(v.t * 30))); ctx.lineTo(4, 13); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#dee2e6'; rr(ctx, -5, -12, 10, 25, 3); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-5, -12); ctx.quadraticCurveTo(0, -24, 5, -12); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#495057'; ctx.fillRect(-9, 7, 4, 6); ctx.fillRect(5, 7, 4, 6);
+        ctx.restore();
+      } else if (ty === 'ufo') {
+        ctx.save(); ctx.translate(v.w - 28, ay - 30); ctx.globalAlpha = Math.min(1, a * 1.4);
+        ctx.fillStyle = '#c3fae8'; ctx.beginPath(); ctx.ellipse(0, -3, 6, 5, 0, Math.PI, 0); ctx.fill();
+        ctx.fillStyle = '#ced4da'; ctx.beginPath(); ctx.ellipse(0, 0, 13, 4, 0, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (ty === 'helicopter') {
         // tiny helicopter silhouette with a spinning rotor next to the arrows
         var hx = v.w - 30, hy2 = ay - 30;
         ctx.fillStyle = 'rgba(154,52,18,' + Math.min(1, a * 1.4) + ')';
@@ -1473,25 +1732,14 @@
       var P = lerpPos(o, v);
       at(ctx, v, P[0], P[1] + Math.sin(v.t * 4 + o.seed) * 10);
       ctx.rotate(0.55 + Math.sin(v.t * 2.2 + o.seed) * 0.06);
-      var isFw = o.variant === 'firework';
-      blit(ctx, rocketSprite(isFw ? 'firework' : 'rocket'));
+      blit(ctx, rocketSprite());
       // fizzing fuse
-      var fx = isFw ? FW.fuseX : 0, fy = isFw ? FW.fuseY + 4 : 114;
+      var fx = 0, fy = 114;
       ctx.globalCompositeOperation = 'lighter';
       for (var k = 0; k < 4; k++) {
         var a = v.t * 37 + k * 1.7;
         ctx.fillStyle = k % 2 ? '#ffd43b' : '#ff922b';
         star4(ctx, fx + Math.sin(a) * 10, fy + Math.cos(a * 1.3) * 8, 5 + 3 * Math.abs(Math.sin(a * 2)));
-      }
-      if (isFw) {
-        // festive twinkles around the firework
-        for (var tw = 0; tw < 5; tw++) {
-          var ta = v.t * (1.3 + tw * 0.21) + tw * 1.9 + o.seed, tr = 58 + (tw % 3) * 14;
-          ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(v.t * 5 + tw * 2.3));
-          ctx.fillStyle = FIREWORK_COLS[(tw + o.seed) % FIREWORK_COLS.length];
-          star4(ctx, Math.cos(ta) * tr * 0.7, -30 + Math.sin(ta) * tr, 6 + (tw % 2) * 3);
-        }
-        ctx.globalAlpha = 1;
       }
     },
     wings: function (ctx, v, o) {
@@ -1654,8 +1902,17 @@
   };
 
   var DRAW_BACK = {
+    spaceRocket: function (ctx, v, o) {
+      var P = o.phase === 'ride' ? [v.player.x + (o.offX || 0), v.player.y + (o.offY || 0)] : lerpPos(o, v);
+      at(ctx, v, P[0], P[1], T.spaceRocket.len / 1080);
+      ctx.rotate(Math.PI / 2 - o.ang);
+      srFlame(ctx, v.t + o.seed * 0.01, o.phase === 'ride' ? 1.3 : o.phase === 'leave' ? 1.5 : 1);
+      blit(ctx, spaceRocketSprite());
+      // blinking nav light on the nose
+      if ((v.t * 1.3 + o.seed * 0.01) % 1 < 0.14) glowDisc(ctx, 0, -500, 34, '255,80,80', 0.95);
+    },
     helicopter: function (ctx, v, o) {
-      var P = o.phase === 'tow' ? heliTowPos(v.player.x, v.player.y) : lerpPos(o, v);
+      var P = o.phase === 'tow' ? heliTowAt(o, v.player.x, v.player.y, o.t) : lerpPos(o, v);
       at(ctx, v, P[0], P[1], T.heli.scale);
       var tilt = o.phase === 'tow' ? 0.16 : o.phase === 'leave' ? 0.1 : 0.05 + Math.sin(v.t * 1.1 + o.seed) * 0.03;
       // cable + bucket hang straight down from the hook (world-aligned, swinging)
@@ -1664,7 +1921,8 @@
       var rx = hx + sa * L, ry = hy + ca * L;
       ctx.strokeStyle = '#212529'; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.moveTo(hx, hy); ctx.quadraticCurveTo((hx + rx) / 2 - sa * 12, (hy + ry) / 2, rx, ry); ctx.stroke();
-      ctx.save(); ctx.translate(rx + sa * 105, ry + ca * 105); ctx.rotate(-a + (o.dumped ? Math.min(1, (o.dumpT || 0) * 3) * 0.5 : 0));
+      ctx.save(); ctx.translate(rx + sa * 105, ry + ca * 105); var dT = o.dumpT || 0, tip = dT < T.heli.dumpT ? Math.min(1, dT * 3) * 1.9 : Math.max(0.5, 1.9 - (dT - T.heli.dumpT) * 2);
+      ctx.rotate(-a + (o.dumped ? tip : 0));
       blit(ctx, bucketSprite(!o.dumped));
       ctx.restore();
       ctx.rotate(tilt);
@@ -1819,90 +2077,153 @@
       }
     },
     wind: function (ctx, v, o) {
-      // Arctic wind: a clearly tinted icy-blue band, frost-edged, with snow streaming east (against the flight)
-      var z = v.z, zl = o.x - o.w / 2, zr = o.x + o.w / 2, zb = o.y - o.h / 2, zt = o.y + o.h / 2;
-      var X0 = v.sx(zl), X1 = v.sx(zr), YT = v.sy(zt), YB = v.sy(zb), W = X1 - X0, H = YB - YT, rad = Math.min(H / 2, 200 * z);
-      var g = ctx.createLinearGradient(0, YT, 0, YB);
-      g.addColorStop(0, 'rgba(90,165,245,0.58)'); g.addColorStop(0.2, 'rgba(130,195,255,0.38)'); g.addColorStop(0.5, 'rgba(155,210,255,0.32)');
-      g.addColorStop(0.8, 'rgba(130,195,255,0.38)'); g.addColorStop(1, 'rgba(90,165,245,0.58)');
-      ctx.fillStyle = g; rr(ctx, X0, YT, W, H, rad); ctx.fill();
-      // steel-blue rim (reads on a pale sky) + white frost line
-      ctx.strokeStyle = 'rgba(30,95,170,0.62)'; ctx.lineWidth = Math.max(2, 7 * z); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = Math.max(1, 2.5 * z);
-      ctx.setLineDash([Math.max(5, 30 * z), Math.max(4, 16 * z)]); ctx.lineDashOffset = v.t * 60; ctx.stroke(); ctx.setLineDash([]);
-      // frost crystals growing inward from the top and bottom edges
-      var step = 70, i0 = Math.max(0, Math.floor((v.left - zl) / step)), i1 = Math.min(Math.floor(o.w / step), Math.ceil((v.right - zl) / step));
-      ctx.fillStyle = 'rgba(240,250,255,0.92)';
+      // Arctic wind: an organic icy gust instead of a box. A soft icy-blue mist (overlapping puffs) whose edge is a
+      // lumpy, rolling frost-cloud rim with a billowing front at the east (entry) edge, curling gust ribbons streaming
+      // east against the flight, swirling snow + spinning ice crystals that thin out toward the wavy edge; snowflake
+      // emblem at the entry edge, Old Man Winter blowing from the west edge. Gameplay zone = the o.w x o.h rectangle.
+      var z = v.z, t = v.t, sd = o.seed % 97, zl = o.x - o.w / 2, zr = o.x + o.w / 2, zb = o.y - o.h / 2, zt = o.y + o.h / 2;
+      var vl = v.left - 320, vr = v.right + 320, vb = v.bottom - 320, vt = v.top + 320;
+      if (zr + 400 < v.left || zl - 400 > v.right || zt + 400 < v.bottom || zb - 400 > v.top) return;
+      var fe = Math.min(340, Math.min(o.w, o.h) * 0.3);
+      // soft "insideness": 0 at the wobbly zone edge -> 1 deeper than fe inside (fades snow / ribbons out at the edge)
+      function inside(x, y) {
+        var wob = Math.sin(x * 0.0041 + y * 0.0029 + t * 0.7 + sd) * 55 + Math.sin(y * 0.0093 - t * 0.55 + sd) * 30;
+        return U.smoothstep(0, fe, Math.min(x - zl, zr - x, y - zb, zt - y) + wob - 30);
+      }
+      var i, j, k, q;
+      // 1) icy mist body: soft puffs on a jittered grid, slowly breathing; edge puffs pulled in so the tint feathers out
+      var cell = U.clamp(Math.min(o.w, o.h) / 3, 240, 480), nx = Math.max(1, Math.round(o.w / cell)), ny = Math.max(1, Math.round(o.h / cell));
+      var cw = o.w / nx, ch = o.h / ny, pspr = windPuffSprite();
+      // (drawn into a quarter-resolution buffer and scaled up once: the soft mist looks the same, the overdraw of
+      //  dozens of big translucent puffs would otherwise eat the fill rate on software / HiDPI canvases)
+      var MS = 4, mg = 420;
+      var bx0 = Math.max(0, Math.floor(v.sx(zl - mg) / MS)), bx1 = Math.min(Math.ceil(v.w / MS), Math.ceil(v.sx(zr + mg) / MS));
+      var by0 = Math.max(0, Math.floor(v.sy(zt + mg) / MS)), by1 = Math.min(Math.ceil(v.h / MS), Math.ceil(v.sy(zb - mg) / MS));
+      if (bx1 > bx0 && by1 > by0) {
+        var mb = mistBuffer(Math.ceil(v.w / MS) + 2, Math.ceil(v.h / MS) + 2), mc = mb.ctx;
+        mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(bx0, by0, bx1 - bx0, by1 - by0);
+        for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
+          var pr = Math.max(cw, ch) * (0.9 + windHash(i, j, sd + 5) * 0.35) * (1 + 0.05 * Math.sin(t * 0.9 + i + j * 2));
+          var px = zl + (i + 0.5) * cw + (windHash(i, j, sd) - 0.5) * cw * 0.5 + Math.sin(t * 0.45 + i * 1.7 + j) * cw * 0.07;
+          var py = zb + (j + 0.5) * ch + (windHash(j, i, sd + 3) - 0.5) * ch * 0.5 + Math.cos(t * 0.38 + j * 1.3 + i) * ch * 0.06;
+          px = U.clamp(px, zl + pr * 0.42, zr - pr * 0.42); py = U.clamp(py, zb + pr * 0.36, zt - pr * 0.36);
+          if (px + pr < vl || px - pr > vr || py + pr < vb || py - pr > vt) continue;
+          var ks = pr * z / 64 / MS;
+          mc.setTransform(ks, 0, 0, ks * 0.82, v.sx(px) / MS, v.sy(py) / MS);
+          mc.drawImage(pspr.c, -pspr.ax, -pspr.ay, pspr.w, pspr.h);
+        }
+        mc.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(mb.c, bx0, by0, bx1 - bx0, by1 - by0, bx0 * MS, by0 * MS, (bx1 - bx0) * MS, (by1 - by0) * MS);
+      }
+      // 2) frost-cloud rim: lumpy billows walked around the edge (bigger, denser rolling front on the east/entry side,
+      //    wispy gaps on top and bottom), each bobbing and rolling a little so the silhouette keeps changing
+      var per = 2 * (o.w + o.h), nRim = Math.max(10, Math.round(per / 170)), bil = [], rx0 = 1e9, rx1 = -1e9, ry0 = 1e9, ry1 = -1e9;
+      for (q = 0; q < nRim; q++) {
+        var u = (q + 0.5) / nRim * per, bx, by, nxn, nyn, side;
+        if (u < o.w) { bx = zl + u; by = zb; nxn = 0; nyn = 1; side = 0; }
+        else if ((u -= o.w) < o.h) { bx = zr; by = zb + u; nxn = -1; nyn = 0; side = 1; }
+        else if ((u -= o.h) < o.w) { bx = zr - u; by = zt; nxn = 0; nyn = -1; side = 2; }
+        else { u -= o.w; bx = zl; by = zt - u; nxn = 1; nyn = 0; side = 3; }
+        var hq = windHash(q, 7, sd), front = side === 3;
+        if (!front && hq < 0.22) continue; // gaps: a broken, natural edge
+        var wave = Math.sin(q * 0.9 + sd + t * 0.5) * 0.5 + 0.5;
+        var br = (front ? 170 + hq * 120 : 95 + hq * 120 + wave * 50) * (1 + 0.07 * Math.sin(t * 1.3 + q * 2.3));
+        var inset = br * ((front ? 0.15 : 0.35) + windHash(q, 9, sd) * 0.35) - (front ? Math.sin(t * 1.6 + q * 1.1) * 45 : 0);
+        var slide = Math.sin(t * 0.7 + q * 1.9) * 40;
+        bx += nxn * inset + nyn * slide; by += nyn * inset + nxn * slide;
+        var BX = v.sx(bx), BY = v.sy(by), BR = br * z * 1.4;
+        if (BX + BR < 0 || BX - BR > v.w || BY + BR < 0 || BY - BR > v.h) continue;
+        bil.push(BX, BY, br * z / 80, q % 2 ? -1 : 1, front ? 0.92 : 0.7 + wave * 0.2, (q + sd) % 4);
+        rx0 = Math.min(rx0, BX - BR); rx1 = Math.max(rx1, BX + BR); ry0 = Math.min(ry0, BY - BR); ry1 = Math.max(ry1, BY + BR);
+      }
+      if (bil.length) {
+        // (drawn into a half-resolution buffer over just the billows' screen box, then scaled up once)
+        var RS = 2;
+        rx0 = Math.max(0, Math.floor(rx0 / RS)); rx1 = Math.min(Math.ceil(v.w / RS), Math.ceil(rx1 / RS));
+        ry0 = Math.max(0, Math.floor(ry0 / RS)); ry1 = Math.min(Math.ceil(v.h / RS), Math.ceil(ry1 / RS));
+        if (rx1 > rx0 && ry1 > ry0) {
+          var rb = mistBuffer(Math.ceil(v.w / RS) + 2, Math.ceil(v.h / RS) + 2, 1), rc2 = rb.ctx;
+          rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1; rc2.clearRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+          for (q = 0; q < bil.length; q += 6) {
+            var bsp = windBillowSprite(bil[q + 5]), kb = bil[q + 2] / RS;
+            rc2.setTransform(kb * bil[q + 3], 0, 0, kb, bil[q] / RS, bil[q + 1] / RS);
+            rc2.globalAlpha = bil[q + 4];
+            rc2.drawImage(bsp.c, -bsp.ax, -bsp.ay, bsp.w, bsp.h);
+          }
+          rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1;
+          ctx.drawImage(rb.c, rx0, ry0, rx1 - rx0, ry1 - ry0, rx0 * RS, ry0 * RS, (rx1 - rx0) * RS, (ry1 - ry0) * RS);
+        }
+      }
+      // 3) curling gust ribbons: long tapered streamlines flowing east (screen left), each ending in a curl
+      var RH = 230, CW = 1150, yb0 = Math.max(zb, vb), yt0 = Math.min(zt, vt);
+      ctx.fillStyle = '#f8fcff';
+      for (var row = Math.max(0, Math.floor((yb0 - zb) / RH) - 1); zb + row * RH < yt0 + RH; row++) {
+        var hs = windHash(row, 3, sd), ly = zb + (row + 0.5) * RH + (hs - 0.5) * 100;
+        if (ly < zb + 60 || ly > zt - 60) continue;
+        var spd = 1150 + hs * 500, Lr = 480 + windHash(row, 4, sd) * 340, amp = 30 + hs * 45, lam = 230 + windHash(row, 5, sd) * 150;
+        var rc = 34 + hs * 30, W = Math.max(9 + hs * 9, 2.6 / z);
+        for (var hx = zl - Lr - ((t * spd + hs * CW * 5) % CW); hx < zr; hx += CW) {
+          if (hx + Lr < vl || hx - 2 * rc > vr) continue;
+          var pts = [], N = 18;
+          for (k = 0; k <= N; k++) { var xx = hx + Lr * (1 - k / N); pts.push([xx, ly + amp * Math.sin(xx / lam + t * 2.4 + hs * 6)]); }
+          var hy = pts[N][1], cx0 = hx, cy0 = hy + rc;
+          for (k = 1; k <= 9; k++) { var th = -Math.PI / 2 - k / 9 * Math.PI * 1.45, rk = rc * (1 - 0.5 * k / 9); pts.push([cx0 + Math.cos(th) * rk, cy0 + Math.sin(th) * rk]); }
+          var n = pts.length, L = [], R = [], vis = 0;
+          for (k = 0; k < n; k++) {
+            var a0 = pts[Math.max(0, k - 1)], a1 = pts[Math.min(n - 1, k + 1)], dx = a1[0] - a0[0], dy = a1[1] - a0[1], dl = Math.hypot(dx, dy) || 1;
+            var sK = k / (n - 1), m = inside(pts[k][0], pts[k][1]), wk = W * Math.pow(Math.sin(Math.PI * Math.min(1, sK * 1.08)), 0.75) * m * 0.5;
+            vis = Math.max(vis, m);
+            L.push(v.sx(pts[k][0] - dy / dl * wk), v.sy(pts[k][1] + dx / dl * wk)); R.push(v.sx(pts[k][0] + dy / dl * wk), v.sy(pts[k][1] - dx / dl * wk));
+          }
+          if (vis < 0.05) continue;
+          ctx.globalAlpha = 0.55 + 0.35 * hs;
+          ctx.beginPath(); ctx.moveTo(L[0], L[1]);
+          for (k = 2; k < L.length; k += 2) ctx.lineTo(L[k], L[k + 1]);
+          for (k = R.length - 2; k >= 0; k -= 2) ctx.lineTo(R[k], R[k + 1]);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      // 4) swirling snow (tiny tails along the gust) + slowly spinning six-armed ice crystals
+      var FR = 115, FS = 330, dots = [], tails = [], xtal = [];
+      for (row = Math.max(0, Math.floor((yb0 - zb) / FR) - 1); zb + row * FR < yt0 + FR; row++) {
+        var h2 = windHash(row, 11, sd), fy0 = zb + (row + h2) * FR, fsp = 1300 + h2 * 650, sh = t * fsp + h2 * FS * 7;
+        for (var kf = Math.floor((sh + zl - 400) / FS); kf * FS - sh < zr + 400; kf++) {
+          var fx0 = kf * FS - sh + windHash(kf, row, sd) * FS * 0.6;
+          var ph = windHash(kf, row + 31, sd), sw = 30 + ph * 70, an = t * (1.6 + ph * 2.2) + ph * TAU;
+          var X = fx0 + Math.cos(an) * sw, Y = fy0 + Math.sin(an) * sw * 0.8 + Math.sin(fx0 * 0.004 + t * 1.3) * 38;
+          if (X < vl || X > vr || Y < vb || Y > vt) continue;
+          var mm = inside(X, Y);
+          if (mm < 0.04) continue;
+          var SX = v.sx(X), SY = v.sy(Y);
+          if (((kf % 6) + 6) % 6 === 0) xtal.push(SX, SY, Math.max(4, (13 + ph * 9) * z) * mm, t * (0.8 + ph) + ph * 9);
+          else { dots.push(SX, SY, Math.max(1.4, (4 + ph * 4.5) * z) * mm); tails.push(SX, SY, Math.max(6, (90 + ph * 60) * z) * mm); }
+        }
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = Math.max(1, 2.6 * z); ctx.lineCap = 'round';
       ctx.beginPath();
-      for (var e = 0; e < 2; e++) {
-        var ey = e ? zb : zt, dir = e ? 1 : -1;
-        for (var i = i0; i < i1; i++) {
-          var fx = zl + i * step, hsh = ((i * 7 + e * 13 + o.seed) * 2654435761 >>> 0) % 1000;
-          var dx = fx - zl, dxr = zr - fx;
-          if (dx < rad / z || dxr < rad / z) continue;
-          var hgt = Math.max(5 / z, 34 + hsh % 60) * 1, wdt = step * 0.42;
-          ctx.moveTo(v.sx(fx - wdt), v.sy(ey)); ctx.lineTo(v.sx(fx), v.sy(ey + dir * hgt)); ctx.lineTo(v.sx(fx + wdt), v.sy(ey));
-        }
-      }
-      // ... and from the east (entry) / west edges
-      var j0 = Math.max(0, Math.floor((v.bottom - zb) / step)), j1 = Math.min(Math.floor(o.h / step), Math.ceil((v.top - zb) / step));
-      for (e = 0; e < 2; e++) {
-        var ex2 = e ? zr : zl, dir2 = e ? -1 : 1;
-        if (ex2 < v.left - 200 || ex2 > v.right + 200) continue;
-        for (var j = j0; j < j1; j++) {
-          var fy3 = zb + j * step, h3 = ((j * 11 + e * 17 + o.seed) * 2654435761 >>> 0) % 1000;
-          if (fy3 - zb < rad / z || zt - fy3 < rad / z) continue;
-          var hg3 = Math.max(5 / z, 30 + h3 % 55), wd3 = step * 0.42;
-          ctx.moveTo(v.sx(ex2), v.sy(fy3 - wd3)); ctx.lineTo(v.sx(ex2 + dir2 * hg3), v.sy(fy3)); ctx.lineTo(v.sx(ex2), v.sy(fy3 + wd3));
-        }
-      }
+      for (k = 0; k < tails.length; k += 3) { ctx.moveTo(tails[k], tails[k + 1]); ctx.lineTo(tails[k] + tails[k + 2], tails[k + 1] - 2); }
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.beginPath();
+      for (k = 0; k < dots.length; k += 3) { ctx.moveTo(dots[k] + dots[k + 2], dots[k + 1]); ctx.arc(dots[k], dots[k + 1], dots[k + 2], 0, TAU); }
       ctx.fill();
-      // gust streaks
-      var vy0 = Math.max(zb, v.bottom - 100), vy1 = Math.min(zt, v.top + 100);
-      var CW = 520, CH = 210;
-      ctx.lineCap = 'round';
-      for (var row = Math.floor((vy0 - zb) / CH); zb + row * CH < vy1; row++) {
-        var hs = ((row + 11) * 2654435761 >>> 0) % 1000;
-        var ly = zb + row * CH + CH * 0.5 + (hs % 80) - 40;
-        if (ly < zb + 40 || ly > zt - 40) continue;
-        var spd = 1300 + (hs % 5) * 110, off = (v.t * spd + hs) % CW;
-        for (var sx = zr - off; sx > zl; sx -= CW) {
-          if (sx < v.left - 400 || sx - 300 > v.right) continue;
-          var edge = Math.min(1, (sx - 300 - zl) / 300, (zr - sx) / 260, (ly - zb) / 220, (zt - ly) / 220);
-          if (edge <= 0) continue;
-          var thick = (row + Math.round(sx / CW)) % 3 === 0;
-          ctx.strokeStyle = 'rgba(245,252,255,' + (0.9 * edge) + ')'; ctx.lineWidth = Math.max(2, (thick ? 8 : 4.5) * z);
-          ctx.beginPath(); ctx.moveTo(v.sx(sx), v.sy(ly)); ctx.quadraticCurveTo(v.sx(sx - 150), v.sy(ly + 34), v.sx(sx - 310), v.sy(ly));
-          if (thick) ctx.quadraticCurveTo(v.sx(sx - 380), v.sy(ly - 40), v.sx(sx - 330), v.sy(ly - 62));
-          ctx.stroke();
+      ctx.strokeStyle = 'rgba(240,250,255,0.95)'; ctx.lineWidth = Math.max(1, 2.2 * z); ctx.beginPath();
+      for (k = 0; k < xtal.length; k += 4) {
+        var cxs = xtal[k], cys = xtal[k + 1], cr = xtal[k + 2], ca = xtal[k + 3];
+        for (var arm = 0; arm < 6; arm++) {
+          var aa = ca + arm * Math.PI / 3, ux = Math.cos(aa), uy = Math.sin(aa), mx = cxs + ux * cr * 0.55, my = cys + uy * cr * 0.55;
+          ctx.moveTo(cxs, cys); ctx.lineTo(cxs + ux * cr, cys + uy * cr);
+          ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa + 0.75) * cr * 0.32, my + Math.sin(aa + 0.75) * cr * 0.32);
+          ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa - 0.75) * cr * 0.32, my + Math.sin(aa - 0.75) * cr * 0.32);
         }
       }
-      // streaming snow: flakes with motion tails, density fixed in world space
-      var FR = 110, FS = 300;
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, 3 * z);
-      var flakes = [];
-      for (row = Math.max(0, Math.floor((vy0 - zb) / FR)); zb + row * FR < vy1; row++) {
-        var h2 = ((row + 5) * 40503 >>> 0) % 1000, fy = zb + row * FR + (h2 % 70) + 20;
-        if (fy > zt - 20) continue;
-        var fsp = 1500 + h2 % 500, off2 = (v.t * fsp + h2 * 3) % FS;
-        for (var fx2 = zr - off2; fx2 > zl + 20; fx2 -= FS) {
-          if (fx2 < v.left - 50 || fx2 > v.right + 200) continue;
-          var wob = fy + Math.sin(v.t * 3 + fx2 * 0.01) * 26, tl = fsp * 0.07;
-          var X2 = v.sx(fx2), Y2 = v.sy(wob);
-          ctx.beginPath(); ctx.moveTo(X2, Y2); ctx.lineTo(X2 + Math.max(8, tl * z), Y2 - 2 * z); ctx.stroke();
-          flakes.push(X2, Y2, Math.max(2, (5 + h2 % 4) * z));
-        }
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      for (var fk = 0; fk < flakes.length; fk += 3) { ctx.moveTo(flakes[fk] + flakes[fk + 2], flakes[fk + 1]); ctx.arc(flakes[fk], flakes[fk + 1], flakes[fk + 2], 0, TAU); }
-      ctx.fill();
-      // snowflake emblem at the east (entry) edge + Old Man Winter blowing from the west edge
+      ctx.stroke();
+      // 5) snowflake emblem at the east (entry) edge + Old Man Winter blowing from the west edge
       if (o.w > 900) {
-        var ex = v.sx(zl + 150), eyc = v.sy(U.clamp(o.y, Math.max(zb + 150, v.bottom + 200 / z), Math.min(zt - 150, v.top - 200 / z)));
-        snowflakeEmblem(ctx, ex, eyc, Math.max(16, 70 * z), v.t);
+        var ex = v.sx(zl + 170), eyc = v.sy(U.clamp(o.y, Math.max(zb + 170, v.bottom + 200 / z), Math.min(zt - 170, v.top - 200 / z)));
+        snowflakeEmblem(ctx, ex, eyc, Math.max(16, 70 * z), t);
       }
-      at(ctx, v, zr - 60, o.y + o.h * 0.18, 1.25 + 0.04 * Math.sin(v.t * 5));
+      at(ctx, v, zr - 60, o.y + o.h * 0.18, 1.25 + 0.04 * Math.sin(t * 5));
       blit(ctx, windFaceSprite());
     },
     lane: function (ctx, v, o, w) {
@@ -1952,7 +2273,7 @@
         var fs = Math.max(12, Math.round(34 * z));
         ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = Math.max(2, fs * 0.18); ctx.strokeStyle = '#5c3b00'; ctx.fillStyle = '#ffe066';
-        var label = R.variant === 'firework' ? 'FIREWORK!' : 'ROCKET!';
+        var label = 'ROCKET!'; // pickups are rockets only (no FIREWORK! label)
         ctx.strokeText(label, X, Y - pr * 1.35); ctx.fillText(label, X, Y - pr * 1.35);
         ctx.textBaseline = 'alphabetic';
       }
@@ -2069,36 +2390,56 @@
     }
   };
 
-  // things strapped to the dog: rocket / firework bundle while boosting
+  // things strapped to the dog: the rocket while boosting
   function drawAttached(ctx, v, w) {
     var p = w.player;
-    if (!p.boost || (p.boost.kind !== 'rocket' && p.boost.kind !== 'firework') || DL.Game.state !== 'flight') return;
+    if (!p.boost || p.boost.kind !== 'rocket' || DL.Game.state !== 'flight') return;
     ctx.save();
     at(ctx, v, v.player.x, v.player.y, 0.62 * (DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1)); // grows with the hero at altitude
     ctx.rotate(-v.player.angle);
     ctx.translate(-22, -26);
     ctx.rotate(Math.PI / 2);
-    var fwk = p.boost.kind === 'firework';
-    if (fwk) ctx.translate(-40, 46); // ride high on the dog's back so the whole striped rocket reads
-    var spr = rocketSprite(fwk ? 'firework' : 'rocket');
-    // exhaust flame (behind the tube); fireworks burn with a sparkly white-pink-violet jet
+    var spr = rocketSprite();
+    // exhaust flame (behind the tube)
     ctx.globalCompositeOperation = 'lighter';
-    var f0 = fwk ? FW.tubeBot + 6 : 50, fl = 70 + Math.sin(v.t * 60) * 18;
+    var f0 = 50, fl = 70 + Math.sin(v.t * 60) * 18;
     var g = ctx.createLinearGradient(0, f0, 0, f0 + fl * 2);
-    if (fwk) { g.addColorStop(0, 'rgba(255,255,240,1)'); g.addColorStop(0.3, 'rgba(255,120,210,0.9)'); g.addColorStop(1, 'rgba(150,60,255,0)'); }
-    else { g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.3, 'rgba(255,170,60,0.9)'); g.addColorStop(1, 'rgba(255,60,0,0)'); }
+    g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.3, 'rgba(255,170,60,0.9)'); g.addColorStop(1, 'rgba(255,60,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.moveTo(-16, f0); ctx.quadraticCurveTo(0, f0 + fl * 2.4, 16, f0); ctx.closePath(); ctx.fill();
-    if (fwk) {
-      for (var sk = 0; sk < 6; sk++) {
-        var sa = v.t * 23 + sk * 2.1;
-        ctx.fillStyle = FIREWORK_COLS[sk % FIREWORK_COLS.length];
-        star4(ctx, Math.sin(sa) * 22, f0 + 30 + ((v.t * 300 + sk * 37) % 120), 5 + 4 * Math.abs(Math.sin(sa * 1.7)));
-      }
-    }
     ctx.globalCompositeOperation = 'source-over';
     blit(ctx, spr);
     ctx.restore();
+  }
+
+  // heaps of dirt the Falkbuilt helicopter dumped on the snow (grow as the clods land)
+  function drawDirtPiles(ctx, v, w) {
+    var piles = w.dirtPiles; if (!piles || !piles.length) return;
+    for (var i = 0; i < piles.length; i++) {
+      var pl = piles[i]; if (pl.x == null || pl.amt <= 0) continue;
+      var a = Math.sqrt(pl.amt), z = v.z, cx = v.sx(pl.x), cy = v.sy(0) + 6 * z, rw = (90 + 170 * a) * z, rh = (18 + 72 * a) * z;
+      if (cx + rw < -50 || cx - rw > v.w + 50 || cy - rh > v.h + 50 || cy < -50) continue;
+      ctx.save();
+      ctx.fillStyle = 'rgba(60,40,25,0.25)'; ctx.beginPath(); ctx.ellipse(cx, cy, rw * 1.25, 16 * z, 0, 0, TAU); ctx.fill();
+      var g = ctx.createLinearGradient(0, cy - rh, 0, cy);
+      g.addColorStop(0, '#9c6b3c'); g.addColorStop(1, '#5a3d22');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(cx - rw, cy);
+      ctx.bezierCurveTo(cx - rw * 0.6, cy - rh * 0.55, cx - rw * 0.35, cy - rh * 1.05, cx, cy - rh);
+      ctx.bezierCurveTo(cx + rw * 0.35, cy - rh * 0.95, cx + rw * 0.65, cy - rh * 0.5, cx + rw, cy);
+      ctx.closePath(); ctx.fill();
+      // clods + a little snow dusting on top
+      var sd = pl.seed;
+      for (var k = 0; k < 9; k++) {
+        sd = (sd * 9301 + 49297) % 233280; var r1 = sd / 233280; sd = (sd * 9301 + 49297) % 233280; var r2 = sd / 233280;
+        var ox = (r1 * 1.6 - 0.8) * rw, top = rh * (1 - Math.pow(Math.abs(ox) / rw, 1.6));
+        ctx.fillStyle = k % 3 ? '#3f2a17' : '#7a5230';
+        ctx.beginPath(); ctx.ellipse(cx + ox, cy - top * (0.3 + r2 * 0.6), (5 + r2 * 7) * z, (4 + r1 * 4) * z, r1 * 3, 0, TAU); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath(); ctx.ellipse(cx - rw * 0.12, cy - rh * 0.85, rw * 0.28, rh * 0.12, -0.1, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
   }
 
   function drawParts(ctx, v) {

@@ -193,19 +193,66 @@
   };
 
   /* ------------------------------------------------------------ title */
-  // logo roof: snowy gable eave with a string of festive lights along it (the dogs launch off this roof)
-  function roofSVG() {
+  // logo contrail: a take-off swoosh (double vapour trail with puffs) climbing to a little red jet, with
+  // festive fairy-light sparkles twinkling along it (the dogs fly off the Falkbuilt roof)
+  function contrailSVG() {
     var cols = ['#ff4d6d', '#ffd60a', '#4cc9f0', '#80ed99', '#c77dff'];
-    var s = '<svg viewBox="0 0 1000 150" preserveAspectRatio="none">' +
-      '<path d="M30 132 L500 22 L970 132 L940 140 L500 46 L60 140 Z" fill="#1c3566" stroke="#0e1d3d" stroke-width="6" stroke-linejoin="round"/>' +
-      '<path d="M44 128 Q120 104 160 103 Q170 118 186 98 L500 30 L814 98 Q830 118 842 103 Q890 104 956 128 L500 20 Z" fill="#fff"/>' +
-      '<path d="M210 92 q8 18 14 0 M330 64 q7 15 12 0 M650 64 q7 15 12 0 M770 92 q8 18 14 0" fill="#fff"/>' +
-      '<path d="M60 142 Q200 164 280 117 T500 52 T720 117 T940 142" fill="none" stroke="#1b2a4a" stroke-width="3"/>';
-    for (var i = 0; i < 17; i++) {
-      var k = i / 16, x = 70 + k * 860, y = 140 - (1 - Math.abs(k - 0.5) * 2) * 88 + 10;
-      s += '<g class="bulb" style="animation-delay:' + (-(i * 0.37) % 1.6).toFixed(2) + 's"><ellipse cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" rx="7" ry="10" fill="' + cols[i % cols.length] + '"/></g>';
+    var P0 = [40, 150], P1 = [560, 150], P2 = [905, 34];
+    function B(t, o) {
+      var a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
+      var x = a * P0[0] + b * P1[0] + c * P2[0], y = a * P0[1] + b * P1[1] + c * P2[1];
+      var dx = 2 * (1 - t) * (P1[0] - P0[0]) + 2 * t * (P2[0] - P1[0]), dy = 2 * (1 - t) * (P1[1] - P0[1]) + 2 * t * (P2[1] - P1[1]);
+      var l = Math.hypot(dx, dy) || 1;
+      return [x - dy / l * (o || 0), y + dx / l * (o || 0), Math.atan2(dy, dx)];
     }
+    function path(o, t1) {
+      var d = '', i;
+      for (i = 0; i <= 40; i++) { var q = B(i / 40 * t1, o); d += (i ? ' L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); }
+      return d;
+    }
+    var s = '<svg viewBox="0 0 1000 175" preserveAspectRatio="xMidYMid meet">' +
+      '<defs><linearGradient id="ctg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.75"/><stop offset="1" stop-color="#fff" stop-opacity="1"/></linearGradient></defs>' +
+      '<g class="trail" fill="none" stroke="url(#ctg)" stroke-linecap="round">' +
+      '<path d="' + path(-11, 0.93) + '" stroke-width="13"/><path d="' + path(11, 0.93) + '" stroke-width="13"/></g><g class="puffs">';
+    var i, q;
+    for (i = 0; i < 13; i++) { // vapour puffs: bigger + softer toward the old end of the trail
+      var k = i / 12; q = B(0.06 + k * 0.84, (i % 2 ? 1 : -1) * 6);
+      s += '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="' + (19 - k * 9).toFixed(1) + '" fill="#fff" opacity="' + (0.3 + k * 0.55).toFixed(2) + '"/>';
+    }
+    s += '</g>';
+    for (i = 0; i < 11; i++) { // fairy-light sparkles strung along the trail
+      q = B(0.1 + i * 0.075, i % 2 ? 22 : -22);
+      var r = i % 3 === 0 ? 11 : 8;
+      s += '<g class="bulb" style="animation-delay:' + (-(i * 0.41) % 1.6).toFixed(2) + 's"><path transform="translate(' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + ')" d="M0 ' + (-r * 1.6) + ' L' + (r * 0.4) + ' ' + (-r * 0.4) + ' L' + (r * 1.6) + ' 0 L' + (r * 0.4) + ' ' + (r * 0.4) + ' L0 ' + (r * 1.6) + ' L' + (-r * 0.4) + ' ' + (r * 0.4) + ' L' + (-r * 1.6) + ' 0 L' + (-r * 0.4) + ' ' + (-r * 0.4) + ' Z" fill="' + cols[i % cols.length] + '"/></g>';
+    }
+    // the little jet at the head of the contrail (red, white maple leaf on the tail)
+    q = B(1, 0);
+    s += '<g class="jet" transform="translate(' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + ') rotate(' + (q[2] * 180 / Math.PI).toFixed(1) + ')">' +
+      '<path d="M-58 -2 L-74 -30 L-60 -30 L-36 -6 Z" fill="#c1121f" stroke="#13203f" stroke-width="5" stroke-linejoin="round"/>' +
+      '<path d="M-14 2 L-40 34 L-22 34 L18 4 Z" fill="#9d1c27" stroke="#13203f" stroke-width="5" stroke-linejoin="round"/>' +
+      '<path d="M-66 -9 Q-20 -15 34 -9 Q58 -6 62 0 Q58 6 34 9 Q-20 15 -66 8 Z" fill="#ef4655" stroke="#13203f" stroke-width="5" stroke-linejoin="round"/>' +
+      '<path d="M22 -7 Q44 -6 52 -1 L22 -1 Z" fill="#bde4ff"/>' +
+      '<path d="M-60 -2 L-30 -3" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>' +
+      '<path d="M-16 -4 L18 -32 L32 -32 L8 -2 Z" fill="#ef4655" stroke="#13203f" stroke-width="5" stroke-linejoin="round"/>' +
+      '<path transform="translate(-62 -19) scale(0.28)" d="M0 -26 L5 -14 L12 -18 L10 -4 L20 -8 L16 2 L24 6 L6 12 L8 22 L0 16 L-8 22 L-6 12 L-24 6 L-16 2 L-20 -8 L-10 -4 L-12 -18 L-5 -14 Z" fill="#fff"/>' +
+      '</g>';
     return s + '</svg>';
+  }
+  // pilot wings flanking FLIGHT (aviator badge): a fan of gold primary feathers under a shoulder covert;
+  // the left one is mirrored inside the SVG so CSS can pivot both at the root
+  function wingSVG(side) {
+    var s = '<svg class="wing ' + side + '" viewBox="0 0 220 110" aria-hidden="true"><g' + (side === 'left' ? ' transform="translate(220 0) scale(-1 1)"' : '') + '>' +
+      '<defs><linearGradient id="wg' + side + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff6c2"/><stop offset="0.45" stop-color="#ffd60a"/><stop offset="1" stop-color="#d69e00"/></linearGradient></defs>' +
+      '<g stroke="#13203f" stroke-width="5.5" stroke-linejoin="round" fill="url(#wg' + side + ')">';
+    for (var i = 6; i >= 0; i--) { // bottom (short) feathers first, the long top one overlaps
+      var ang = -15 + i * 6.2, len = 208 - i * 17, hw = 10;
+      s += '<path transform="translate(14 62) rotate(' + ang.toFixed(1) + ')" d="M0 ' + (-hw) + ' L' + (len - 30) + ' ' + (-hw) + ' Q' + len + ' ' + (-hw + 1) + ' ' + len + ' 2 Q' + (len - 12) + ' ' + hw + ' ' + (len - 34) + ' ' + hw + ' L0 ' + hw + ' Z"/>';
+    }
+    s += '<path d="M6 44 Q50 30 104 40 Q86 58 54 70 Q22 80 6 74 Q-2 60 6 44 Z"/></g>' +
+      '<path d="M18 50 Q52 40 88 44" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>' +
+      '<path d="M30 46 l7 0 M48 44 l7 0" stroke="rgba(120,80,0,0.4)" stroke-width="3" stroke-linecap="round"/>' +
+      '</g></svg>';
+    return s;
   }
   function keyHint(label) { return touchMode ? '<span class="kbd tap">TAP</span>' : '<span class="kbd">' + label + '</span>'; }
 
@@ -214,17 +261,15 @@
     s.appendChild(el('div', 'title-vignette'));
     var hero = el('div', 'hero');
     var logo = el('h1', 'logo');
-    logo.setAttribute('aria-label', 'Falk Off the Roof');
-    var html = '<span class="roofline" aria-hidden="true">' + roofSVG() + '</span><span class="l1">', n = 0;
-    'FALK'.split('').forEach(function (c) { html += '<span class="ch w1" style="--i:' + (n++) + '">' + c + '</span>'; });
-    html += '</span><span class="l2">';
-    'OFF THE ROOF!'.split('').forEach(function (c) {
-      html += c === ' ' ? '<span class="gap"></span>' : '<span class="ch w2' + (c === '!' ? ' bang' : '') + '" style="--i:' + (n++) + '">' + c + '</span>';
-    });
-    logo.innerHTML = html + '</span>';
+    logo.setAttribute('aria-label', 'Falkbuilt Flight');
+    var html = '<span class="contrail" aria-hidden="true">' + contrailSVG() + '</span><span class="l1">', n = 0;
+    'FALKBUILT'.split('').forEach(function (c) { html += '<span class="ch w1" style="--i:' + (n++) + '">' + c + '</span>'; });
+    html += '</span><span class="l2">' + wingSVG('left');
+    'FLIGHT'.split('').forEach(function (c) { html += '<span class="ch w2" style="--i:' + (n++) + '">' + c + '</span>'; });
+    logo.innerHTML = html + wingSVG('right') + '</span>';
     hero.appendChild(logo);
-    hero.appendChild(el('div', 'ribbon', '<span>Calgary Dog Launch</span>'));
-    hero.appendChild(el('div', 'tagline', 'The newest Falkers on the crew are launching off the Falkbuilt factory roof. What could possibly get <b>falked up</b>?'));
+    hero.appendChild(el('div', 'ribbon', '<span>A Calgary Dog Launch</span>'));
+    hero.appendChild(el('div', 'tagline', 'The newest Falkers on the crew are launching off the Falkbuilt factory roof. <b>How far can your pup fly?</b>'));
     s.appendChild(hero);
 
     var how = el('div', 'howto');
@@ -381,9 +426,9 @@
   }
   UI.falkerRank = falkerRank;
   var QUIPS = {
-    landed: ['Stuck the landing. Nothing got falked up today &mdash; the crew is suspicious.', 'Clean touchdown. The Falkers on the roof want that on the safety poster.', 'Smooth landing. Somebody check the dog for a hard-hat sticker.'],
-    splat: ['Ice hole 1, Falker 0. That run got thoroughly falked up.', 'Face-first, tail up. A classic Falker move.', 'Splash! Maintenance says the hole was there before the dog. Probably.'],
-    kaboom: ['That is not a landing, that is a renovation. Gloriously falked up.', 'The crater has been added to the site plan.', 'Meteor-grade arrival. The incident report needs a second page.'],
+    landed: ['Stuck the landing. Nothing went sideways today &mdash; the crew is suspicious.', 'Clean touchdown. The Falkers on the roof want that on the safety poster.', 'Smooth landing. Somebody check the dog for a hard-hat sticker.'],
+    splat: ['Ice hole 1, Falker 0. Back to the drawing board!', 'Face-first, tail up. A classic Falker move.', 'Splash! Maintenance says the hole was there before the dog. Probably.'],
+    kaboom: ['That is not a landing, that is a renovation. A true Falk-tastrophe.', 'The crater has been added to the site plan.', 'Meteor-grade arrival. The incident report needs a second page.'],
     timeout: ['Still flying! Someone tell HR this dog is technically still on the clock.', 'Out of time, not out of altitude. Falkers never really land.']
   };
   function quipFor(r) {
@@ -400,7 +445,7 @@
     var s = el('div', 'screen results');
     var card = el('div', 'card result-card end-' + r.ending);
     card.appendChild(el('div', 'snowcap'));
-    card.appendChild(el('div', 'brand-tag', 'FALK OFF THE ROOF'));
+    card.appendChild(el('div', 'brand-tag', 'FALKBUILT FLIGHT'));
     var head = el('div', 'rc-head');
     var pc = el('canvas', 'rc-dog');
     head.appendChild(pc);
@@ -564,7 +609,7 @@
     var s = el('div', 'screen pause');
     var card = el('div', 'card pause-card');
     card.appendChild(el('div', 'snowcap'));
-    card.appendChild(el('div', 'pause-brand', 'Falk Off the Roof &middot; Calgary Dog Launch'));
+    card.appendChild(el('div', 'pause-brand', 'Falkbuilt Flight &middot; A Calgary Dog Launch'));
     card.appendChild(el('h2', 'h', '<span class="flake">' + SVG.snow + '</span>Paused'));
     var w = G.world;
     if (w && (G.state === 'flight' || G.state === 'end')) card.appendChild(el('div', 'pause-run', esc(w.dog.name) + ' &middot; <b>' + U.fmtKm(Math.max(0, w.player.x)) + '</b> &middot; ' + U.fmtAlt(w.player.y) + ' up'));
@@ -1288,6 +1333,13 @@
     return y;
   }
 
+  // tow kinds -> HUD timer icon / colours / labels (ufo, heli, sleigh, and the rare space rocket ride)
+  function towInfo(kind) {
+    if (kind === 'ufo') return { ic: 'ufo', col: '#8ce99a', light: '#8ce99a', short: 'UFO', long: 'UFO TOW' };
+    if (kind === 'heli') return { ic: 'updraft', col: '#ff922b', light: '#ffc078', short: 'CHOPPER', long: 'CHOPPER RIDE' };
+    if (/rocket/i.test(kind || '')) return { ic: 'rocket', col: '#ced4da', light: '#e9ecef', short: 'MARS', long: 'MARS RIDE' };
+    return { ic: 'sleigh', col: '#ff6b6b', light: '#ffc9c9', short: 'SLEIGH', long: 'SLEIGH RIDE' };
+  }
   function drawTimers(ctx, v, w, L, bottom, t) {
     var p = w.player, S = L.S, items = [];
     function add(id, ic, val, col, label, isFrac) {
@@ -1296,10 +1348,10 @@
       if (isFrac) mx = 1; else if (!mx || val > mx) mx = hud.timerMax[id] = val;
       items.push({ id: id, ic: ic, k: U.clamp(val / mx, 0, 1), col: col, label: label, val: isFrac ? null : val });
     }
-    if (p.boost) add('boost', p.boost.kind === 'rocket' ? 'rocket' : 'rocket', p.boost.t, '#ff922b', 'BOOST');
+    if (p.boost) add('boost', 'rocket', p.boost.t, '#ff922b', 'ROCKET');
     else add('boost', 'rocket', 0);
     add('wings', 'wings', p.wings, '#fff3bf', 'WINGS');
-    if (p.tow) add('tow', p.tow.kind === 'ufo' ? 'ufo' : p.tow.kind === 'heli' ? 'updraft' : 'sleigh', p.tow.t, p.tow.kind === 'ufo' ? '#8ce99a' : p.tow.kind === 'heli' ? '#ff922b' : '#ff6b6b', p.tow.kind === 'ufo' ? 'UFO' : p.tow.kind === 'heli' ? 'CHOPPER' : 'SLEIGH');
+    if (p.tow) { var ti = towInfo(p.tow.kind); add('tow', ti.ic, p.tow.t, ti.col, ti.short); }
     else add('tow', 'sleigh', 0);
     add('updraft', 'updraft', p.updraft ? 1 : 0, '#ffc078', 'CHINOOK', true);
     add('stun', 'bolt', p.stun, '#ffe066', 'ZAPPED');
@@ -1322,6 +1374,42 @@
       x += r * 2 + 12 * S;
     });
   }
+
+  // Riding the space super-rocket: the near-dog 'MARS RIDE 1.5s' label must not sit on the rocket hull (and its
+  // own lettering). Sample spots below / ahead of the dog and take the nearest one clear of the hull capsule
+  // (screen space, fins included). Eased so it never jumps between candidates.
+  function rocketLabelPos(ctx, v, o, label, px, y0, S) {
+    var RT = DL.Objects && DL.Objects.TUNE && DL.Objects.TUNE.spaceRocket;
+    if (!RT || o.ang == null) return null;
+    var cxw = v.player.x + (o.offX || 0), cyw = v.player.y + (o.offY || 0), c = Math.cos(o.ang), s = Math.sin(o.ang);
+    var ax = v.sx(cxw - c * RT.len * 0.48), ay = v.sy(cyw - s * RT.len * 0.48);
+    var bx = v.sx(cxw + c * RT.len * 0.52), by = v.sy(cyw + s * RT.len * 0.52);
+    var rr = (RT.rad + 62) * v.z + 6 * S, dx = bx - ax, dy = by - ay, dd = dx * dx + dy * dy || 1;
+    ctx.font = font(17 * S, 900);
+    var hw = ctx.measureText(label).width / 2 + 4 * S, hh = 11 * S;
+    function clear(x, y) {
+      for (var i = 0; i <= 4; i++) for (var j = 0; j <= 2; j++) {
+        var qx = x - hw + hw * i / 2, qy = y - hh + hh * j;
+        var k = U.clamp(((qx - ax) * dx + (qy - ay) * dy) / dd, 0, 1), ex = ax + dx * k - qx, ey = ay + dy * k - qy;
+        if (ex * ex + ey * ey < rr * rr) return false;
+      }
+      return true;
+    }
+    var best = null, bc = 1e9, xMin = 150 * S, xMax = v.w - 150 * S, yMax = v.h - 120 * S;
+    for (var oy = 0; oy <= 260 * S; oy += 20 * S) for (var ox = -120 * S; ox <= 260 * S; ox += 20 * S) {
+      var x = U.clamp(px + ox, xMin, xMax), y = Math.min(y0 + oy, yMax), cost = oy + Math.abs(ox) * (ox < 0 ? 1.6 : 0.8);
+      if (cost < bc && clear(x, y)) { bc = cost; best = [x, y]; }
+    }
+    if (!best) return null;
+    var sm = hud.srLbl, now = performance.now();
+    if (!sm || now - sm.at > 400) sm = hud.srLbl = { x: best[0], y: best[1], at: now };
+    var k2 = Math.min(1, (now - sm.at) / 1000 * 10);
+    sm.x += (best[0] - sm.x) * k2; sm.y += (best[1] - sm.y) * k2; sm.at = now;
+    sm.hw = hw; sm.hh = hh; sm.clear = clear(sm.x, sm.y);
+    return [sm.x, sm.y];
+  }
+  /** debug / QA: last placement of the super-rocket ride label ({x, y, hw, hh, clear: off the hull}) or null. */
+  UI.towLabelInfo = function () { var s = hud.srLbl; return s && performance.now() - s.at < 400 ? { x: s.x, y: s.y, hw: s.hw, hh: s.hh, clear: s.clear } : null; };
 
   function drawPrompts(ctx, v, w, L, t) {
     var p = w.player, S = L.S;
@@ -1351,10 +1439,12 @@
       bar(ctx, px - 90 * S, hy + 20 * S, 180 * S, 10 * S, p.heat, p.heat > 0.7 ? '#ff4d4d' : '#ff922b', 'rgba(10,22,50,0.7)');
     }
     if (p.holeRisk && (p.stomping || p.stamina >= CFG.FLAP_COST)) prompt('HOP!', '#ffa8a8', next(56 * S), 32); // hole below: SPACE hops (↓ still stomps)
-    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping) prompt('STOMP!', '#74c0fc', next(56 * S), 32);
+    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping) prompt(p.stompTired ? 'STOMP (TIRED)' : 'STOMP!', p.stompTired ? '#ffa94d' : '#74c0fc', next(56 * S), 32); // p.stompTired: game.js fatigue
     if (p.tow) {
-      var lbl = (p.tow.kind === 'ufo' ? 'UFO TOW ' : p.tow.kind === 'heli' ? 'CHOPPER RIDE ' : 'SLEIGH RIDE ') + Math.max(0, p.tow.t).toFixed(1) + 's';
-      text(ctx, lbl, px, next(30 * S), 17 * S, p.tow.kind === 'ufo' ? '#8ce99a' : p.tow.kind === 'heli' ? '#ffc078' : '#ffc9c9', 'center', 900);
+      var tI = towInfo(p.tow.kind), tLbl = tI.long + ' ' + Math.max(0, p.tow.t).toFixed(1) + 's';
+      var tPos = p.tow.kind === 'spaceRocket' && p.tow.obj ? rocketLabelPos(ctx, v, p.tow.obj, tLbl, px, Math.min(cy, maxY), S) : null;
+      if (tPos) text(ctx, tLbl, tPos[0], tPos[1], 17 * S, tI.light, 'center', 900);
+      else text(ctx, tLbl, px, next(30 * S), 17 * S, tI.light, 'center', 900);
     }
     if (hud.tutFlapUntil > 0 && w.runTime < hud.tutFlapUntil && w.stats.flaps === 0 && !p.frozen) {
       var a = U.clamp((hud.tutFlapUntil - w.runTime) / 0.4, 0, 1);
