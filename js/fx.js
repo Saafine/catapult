@@ -1939,19 +1939,6 @@
       queueFalked('sat');
     }
   });
-  E.on('chickadee', function (e) {
-    if (!e) return;
-    if (e.phase === 'spot') FX.popup("CHICKADEES! Calgary's official bird", e.x, e.y - 330, { color: '#ffffff', size: 26 });
-    else if (e.phase === 'hit') {
-      FX.hitstop(0.05);
-      FX.banner('CHICKADEE-DEE-DEE!', { color: '#f8f9fa', stroke: '#16181d', size: 62, dur: 1.3, style: 'drop', sub: 'flew into a flock: slowed down!' });
-      FX.shake(0.3); FX.kick(10, 4);
-      FX.burst('puff', e.x, e.y, { n: 18, speed: 420, color: '#adb5bd' });
-      FX.burst('puff', e.x, e.y, { n: 10, speed: 300, color: '#f8f9fa' });
-      FX.burst('snow', e.x, e.y, { n: 14, speed: 380 });
-      FX.popup('SLOWED!', e.x, e.y + 150, { color: '#ffc078', size: 28, dur: 1 });
-    }
-  });
   E.on('truck', function (e) {
     if (e && e.phase === 'honk') FX.popup('HONK HONK! Falkbuilt delivery!', e.x - 200, 420, { color: '#ffc078', size: 24 });
   });

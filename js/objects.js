@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite', 'chickadee'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -56,10 +56,6 @@
     // knockVy, a dizzy tumble (no flapping) and the satellite is knocked away. hitA/hitB: hit ellipse (along /
     // across its panels, incl. the dog). Passing within nearPad of it untouched = CLOSE CALL (+nearStamina).
     // warnT: s ahead a satellite on the dog's path gets a red warning ring.
-    // a small flock of black-capped chickadees (Calgary's official bird, 2022 city vote) in the low sky. Flying
-    // into it slows the dog: vx *= vxMul, a rising vy *= vyMul, a short tumble; the birds scatter unharmed.
-    // chance: per ground cell (2 km) after minKm; skyChance: per low sky band cell. hitR: dog-to-any-bird.
-    chick: { chance: 0.24, skyChance: 0.08, minKm: 1.5, minY: 450, maxY: 2200, hitR: 150, vxMul: 0.72, vyMul: 0.55, tumble: 0.35, spin: 5 },
     sat: { chance: 0.12, hitA: 215, hitB: 80,
            vxMul: 0.64, knockVy: -380, tumble: 0.8, spin: 8, cd: 1.2, nearPad: 170, nearStamina: 3, warnT: 1.6 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
@@ -130,8 +126,7 @@
     ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 },
     truck: { w: 1000, h: 800, vx: 520, phase: 'drive' },
     bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' },
-    satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 },
-    chickadee: { r: 230, w: 1100, h: 480, phase: 'fly', vx: -150, n: 4 }
+    satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -292,8 +287,6 @@
       var ringX = r.range(x0 + 300, x1 - 300), ringY = r.range(700, 1900);
       if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); var prize = r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings'; r.chance(0.5); O.spawn(w, prize, ringX, ringY); }
     }
-    var CK = T.chick;
-    if (km > CK.minKm && r.chance(CK.chance)) c.place('chickadee', CK.minY, CK.maxY, 200, { vx: -r.range(90, 220), n: r.int(3, 5) });
   }
 
   // Sky cell (band b >= 1): y in [b*BAND, (b+1)*BAND).
@@ -321,7 +314,6 @@
     if (km > 3 && r.chance(low ? 0.38 : 0.36)) c.place('storm', lo, hi, 330);
     if (km > 3 && r.chance(0.12)) c.place('storm', lo, hi, 330);
     if (km > 6 && r.chance(low ? 0.2 : 0.26)) c.place('wind', lo, hi, 700);
-    if (low && km > T.chick.minKm && r.chance(T.chick.skyChance)) c.place('chickadee', lo, Math.min(hi, 3400), 200, { vx: -r.range(90, 220), n: r.int(3, 5) });
   }
 
   // debug / QA: generate one cell directly (b = 0 -> ground cell)
@@ -724,46 +716,6 @@
     }
     return false;
   }
-  /* ------------------------------------------------------------ chickadees */
-  function chickBirds(o) {
-    if (o.birds) return o.birds;
-    var b = o.birds = [], n = o.n || 4;
-    for (var k = 0; k < n; k++) {
-      var h1 = ((o.seed * 31 + k * 97) % 1000) / 1000, h2 = ((o.seed * 17 + k * 61) % 1000) / 1000;
-      b.push({ dx: (k - (n - 1) / 2) * 210 + (h1 - 0.5) * 60, dy: (k % 2 ? 1 : -1) * 70 + (h2 - 0.5) * 120, ph: h1 * TAU, s: 0.85 + h2 * 0.3, svx: 0, svy: 0 });
-    }
-    return b;
-  }
-  function updateChickadee(w, p, o, dt, flying) {
-    var CK = T.chick, birds = chickBirds(o);
-    if (o.phase === 'scatter') {
-      for (var k = 0; k < birds.length; k++) { var bd = birds[k]; bd.dx += bd.svx * dt; bd.dy += bd.svy * dt; bd.svy += 200 * dt; }
-      o.x += o.vx * dt;
-      return o.t > 3;
-    }
-    o.x += o.vx * dt; o.y += Math.sin(o.t * 1.6 + o.seed) * 45 * dt;
-    if (flying && !w.flags.chickSpotted) {
-      var v = viewRect(w, 0);
-      if (v && o.x < v.r - 200 && o.x > v.l && o.y < v.t && o.y > v.b) { w.flags.chickSpotted = true; E.emit('chickadee', { phase: 'spot', x: o.x, y: o.y, obj: o }); }
-    }
-    if (!flying || p.crashed || p.tow || p.meteor || p.spirit || p.launch) return false;
-    var dx = p.x - o.x, dy = p.y - o.y, hitB = false;
-    for (var q = 0; q < birds.length && !hitB; q++) { var ex = dx - birds[q].dx, ey = dy - birds[q].dy; hitB = ex * ex + ey * ey < CK.hitR * CK.hitR; }
-    if (hitB) {
-      o.phase = 'scatter'; o.t = 0; o.hit = true; o.vx = 0;
-      for (var j = 0; j < birds.length; j++) {
-        var a = Math.atan2(birds[j].dy - dy * 0.2 + 1, birds[j].dx - dx * 0.2) + rnd(-0.5, 0.5), sp = rnd(600, 1000);
-        birds[j].svx = Math.cos(a) * sp + p.vx * 0.15; birds[j].svy = Math.sin(a) * sp + 200;
-      }
-      p.vx *= CK.vxMul; if (p.vy > 0) p.vy *= CK.vyMul;
-      p.tumble = Math.max(p.tumble || 0, CK.tumble); p.spin = (Math.random() < 0.5 ? -1 : 1) * CK.spin;
-      p.boost = null; p.slip = null; p.stomping = false;
-      w.stats.chickHits = (w.stats.chickHits || 0) + 1;
-      E.emit('chickadee', { phase: 'hit', x: p.x, y: p.y, obj: o });
-    }
-    return false;
-  }
-
   /* ------------------------------------------------------------ update */
   O.update = function (dt, w) {
     if (!w.objects) O.reset(w);
@@ -946,9 +898,6 @@
           break;
         case 'satellite':
           if (updateSatellite(w, p, o, dt, flying)) { list.splice(i, 1); continue; }
-          break;
-        case 'chickadee':
-          if (updateChickadee(w, p, o, dt, flying)) { list.splice(i, 1); continue; }
           break;
         case 'storm': {
           o.x += Math.sin(o.t * 0.4 + o.seed) * 20 * dt;
@@ -1293,7 +1242,6 @@
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
       case 'satellite': return [x - 270, x + 270, y - 270, y + 270];
-      case 'chickadee': return [x - 620, x + 620, y - 300, y + 300];
       case 'truck': return [x - 620, x + 340, -130, 300];
       case 'bear': return [x - 180, x + 180, -10, 400];
       case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
@@ -1617,46 +1565,6 @@
       c.fillStyle = '#5c677d'; c.beginPath(); c.ellipse(0, 12, 120, 18, 0, 0, Math.PI); c.fill();
       c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 3; c.beginPath(); c.ellipse(0, -6, 140, 22, 0, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
     });
-  }
-
-  /* ------------------------------------------------------------ chickadee art */
-  // black-capped chickadee, local y-down, facing +x (dir -1 mirrors). flap -1..1 drives the near wing.
-  function drawChickadee(c, flap, dir) {
-    c.save(); c.scale(dir, 1);
-    c.lineJoin = 'round';
-    // dark cartoon outline (a slightly bigger silhouette behind) so grey/white birds read against snow and sky
-    c.fillStyle = '#1b1f27';
-    c.beginPath(); c.moveTo(-12, -7); c.lineTo(-52, -13); c.lineTo(-54, 3); c.lineTo(-14, 9); c.closePath(); c.fill();
-    c.beginPath(); c.ellipse(0, 0, 28, 19, 0, 0, TAU); c.fill();
-    c.beginPath(); c.arc(18, -9, 16, 0, TAU); c.fill();
-    c.beginPath(); c.moveTo(30, -12.5); c.lineTo(42, -7.5); c.lineTo(30, -2.5); c.closePath(); c.fill();
-    c.save(); c.translate(-2, -6); c.rotate(-0.2 - flap * 1.1); c.beginPath(); c.ellipse(-12, -6, 14, 27, -1.1, 0, TAU); c.fill(); c.restore();
-    // tail
-    c.fillStyle = '#5f6b78'; c.beginPath(); c.moveTo(-14, -4); c.lineTo(-48, -10); c.lineTo(-50, 0); c.lineTo(-16, 6); c.closePath(); c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-18, 2); c.lineTo(-48, -2); c.stroke();
-    // far wing (behind, darker)
-    c.save(); c.translate(-2, -6); c.rotate(-0.4 - flap * 0.9);
-    c.fillStyle = '#4b5563'; c.beginPath(); c.ellipse(-10, -12, 9, 22, -0.5, 0, TAU); c.fill(); c.restore();
-    // body: grey back, buff flanks, white belly
-    c.fillStyle = '#f4f1ea'; c.beginPath(); c.ellipse(0, 0, 25, 16, 0, 0, TAU); c.fill();
-    c.fillStyle = '#e7c9a0'; c.beginPath(); c.ellipse(-6, 6, 17, 8, 0.1, 0, TAU); c.fill();
-    c.fillStyle = '#8a96a3'; c.beginPath(); c.ellipse(-4, -7, 22, 9, -0.05, 0, TAU); c.fill();
-    // head: white cheek, black cap and bib
-    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(18, -9, 13, 0, TAU); c.fill();
-    c.fillStyle = '#16181d'; c.beginPath(); c.arc(18, -10, 13.6, Math.PI * 1.02, Math.PI * 1.98); c.closePath(); c.fill();
-    c.fillRect(6, -14, 25, 4);
-    c.beginPath(); c.ellipse(24, 1, 7, 7, 0, 0, TAU); c.fill();
-    c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(19, -5, 8, 5, 0, 0, TAU); c.fill();
-    // eye + beak
-    c.fillStyle = '#000'; c.beginPath(); c.arc(25, -10, 2.6, 0, TAU); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(25.8, -10.8, 0.9, 0, TAU); c.fill();
-    c.fillStyle = '#2b2f36'; c.beginPath(); c.moveTo(30, -10); c.lineTo(39, -7.5); c.lineTo(30, -5); c.closePath(); c.fill();
-    // near wing (front), flapping from the shoulder
-    c.save(); c.translate(-2, -6); c.rotate(-0.2 - flap * 1.1);
-    c.fillStyle = '#6b7684'; c.beginPath(); c.ellipse(-12, -6, 11, 24, -1.1, 0, TAU); c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(-4, -2); c.lineTo(-30, -10); c.moveTo(-6, 3); c.lineTo(-28, -2); c.stroke();
-    c.restore();
-    c.restore();
   }
 
   /* ------------------------------------------------------------ satellites */
@@ -2345,20 +2253,6 @@
   };
 
   var DRAW_BACK = {
-    chickadee: function (ctx, v, o) {
-      var P = lerpPos(o, v), birds = chickBirds(o), dir = o.phase === 'scatter' ? 1 : (o.vx < 0 ? -1 : 1);
-      var K = 2.5; // birds read at the dog's scale (a real chickadee would be a speck)
-      at(ctx, v, P[0], P[1], K);
-      if (o.phase === 'scatter') ctx.globalAlpha = Math.max(0, 1 - o.t / 3);
-      for (var k = 0; k < birds.length; k++) {
-        var b = birds[k], d = o.phase === 'scatter' ? (b.svx < 0 ? -1 : 1) : dir;
-        ctx.save(); ctx.translate(b.dx / K, -b.dy / K); ctx.scale(b.s, b.s);
-        if (o.phase === 'scatter') ctx.rotate(Math.sin(o.t * 9 + b.ph) * 0.35);
-        drawChickadee(ctx, Math.sin(v.t * 26 + b.ph), d);
-        ctx.restore();
-      }
-      ctx.globalAlpha = 1;
-    },
     satellite: function (ctx, v, o) {
       var P = lerpPos(o, v);
       at(ctx, v, P[0], P[1]);

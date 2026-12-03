@@ -797,33 +797,6 @@ const SCENARIOS = {
       await snap(page, 'wildlife-' + k);
       await page.evaluate(() => DL.debug.setTimeScale(1));
     }
-    // chickadees: fly into a flock = slowed + short tumble, birds scatter; spawned in the low sky only
-    const r = await page.evaluate(() => {
-      const D = DL.debug, G = DL.Game, C = DL.CFG, ev = [], out = {};
-      const h = (e) => ev.push(e.phase); DL.events.on('chickadee', h);
-      D.startRun({ dog: 'maple', seed: 9, power: 0.86, jumpQuality: 'good' }); D.fastForward(15, () => G.state === 'flight');
-      const fly = (s) => { for (let i = 0; i < s * 120 && G.state === 'flight'; i++) G.step(C.STEP); };
-      D.clearObjects(); D.teleport({ x: 30000, y: 1500, vx: 1800, vy: 0 }); D.setPlayer({ boost: null, slip: null, tumble: 0 });
-      const p = G.world.player, g = C.GRAVITY * G.gravityScale(p.y) * G.world.dog.stats.weight, t = 600 / p.vx;
-      D.spawn('chickadee', p.x + 600, p.y - 0.5 * g * t * t, { vx: 0, n: 4 });
-      const vx0 = p.vx; fly(0.5);
-      out.hit = { ev: ev.join(' '), vx0: Math.round(vx0), vx: Math.round(p.vx), hits: G.world.stats.chickHits, scatter: G.world.objects.some((o) => o.type === 'chickadee' && o.phase === 'scatter') };
-      // generation
-      const w = G.world; D.clearObjects(true); w.noSpawn = false;
-      for (let i = 2; i < 102; i++) { DL.Objects._genCell(w, i, 0); for (let bb = 1; bb < 6; bb++) DL.Objects._genCell(w, i, bb); }
-      const ck = w.objects.filter((o) => o.type === 'chickadee');
-      out.gen = { n: ck.length, maxY: Math.round(Math.max(...ck.map((o) => o.y))) };
-      DL.events.off('chickadee', h);
-      return out;
-    });
-    console.log('   chickadees:', JSON.stringify(r));
-    check(/hit/.test(r.hit.ev) && r.hit.hits === 1 && r.hit.scatter && r.hit.vx < r.hit.vx0 * 0.8, 'flying into a chickadee flock slows the dog and scatters the birds (' + JSON.stringify(r.hit) + ')');
-    check(r.gen.n >= 15 && r.gen.n <= 80 && r.gen.maxY < 3600, 'chickadee flocks spawn in the low sky (' + JSON.stringify(r.gen) + ')');
-    // screenshot: a flock just ahead of the dog
-    await page.evaluate(() => { const D = DL.debug; D.startRun({ dog: 'maple', seed: 5, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => DL.Game.state === 'flight'); D.teleport({ x: 20000, y: 1400, vx: 900, vy: 200 }); D.clearObjects(); D.spawn('chickadee', 20000 + 450, 1500, { vx: -150, n: 5 }); D.fastForward(0.1, () => false); D.setTimeScale(0.0001); });
-    await sleep(250);
-    await snap(page, 'chickadees');
-    await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
   async sats(page) {
