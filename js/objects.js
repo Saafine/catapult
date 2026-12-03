@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -45,6 +45,10 @@
     chinook: { lift: 5200, maxVy: 2300, coldMelt: 2.5 },
     // easter egg: the ghost of an angel dog above the clouds (rolled once per run when the dog first climbs past
     // minY; `chance` of those runs). Touch = a heavenly push: spirit {t, ax, ay} + angel wings + full stamina.
+    // rare Falkbuilt delivery truck on the highway, loaded with cladding panels + long horizontals sticking out the back
+    truck: { chance: 0.22, km: [3, 60], maxY: 1900, vx: 400 },
+    // rare Alberta grizzly (in a Stampede hat) on the snow: land on it and it kicks you toward space
+    bear: { chance: 0.22, km: [8, 70], maxY: 1700, kickVy: 2200, kickVx: 350, launch: { t: 9, ax: 200, above: 2200 } },   // launch aims the climb at SPACE_Y + above
     ghostDog: { chance: 0.15, minY: 4300, maxY: 9000, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
@@ -86,7 +90,7 @@
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
-    w.srocket = null; w.ufoRoll = null; w.ghost = null;
+    w.srocket = null; w.ufoRoll = null; w.ghost = null; w.truckZ = null; w.bearZ = null;
     w.dirtPiles = [];
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
@@ -113,7 +117,9 @@
     ufo: { r: 150 },
     helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 },
     spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 },
-    ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 }
+    ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 },
+    truck: { w: 1000, h: 800, vx: 520, phase: 'drive' },
+    bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -437,6 +443,43 @@
     E.emit('ghostDog', { phase: 'spot', x: o.x, y: o.y, obj: o });
     return o;
   }
+  /* ------------------------------------------------------------ rare ground visitors: delivery truck, Alberta bear */
+  // once per run each: rolled from the seed, placed at a random km in their window, spawned just beyond the right
+  // screen edge while the dog is low enough to see the road / snow, never on top of a hole, trampoline or reindeer
+  function groundClear(w, x, half) {
+    var l = w.objects || [];
+    for (var i = 0; i < l.length; i++) {
+      var o = l[i];
+      if ((o.type === 'hole' || o.type === 'crater' || o.type === 'trampoline' || o.type === 'reindeer' || o.type === 'bear') && o.y < 200 && Math.abs(o.x - x) < half + (o.w || 200) / 2) return false;
+    }
+    return true;
+  }
+  function visitorZone(w, key, salt, cfg) {
+    var z = w[key];
+    if (!z) { var r0 = cellRng(w, 916 + salt, 98 + salt); z = w[key] = { armed: r0.chance(cfg.chance), x: U.fromKm(r0.range(cfg.km[0], cfg.km[1])), done: false }; }
+    return z;
+  }
+  function truckDirector(w, p, flying) {
+    var TR = T.truck, z = visitorZone(w, 'truckZ', 0, TR);
+    if (!z.armed || z.done || !flying || p.x < z.x || p.y > TR.maxY || p.crashed) return;
+    if (U.toKm(p.x) > TR.km[1] + 20) { z.done = true; return; }
+    var view = viewRect(w, 0);
+    z.done = true;
+    z.obj = O.spawn(w, 'truck', Math.max(view ? view.r + 700 : p.x + 2600, p.x + 1800), -110, { vx: TR.vx });
+    E.emit('truck', { phase: 'spot', x: z.obj.x, y: 0, obj: z.obj });
+  }
+  function bearDirector(w, p, flying) {
+    var B = T.bear, z = visitorZone(w, 'bearZ', 1, B);
+    if (!z.armed || z.done || !flying || p.x < z.x || p.y > B.maxY || p.crashed || p.tow || p.meteor) return;
+    if (U.toKm(p.x) > B.km[1] + 20) { z.done = true; return; }
+    var view = viewRect(w, 0), x = Math.max(view ? view.r + 380 : p.x + 2300, p.x + 1500);
+    for (var k = 0; k < 8 && !groundClear(w, x, 260); k++) x += 450;
+    if (!groundClear(w, x, 260)) return; // try again next frame
+    z.done = true;
+    z.obj = O.spawn(w, 'bear', x, 0);
+  }
+  O.spawnTruck = function (w) { w = w || DL.Game.world; var p = w.player, view = viewRect(w, 0); return O.spawn(w, 'truck', Math.max(view ? view.r + 700 : p.x + 2600, p.x + 1800), -110, { vx: T.truck.vx }); };
+  O.spawnBear = function (w, x) { w = w || DL.Game.world; return O.spawn(w, 'bear', x != null ? x : w.player.x + 1200, 0); };
   O.spawnGhostDog = function (w) { w = w || DL.Game.world; (w.ghost || (w.ghost = {})).done = true; return spawnGhostAhead(w, w.player); };
   function spaceRocketDirector(w, p, flying) {
     var R = T.spaceRocket, sz = w.srocket || (w.srocket = { roll: null, done: false, obj: null });
@@ -624,6 +667,8 @@
     }
     spaceRocketDirector(w, p, flying);
     ghostDogDirector(w, p, flying);
+    truckDirector(w, p, flying);
+    bearDirector(w, p, flying);
 
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
@@ -865,6 +910,31 @@
           }
           break;
         }
+        case 'truck': {
+          o.x += o.vx * dt;
+          if (o.x > p.x + AHEAD * 1.5) { list.splice(i, 1); break; } // a slow dog never caught up: drive off
+          var tv = !o.honked && flying ? viewRect(w, 0) : null; // honk once the whole cab is on screen
+          if (tv && o.x + 360 < tv.r - 80) { o.honked = true; E.emit('truck', { phase: 'honk', x: o.x, y: 0, obj: o }); }
+          if (Math.random() < dt * 10) part('dust', o.x - 520 + rnd(-20, 20), -100, -o.vx * 0.2, rnd(20, 60), 0.8, rnd(18, 30), '235,240,248', { drag: 1.5 });
+          break;
+        }
+        case 'bear': {
+          var BR = T.bear;
+          if (o.phase === 'kick') { if (o.t > 1.4) o.phase = 'done'; }
+          else if (!o.used) o.phase = flying && o.x - p.x < 1100 && p.x < o.x + 200 && p.y < 1300 ? 'ready' : 'idle';
+          // land on it (coming down onto it, or sliding into it) = KICKED toward space
+          if (!o.used && flying && !p.meteor && !p.tow && p.x > o.x - 170 && p.x < o.x + 140 && p.y < 360 && p.vy < 80) {
+            o.used = true; o.phase = 'kick'; o.t = 0;
+            p.vy = Math.max(p.vy, 0) + BR.kickVy; p.vx += BR.kickVx;
+            p.launch = { t: BR.launch.t, ax: BR.launch.ax, ty: CFG.SPACE_Y + BR.launch.above };
+            p.onGround = false; p.stomping = false; p.fallT = 0;
+            if (p.frozen > 0) DL.Game.thaw(false);
+            for (var bk = 0; bk < 18; bk++) part('dust', o.x + rnd(-120, 120), rnd(5, 40), rnd(-200, 200), rnd(80, 300), rnd(0.7, 1.2), rnd(30, 60), '240,244,250', { drag: 1.4 });
+            if (DL.FX) DL.FX.shake(0.5);
+            E.emit('bearKick', { x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
         case 'ghostDog': {
           var GD = T.ghostDog;
           if (o.phase === 'drift') {
@@ -1098,6 +1168,8 @@
       case 'hole': return [x - o.w / 2 * 1.55 - 100, x + o.w / 2 * 1.55 + 20, -80, 240];
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
+      case 'truck': return [x - 620, x + 340, -130, 300];
+      case 'bear': return [x - 180, x + 180, -10, 400];
       case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
       case 'sleigh': return [x - 150, x + 620, y - 100, y + 190];
       case 'storm': k = o.r / 250; return [x - 340 * k, x + 340 * k, y - 320 * k, y + 230 * k];
@@ -1732,7 +1804,7 @@
     var list = w.objects, S = 2600;
     for (var i = 0; i < list.length; i++) {
       var o = list[i], ty = o.type;
-      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter' && ty !== 'ufo' && ty !== 'spaceRocket' && !(ty === 'ghostDog' && o.phase === 'drift')) continue;
+      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter' && ty !== 'ufo' && ty !== 'spaceRocket' && !(ty === 'ghostDog' && o.phase === 'drift') && !(ty === 'bear' && !o.used)) continue;
       if (ty === 'helicopter' && o.phase !== 'fly') continue;
       if (ty === 'ufo' && o.phase !== 'approach') continue;
       if (ty === 'spaceRocket' && o.phase !== 'cruise') continue;
@@ -1749,7 +1821,7 @@
       var st = U.clamp(v.sy(yt), 0, v.h - 70), sb = U.clamp(v.sy(yb), 70, v.h);
       if (sb - st < 70) { var mid = (st + sb) / 2; st = mid - 35; sb = mid + 35; }
       var a = d >= 0 ? 0.95 * (1 - d / S) + 0.05 : 1 - U.smoothstep(hold * 0.35, hold, inPx), wdt = 120;
-      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : ty === 'ghostDog' ? '230,240,255' : '255,212,60';
+      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : ty === 'ghostDog' ? '230,240,255' : ty === 'bear' ? '200,120,60' : '255,212,60';
       var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
       g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
       ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
@@ -2038,6 +2110,39 @@
   };
 
   var DRAW_BACK = {
+    truck: function (ctx, v, o) {
+      // Falkbuilt flatbed on the Trans-Canada: orange cab facing east, a load of white cladding panels and long
+      // aluminium horizontals strapped down, the horizontals sticking out past the tail with a red safety flag
+      var P = lerpPos(o, v);
+      at(ctx, v, P[0], P[1]);
+      blit(ctx, truckSprite());
+      var wr = v.t * o.vx / 26;
+      for (var k = 0; k < 4; k++) {
+        var wx = [-420, -330, -60, 210][k];
+        ctx.save(); ctx.translate(wx, -26); ctx.rotate(wr);
+        ctx.fillStyle = '#212529'; ctx.beginPath(); ctx.arc(0, 0, 30, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#adb5bd'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#495057'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-11, 0); ctx.lineTo(11, 0); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.stroke();
+        ctx.restore();
+      }
+      // flapping flag on the overhanging horizontals
+      var fl = Math.sin(v.t * 14) * 6;
+      ctx.fillStyle = '#e03131'; ctx.beginPath(); ctx.moveTo(-612, -150); ctx.lineTo(-650, -148 + fl); ctx.lineTo(-646, -118 + fl * 0.6); ctx.lineTo(-612, -122); ctx.closePath(); ctx.fill();
+    },
+    bear: function (ctx, v, o) {
+      at(ctx, v, o.x, 0);
+      var kick = o.phase === 'kick' ? Math.min(1, o.t / 0.18) * Math.max(0, 1 - Math.max(0, o.t - 0.5) / 0.7) : 0;
+      drawBear(ctx, v.t + (o.seed || 0), { kick: kick, ready: o.phase === 'ready' });
+      if (o.phase === 'ready') {
+        // "land here" marker bobbing above the bear
+        var by = -470 + Math.sin(v.t * 6) * 14;
+        ctx.fillStyle = 'rgba(255,212,59,' + (0.75 + 0.25 * Math.sin(v.t * 10)) + ')'; ctx.strokeStyle = '#5c3b14'; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(-34, by - 40); ctx.lineTo(34, by - 40); ctx.lineTo(34, by); ctx.lineTo(58, by); ctx.lineTo(0, by + 50); ctx.lineTo(-58, by); ctx.lineTo(-34, by); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(60,30,5,0.85)'; ctx.strokeText('LAND ON THE BEAR!', 0, by - 70);
+        ctx.fillStyle = '#ffe8a3'; ctx.fillText('LAND ON THE BEAR!', 0, by - 70);
+      }
+    },
     spaceRocket: function (ctx, v, o) {
       var P = o.phase === 'ride' ? [v.player.x + (o.offX || 0), v.player.y + (o.offY || 0)] : lerpPos(o, v);
       at(ctx, v, P[0], P[1], T.spaceRocket.len / 1080);
@@ -2542,6 +2647,118 @@
       ctx.beginPath(); ctx.ellipse(cx - rw * 0.12, cy - rh * 0.85, rw * 0.28, rh * 0.12, -0.1, 0, TAU); ctx.fill();
       ctx.restore();
     }
+  }
+
+  /* ------------------------------------------------------------ Falkbuilt delivery truck */
+  function truckSprite() {
+    return sprite('truck', 1360, 520, 700, 470, function (c) {
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      var ink = '#212529';
+      // shadow
+      c.fillStyle = 'rgba(30,40,60,0.22)'; c.beginPath(); c.ellipse(-90, 4, 560, 16, 0, 0, TAU); c.fill();
+      // chassis + flatbed deck
+      c.fillStyle = '#343a40'; rr(c, -500, -64, 640, 20, 4); c.fill();
+      c.fillStyle = '#868e96'; rr(c, -520, -86, 640, 24, 4); c.fill(); c.strokeStyle = ink; c.lineWidth = 3; c.stroke();
+      // load: stacked white cladding panels (thin layers) ...
+      for (var k = 0; k < 6; k++) {
+        c.fillStyle = k % 2 ? '#f1f3f5' : '#e9ecef'; rr(c, -500, -112 - k * 22, 560, 22, 3); c.fill();
+        c.strokeStyle = 'rgba(73,80,87,0.6)'; c.lineWidth = 2; c.stroke();
+      }
+      // ...a few wood-grain cladding panels on top
+      for (k = 0; k < 2; k++) {
+        var wg = c.createLinearGradient(0, -246 - k * 22, 0, -224 - k * 22);
+        wg.addColorStop(0, '#d9a066'); wg.addColorStop(1, '#b5793f');
+        c.fillStyle = wg; rr(c, -490, -246 - k * 22, 540, 22, 3); c.fill(); c.strokeStyle = 'rgba(90,50,20,0.6)'; c.stroke();
+        c.strokeStyle = 'rgba(120,70,30,0.35)'; c.lineWidth = 1.5;
+        for (var g2 = -470; g2 < 40; g2 += 60) { c.beginPath(); c.moveTo(g2, -240 - k * 22); c.quadraticCurveTo(g2 + 25, -236 - k * 22, g2 + 50, -240 - k * 22); c.stroke(); }
+      }
+      // long aluminium horizontals, sticking out well past the tail of the deck
+      for (k = 0; k < 4; k++) {
+        var hy = -150 + k * 10 - (k > 1 ? 120 : 0);
+        var hg = c.createLinearGradient(0, hy - 6, 0, hy + 6);
+        hg.addColorStop(0, '#f8f9fa'); hg.addColorStop(0.5, '#adb5bd'); hg.addColorStop(1, '#6c757d');
+        c.fillStyle = hg; rr(c, -612, hy - 6, 650, 12, 3); c.fill(); c.strokeStyle = 'rgba(33,37,41,0.7)'; c.lineWidth = 1.5; c.stroke();
+      }
+      // flag pole on the horizontals' ends
+      c.strokeStyle = '#495057'; c.lineWidth = 3; c.beginPath(); c.moveTo(-612, -114); c.lineTo(-612, -154); c.stroke();
+      // orange ratchet straps over the load
+      c.strokeStyle = '#ff922b'; c.lineWidth = 6;
+      [-380, -160, 20].forEach(function (sx) { c.beginPath(); c.moveTo(sx, -88); c.lineTo(sx + 6, -270); c.stroke(); });
+      // cab (facing east / +x)
+      var cg = c.createLinearGradient(140, -300, 320, -60);
+      cg.addColorStop(0, '#ff9a3c'); cg.addColorStop(1, '#e8590c');
+      c.fillStyle = cg; c.strokeStyle = ink; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(140, -60); c.lineTo(140, -290); c.quadraticCurveTo(140, -306, 158, -306); c.lineTo(250, -306);
+      c.quadraticCurveTo(282, -306, 292, -270); c.lineTo(312, -180); c.lineTo(336, -170); c.lineTo(340, -60); c.closePath(); c.fill(); c.stroke();
+      // windscreen + side window
+      c.fillStyle = '#a5d8ff'; c.beginPath(); c.moveTo(262, -290); c.lineTo(280, -292); c.lineTo(302, -196); c.lineTo(262, -196); c.closePath(); c.fill(); c.strokeStyle = ink; c.lineWidth = 3; c.stroke();
+      c.fillStyle = '#d0ebff'; rr(c, 168, -284, 80, 70, 8); c.fill(); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.6)'; c.beginPath(); c.moveTo(176, -278); c.lineTo(200, -278); c.lineTo(180, -230); c.closePath(); c.fill();
+      // Falkbuilt door logo + grille, bumper, lights, exhaust stack
+      c.fillStyle = '#ffffff'; rr(c, 160, -196, 128, 34, 6); c.fill();
+      c.fillStyle = '#e8590c'; c.font = '900 22px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FALKBUILT', 224, -178);
+      c.fillStyle = '#495057'; rr(c, 316, -162, 26, 90, 4); c.fill();
+      c.fillStyle = '#ced4da'; rr(c, 300, -70, 52, 16, 4); c.fill(); c.strokeStyle = ink; c.lineWidth = 2.5; c.stroke();
+      c.fillStyle = '#fff3bf'; c.beginPath(); c.arc(334, -150, 9, 0, TAU); c.fill();
+      c.fillStyle = '#adb5bd'; rr(c, 126, -352, 12, 160, 4); c.fill(); c.strokeStyle = ink; c.lineWidth = 2; c.stroke();
+      // FALKBUILT lettering on the side of the load + "WIDE LOAD"-style sign on the tail
+      c.fillStyle = '#e8590c'; c.font = '900 40px system-ui, sans-serif'; c.fillText('FALKBUILT', -220, -170);
+      c.fillStyle = '#ffd43b'; rr(c, -506, -60, 120, 28, 4); c.fill(); c.strokeStyle = ink; c.lineWidth = 2; c.stroke();
+      c.fillStyle = ink; c.font = '900 16px system-ui, sans-serif'; c.fillText('LONG LOAD', -446, -46);
+    }, 0.6);
+  }
+
+  /* ------------------------------------------------------------ Alberta grizzly */
+  // standing upright, origin at its feet (y down). o.kick 0..1 swings both front paws + a hind leg up.
+  function drawBear(c, t, o) {
+    var kick = o.kick || 0, rdy = o.ready && !kick ? Math.sin(t * 8) * 4 : 0;
+    var fur = '#8b5a2b', dark = '#5e3a1a', light = '#c08a55', ink = '#2b1a0c';
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.fillStyle = 'rgba(40,60,90,0.2)'; c.beginPath(); c.ellipse(0, 0, 130, 14, 0, 0, TAU); c.fill();
+    c.save(); c.translate(0, rdy * 0.5);
+    // hind legs (the right one kicks up)
+    c.fillStyle = dark;
+    c.save(); c.translate(-46, -92); rr(c, -26, 0, 52, 92, 22); c.fill(); c.restore();
+    c.save(); c.translate(46, -92); c.rotate(-kick * 1.25); rr(c, -26, 0, 52, 92, 22); c.fill();
+    c.fillStyle = '#3b2412'; c.beginPath(); c.ellipse(0, 88, 30, 13, 0, 0, TAU); c.fill(); c.restore();
+    c.fillStyle = '#3b2412'; c.beginPath(); c.ellipse(-46, -6, 30, 13, 0, 0, TAU); c.fill();
+    // body with the grizzly shoulder hump
+    var bg = c.createLinearGradient(-90, 0, 90, 0);
+    bg.addColorStop(0, dark); bg.addColorStop(0.45, fur); bg.addColorStop(1, dark);
+    c.fillStyle = bg; c.strokeStyle = ink; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-86, -90); c.bezierCurveTo(-110, -200, -80, -300, -20, -318); c.bezierCurveTo(30, -334, 92, -300, 96, -220); c.bezierCurveTo(100, -150, 92, -100, 80, -86); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = light; c.beginPath(); c.ellipse(4, -170, 52, 74, 0, 0, TAU); c.fill();
+    // front paws (up high while kicking/swatting)
+    for (var sd = -1; sd <= 1; sd += 2) {
+      c.save(); c.translate(sd * 70, -270); c.rotate(sd * (0.35 - kick * 1.9) + (o.ready && !kick ? sd * Math.sin(t * 8) * 0.12 : 0));
+      c.fillStyle = fur; rr(c, -22, 0, 44, 120, 20); c.fill(); c.strokeStyle = ink; c.lineWidth = 3; c.stroke();
+      c.fillStyle = '#3b2412'; c.beginPath(); c.ellipse(0, 118, 26, 18, 0, 0, TAU); c.fill();
+      c.strokeStyle = '#f8f0e3'; c.lineWidth = 3; for (var cl = -1; cl <= 1; cl++) { c.beginPath(); c.moveTo(cl * 9, 130); c.lineTo(cl * 11, 142); c.stroke(); }
+      c.restore();
+    }
+    // red Stampede neckerchief
+    c.fillStyle = '#e03131'; c.beginPath(); c.moveTo(-50, -300); c.quadraticCurveTo(10, -282, 66, -300); c.lineTo(8, -250); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.8)'; for (var dd = 0; dd < 5; dd++) { c.beginPath(); c.arc(-30 + dd * 18, -292 + (dd % 2) * 6, 3, 0, TAU); c.fill(); }
+    // head
+    c.save(); c.translate(6, -350);
+    c.fillStyle = fur; c.strokeStyle = ink; c.lineWidth = 4;
+    c.beginPath(); c.arc(-48, -40, 22, 0, TAU); c.fill(); c.stroke(); c.beginPath(); c.arc(48, -40, 22, 0, TAU); c.fill(); c.stroke();
+    c.fillStyle = '#d9a066'; c.beginPath(); c.arc(-48, -40, 11, 0, TAU); c.fill(); c.beginPath(); c.arc(48, -40, 11, 0, TAU); c.fill();
+    c.fillStyle = fur; c.beginPath(); c.ellipse(0, 0, 66, 58, 0, 0, TAU); c.fill(); c.stroke();
+    c.fillStyle = light; c.beginPath(); c.ellipse(10, 20, 34, 26, 0, 0, TAU); c.fill();
+    c.fillStyle = ink; c.beginPath(); c.ellipse(14, 8, 13, 9, 0, 0, TAU); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(-22, -10, 9, 0, TAU); c.fill(); c.beginPath(); c.arc(34, -12, 9, 0, TAU); c.fill();
+    c.fillStyle = ink; c.beginPath(); c.arc(-20 + (kick ? 0 : 2), -9, 5, 0, TAU); c.fill(); c.beginPath(); c.arc(36, -11, 5, 0, TAU); c.fill();
+    c.strokeStyle = ink; c.lineWidth = 3;
+    if (kick) { c.fillStyle = '#6b1f1f'; c.beginPath(); c.ellipse(12, 34, 14, 10, 0, 0, TAU); c.fill(); }
+    else { c.beginPath(); c.moveTo(0, 32); c.quadraticCurveTo(12, 40, 24, 32); c.stroke(); }
+    // white Calgary Stampede cowboy hat
+    c.fillStyle = '#f8f9fa'; c.strokeStyle = '#868e96'; c.lineWidth = 3;
+    c.beginPath(); c.ellipse(0, -50, 86, 16, -0.05, 0, TAU); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(-44, -54); c.quadraticCurveTo(-48, -112, -8, -104); c.quadraticCurveTo(4, -96, 14, -104); c.quadraticCurveTo(50, -112, 44, -54); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#c92a2a'; c.fillRect(-44, -66, 88, 10);
+    c.restore();
+    c.restore();
   }
 
   var ghostB = null;

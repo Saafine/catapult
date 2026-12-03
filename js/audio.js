@@ -489,6 +489,20 @@
       for (var i = 0; i < 16; i++) bell(R(2200, 6500), R(0.12, 0.4), R(0.03, 0.07), t + R(0, 0.45), { ratio: 2.76, index: R(1, 2.5), rev: 0.3, pan: R(-0.7, 0.7) });
     },
     updraft: function () { var t = ctx.currentTime; whoosh(1.4, 0.32, 180, 1100, t, 0.8); tone('sine', 196, 392, 1.2, 0.05, t, { a: 0.3, rev: 0.5 }); tone('sine', 247, 494, 1.2, 0.04, t, { a: 0.3, rev: 0.5 }); },
+    truckHorn: function () {
+      var t = ctx.currentTime;
+      for (var h = 0; h < 2; h++) {
+        tone('sawtooth', 311, 305, 0.34, 0.05, t + h * 0.45, { a: 0.02, filter: 'lowpass', ff: 1800, rev: 0.25 });
+        tone('sawtooth', 392, 386, 0.34, 0.04, t + h * 0.45, { a: 0.02, filter: 'lowpass', ff: 1800, rev: 0.25 });
+      }
+    },
+    bearKick: function () {
+      var t = ctx.currentTime;
+      tone('sawtooth', 120, 60, 0.6, 0.12, t, { a: 0.01, filter: 'lowpass', ff: 700, rev: 0.3 });  // ROAR
+      noise(0.5, 0.25, 'bandpass', 500, 300, t, 1.5, { a: 0.02 });
+      thump(90, 0.5, t + 0.05);
+      whoosh(1.2, 0.35, 300, 2400, t + 0.1, 0.9);
+    },
     windIn: function () { var t = ctx.currentTime; noise(1.6, 0.3, 'bandpass', 700, 1500, t, 6, { a: 0.4, rev: 0.4 }); tone('sine', 520, 760, 1.4, 0.05, t, { a: 0.4, vib: 5, vibDepth: 20, rev: 0.5 }); },
     ufo: function () {
       var t = ctx.currentTime;
@@ -980,5 +994,7 @@
   on('runStart', function () { srocketRide = false; });
   on('state', function (e) { if (e && e.to !== 'flight') srocketRide = false; });
   on('shiver', function () { A.play('shiver'); });
+  on('truck', function (e) { if (e && e.phase === 'honk') A.play('truckHorn'); });
+  on('bearKick', function () { A.play('bearKick'); A.play('fanfareBig'); });
   on('ghostDog', function (e) { if (e && e.phase === 'bless') { A.play('wings'); A.play('fanfareBig'); } });
 })();

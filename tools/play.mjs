@@ -642,6 +642,31 @@ const SCENARIOS = {
     console.log('   ghost events:', (await page.evaluate(() => window.__gd)).join(' '));
   },
 
+  async visitors(page) {
+    // rare Falkbuilt delivery truck on the highway (cosmetic + honk) and the Alberta bear that kicks you to space
+    await page.evaluate(() => { window.__vz = []; ['truck', 'bearKick'].forEach((n) => DL.events.on(n, (e) => window.__vz.push(n + (e && e.phase ? ':' + e.phase : '')))); });
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 80000, y: 420, vx: 1100, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 100 }); DL.Objects.spawnTruck(); });
+    // hold the dog in a level glide until the truck has rolled into view and honked
+    await page.evaluate(() => new Promise((res) => { const t0 = performance.now(); (function f() { const p = DL.Game.world.player; DL.debug.teleport({ x: p.x, y: 420, vx: 1100, vy: 0 }); if (window.__vz.includes('truck:honk') && !f.done) { f.done = performance.now(); } if ((f.done && performance.now() - f.done > 600) || performance.now() - t0 > 9000) res(); else requestAnimationFrame(f); })(); }));
+    check(await page.evaluate(() => window.__vz.includes('truck:honk')), 'Falkbuilt truck rolls into view and honks');
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001)); await sleep(250);
+    await snap(page, 'truck');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    // bear: approach low, it gets ready; come down onto it -> BEAR KICK -> space
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 90000, y: 700, vx: 800, vy: -150 }); D.clearObjects(); D.setPlayer({ stamina: 0, slip: null, wings: 0 }); DL.Objects.spawnBear(DL.Game.world, 90900); });
+    await sleep(500);
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001)); await sleep(250);
+    await snap(page, 'bear-ready');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    await waitFor(page, () => window.__vz.includes('bearKick'), 6000);
+    await sleep(250);
+    await snap(page, 'bear-kick');
+    await waitFor(page, () => DL.Game.world.player.y >= DL.CFG.SPACE_Y, 15000);
+    const by = await page.evaluate(() => ({ y: DL.Game.world.player.y, space: DL.CFG.SPACE_Y }));
+    check(by.y >= by.space, 'bear kick reaches space (y=' + Math.round(by.y) + ')');
+    console.log('   visitor events:', (await page.evaluate(() => window.__vz)).join(' '));
+  },
+
   async music(page) {
     // background track: Ride of the Valkyries (2022, Philip Milman, CC BY 3.0) during a run only, synth tune on menus/results
     const A = () => page.evaluate(() => DL.Audio._state().bgm);
@@ -1075,7 +1100,7 @@ const SCENARIOS = {
   }
 };
 
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

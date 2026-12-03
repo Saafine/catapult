@@ -380,7 +380,7 @@
     p.mode = kind === 'kaboom' ? 'crater' : 'splat';
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
-    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null;
+    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
     E.emit('crash', { kind: kind, x: p.x, y: 0, vx: vx, vy: vy });
     endRun(kind);
@@ -481,6 +481,15 @@
     } else {
       var g = CFG.GRAVITY * gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
       if (!p.onGround) p.vy -= g * dt;
+      if (p.launch) {
+        // Alberta bear kick: steer the climb speed to exactly what reaches launch.ty (just into space) and let go
+        // there; aiming keeps it reliable for every dog (a fixed shove either stalled or coasted past ORBIT)
+        var need = Math.sqrt(2 * CFG.GRAVITY * 0.85 * dog.weight * Math.max(0, p.launch.ty - p.y));
+        p.vy = U.approach(p.vy, Math.max(need, 250), 5, dt);
+        p.vx += p.launch.ax * dt;
+        p.launch.t -= dt; p.fallT = 0;
+        if (p.y >= p.launch.ty - 60 || p.launch.t <= 0 || p.crashed) p.launch = null;
+      }
       if (p.spirit) {
         // ghost angel dog's blessing: an immense forward-and-up push that eases off over its duration
         var gk2 = U.clamp(p.spirit.t / 3, 0, 1);

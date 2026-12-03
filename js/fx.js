@@ -910,6 +910,11 @@
       n = rate('slip', 70, dt);
       for (i = 0; i < n; i++) part('streak', pl.x - sdx * R(20, 60) + R(-10, 10), pl.y - sdy * R(20, 60) + R(-34, 34), pl.vx * 0.25 - sdx * R(300, 700), pl.vy * 0.25 - sdy * R(300, 700), R(0.25, 0.45), R(2.5, 4.5), 1, { col: pick(['#ffd60a', '#fff3b0', '#ffffff']), add: true, drag: 2.5, len: 0.035 });
     }
+    // ---- bear kick: snow spray + speed streaks shooting upward
+    if (pl.launch && pl.launch.t > 0) {
+      n = rate('launch', 50, dt);
+      for (i = 0; i < n; i++) part('streak', pl.x + R(-40, 40), pl.y - R(30, 90), pl.vx * 0.3 + R(-60, 60), pl.vy * 0.2 - R(400, 800), R(0.25, 0.45), R(2.5, 4.5), 1, { col: pick(['#ffd8a8', '#ffffff', '#ffc078']), add: true, drag: 2.5, len: 0.035 });
+    }
     // ---- ghost angel dog blessing: a heavenly trail of glowing motes + feathers
     if (pl.spirit && pl.spirit.t > 0) {
       n = rate('spirit', 60, dt);
@@ -1869,6 +1874,17 @@
     if (!e) return;
     FX.burst('puff', e.x, e.y, { n: 10, speed: 260, color: '#b08a62' });
     FX.popup('DIRT DELIVERED!', e.x, e.y - 40, { color: '#d9a066', size: 26 });
+  });
+  E.on('bearKick', function (e) {
+    if (!e) return;
+    FX.banner('BEAR KICK!', { color: '#ffc078', stroke: '#3b1d06', size: 76, sub: 'next stop: SPACE!', style: 'slam', dur: 2.0, rays: true, rayColor: '#ffd8a8' });
+    FX.flash('#fff4e6', 0.35); FX.hitstop(0.08); FX.kick(0, -18);
+    FX.burst('puff', e.x, 40, { n: 16, speed: 520, color: '#f1f3f5' });
+    FX.burst('stars', e.x, e.y, { n: 14, speed: 700 });
+    FX.burst('ring', e.x, e.y, { size: 360, color: 'rgba(255,192,120,0.95)', flat: 1, lw: 14, add: true });
+  });
+  E.on('truck', function (e) {
+    if (e && e.phase === 'honk') FX.popup('HONK HONK! Falkbuilt delivery!', e.x - 200, 420, { color: '#ffc078', size: 24 });
   });
   E.on('ghostDog', function (e) {
     if (!e) return;

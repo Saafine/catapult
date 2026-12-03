@@ -1366,6 +1366,7 @@
     else add('boost', 'rocket', 0);
     add('wings', 'wings', p.wings, '#fff3bf', 'WINGS');
     add('spirit', 'wings', p.spirit ? p.spirit.t : 0, '#e7f0ff', 'ANGEL BOOST');
+    add('launch', 'alt', p.launch ? p.launch.t : 0, '#d9a066', 'BEAR KICK');
     if (p.tow) { var ti = towInfo(p.tow.kind); add('tow', ti.ic, p.tow.t, ti.col, ti.short); }
     else add('tow', 'sleigh', 0);
     add('updraft', 'updraft', p.updraft ? 1 : 0, '#ffc078', 'CHINOOK', true);
