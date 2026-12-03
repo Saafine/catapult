@@ -291,6 +291,7 @@
     info.appendChild(el('div', 'chip', '<span class="ico paw">' + SVG.paw + '</span><b>' + today + '</b>&nbsp;flight' + (today === 1 ? '' : 's') + ' today'));
     s.appendChild(info);
     s.appendChild(el('div', 'hint', touchMode ? 'Tap PLAY to start' : '<span class="kbd">SPACE</span> start &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> pause &middot; a Falkbuilt crew production'));
+    s.appendChild(el('div', 'credit', 'Music: <i>Ride of the Valkyries</i> (Wagner), performed under Philip Milman &middot; CC BY 3.0'));
 
     // a dog that loops across the sky
     var dc = el('canvas', 'title-dog');

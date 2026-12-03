@@ -396,3 +396,6 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+/* music attribution (CC BY 3.0) on the title screen */
+.title .credit { margin-top: 4px; font-size: 11px; color: #c4d3f0; opacity: 0.75; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.title .credit i { font-style: italic; }

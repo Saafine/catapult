@@ -32,10 +32,10 @@
   var voiceEnds = [], MAX_VOICES = 120, lastPlay = {};
   var loops = {}, forced = {};
   var MUSIC_VOL = 0.36;
-  // Background track during a run (gauge -> flight -> landing): Wagner's "Ride of the Valkyries", the 1921 Edison
-  // recording (public domain, see assets/music/CREDITS.md). Plain HTMLAudioElement so it also works from file://.
+  // Background track during a run (gauge -> flight -> landing): Wagner's "Ride of the Valkyries", a 2022 orchestral
+  // recording conducted by Philip Milman (CC BY 3.0, credited on the title screen; see assets/music/CREDITS.md). Plain HTMLAudioElement so it also works from file://.
   // The procedural festive tune keeps the menus and the results card; the two crossfade.
-  var BGM_SRC = 'assets/music/ride-of-the-valkyries-1921.ogg', BGM_VOL = 0.55;
+  var BGM_SRC = 'assets/music/valkyries-milman-2022.ogg', BGM_VOL = 0.42;
   var bgm = null, bgmVol = 0, bgmErr = false, bgmPlaying = false;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }

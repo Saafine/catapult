@@ -643,7 +643,7 @@ const SCENARIOS = {
   },
 
   async music(page) {
-    // background track: Ride of the Valkyries (1921, public domain) during a run only, synth tune on menus/results
+    // background track: Ride of the Valkyries (2022, Philip Milman, CC BY 3.0) during a run only, synth tune on menus/results
     const A = () => page.evaluate(() => DL.Audio._state().bgm);
     await page.keyboard.press('Space'); await sleep(600);
     let b = await A();
