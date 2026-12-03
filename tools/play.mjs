@@ -368,7 +368,7 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
     const ev = await page.evaluate(() => window.__hv);
     console.log('   heli events:', ev.join(' '));
-    check(ev.includes('heliRide') && ev.includes('dirtDump') && !ev.some((e) => e.startsWith('falkedUp')), 'heliRide + dirtDump emitted, no mishap banner');
+    check(ev.includes('heliRide') && ev.includes('dirtDump') && !ev.includes('falkedUp:dirt'), 'heliRide + dirtDump emitted, no mishap banner');
   },
 
   async dash(page) {

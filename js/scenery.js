@@ -1014,7 +1014,8 @@
     ];
     for (var d = 0; d < defs.length; d++) {
       var D = defs[d], L = layer(v, D.px, D.py, D.k, D.off);
-      if (L.Y(D.amp * 1.4) > v.h) continue;
+      // skip only when even the tallest hill (1.0 x amp) plus its tallest tree/house (~130 layer units) is below the screen
+      if (L.Y(D.amp + 150) > v.h + 2) continue;
       var step = 10, n = Math.ceil(v.w / step) + 1;
       var g = ctx.createLinearGradient(0, L.Y(D.amp), 0, L.base + 40 * L.sc);
       g.addColorStop(0, rgb(D.col)); g.addColorStop(1, rgb(D.sh));
@@ -1103,7 +1104,7 @@
     if (km < 95) return 'forest';
     return 'mountain';
   }
-  var PROP_SLOT = 430;
+  var PROP_SLOT = 430, GROUND_REACH = 560;
   function propAt(j) {
     var x = j * PROP_SLOT + hash(j, 501) * PROP_SLOT * 0.6;
     if (x < 750) return null;
@@ -1139,9 +1140,10 @@
   }
 
   Sc.drawGround = function (ctx, v) {
-    var gy = v.sy(0);
-    if (gy > v.h + 5) return;
-    var z = v.z;
+    var gy = v.sy(0), z = v.z;
+    // keep drawing while the ground line is below the screen but the tallest props (pines up to ~510 u with
+    // their size jitter, signposts 460 u) still reach into view; cutting at the ground line made them blink
+    if (gy - GROUND_REACH * z > v.h) return;
     // snow field
     var g = ctx.createLinearGradient(0, gy, 0, Math.max(gy + 1, v.h));
     g.addColorStop(0, '#fbfdff'); g.addColorStop(0.18, '#e4eef8'); g.addColorStop(1, '#c6d6ea');

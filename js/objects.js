@@ -1114,30 +1114,74 @@
   }
 
   /* ------------------------------------------------------------ rockets */
-  function rocketBody(c, x, col, len, wdt) {
-    // fins
-    c.fillStyle = '#3a86ff'; c.strokeStyle = 'rgba(0,0,0,0.3)'; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(x - wdt / 2, len * 0.22); c.lineTo(x - wdt * 1.25, len * 0.55); c.lineTo(x - wdt / 2, len * 0.48); c.fill(); c.stroke();
-    c.beginPath(); c.moveTo(x + wdt / 2, len * 0.22); c.lineTo(x + wdt * 1.25, len * 0.55); c.lineTo(x + wdt / 2, len * 0.48); c.fill(); c.stroke();
-    // tube
-    var g = c.createLinearGradient(x - wdt / 2, 0, x + wdt / 2, 0);
-    g.addColorStop(0, shade(col, -0.4)); g.addColorStop(0.35, shade(col, 0.35)); g.addColorStop(1, shade(col, -0.45));
-    c.fillStyle = g; rr(c, x - wdt / 2, -len * 0.5, wdt, len, 4); c.fill(); c.stroke();
-    c.fillStyle = 'rgba(255,255,255,0.9)';
-    c.fillRect(x - wdt / 2, -len * 0.22, wdt, len * 0.08); c.fillRect(x - wdt / 2, len * 0.06, wdt, len * 0.08);
-    // nose cone
-    var ng = c.createLinearGradient(x - wdt / 2, 0, x + wdt / 2, 0);
-    ng.addColorStop(0, '#c99700'); ng.addColorStop(0.4, '#fff1a8'); ng.addColorStop(1, '#b07d00');
-    c.fillStyle = ng; c.beginPath(); c.moveTo(x - wdt / 2 - 2, -len * 0.5); c.quadraticCurveTo(x - wdt * 0.2, -len * 0.82, x, -len * 0.9); c.quadraticCurveTo(x + wdt * 0.2, -len * 0.82, x + wdt / 2 + 2, -len * 0.5); c.closePath(); c.fill(); c.stroke();
+  // A cartoon space rocket (not a bottle-rocket firework): nose up, centred at the origin, y down.
+  // White fuselage with a red nose cone and band, a porthole, red swept fins, a steel engine bell at y 52..66.
+  var ROCKET_NOZZLE_Y = 66;
+  function rocketHull(c) {
+    c.beginPath();
+    c.moveTo(0, -102);
+    c.bezierCurveTo(16, -92, 27, -58, 27, -20);
+    c.bezierCurveTo(27, 12, 24, 38, 16, 54);
+    c.lineTo(-16, 54);
+    c.bezierCurveTo(-24, 38, -27, 12, -27, -20);
+    c.bezierCurveTo(-27, -58, -16, -92, 0, -102);
+    c.closePath();
   }
   function rocketSprite() {
-    return sprite('rocket', 170, 260, 85, 130, function (c) {
-      glowDisc(c, 0, 0, 82, '255,190,110', 0.55);
-      c.strokeStyle = '#8d6e4a'; c.lineWidth = 4; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(0, 40); c.lineTo(0, 112); c.stroke();
-      rocketBody(c, 0, '#d62828', 100, 28);
-      c.fillStyle = '#ffd43b'; star4(c, 0, 0, 7);
+    return sprite('rocket2', 170, 260, 85, 130, function (c) {
+      var ink = '#1d2b3a';
+      glowDisc(c, 0, -10, 84, '255,200,120', 0.5);
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      // side fins (behind the hull)
+      var fg = c.createLinearGradient(-50, 0, 50, 0);
+      fg.addColorStop(0, '#9b1c1c'); fg.addColorStop(0.5, '#e03131'); fg.addColorStop(1, '#8f1717');
+      c.fillStyle = fg; c.strokeStyle = ink; c.lineWidth = 3.5;
+      for (var sd = -1; sd <= 1; sd += 2) {
+        c.beginPath(); c.moveTo(sd * 22, 4); c.quadraticCurveTo(sd * 50, 30, sd * 50, 66); c.lineTo(sd * 18, 50); c.closePath(); c.fill(); c.stroke();
+      }
+      // engine bell
+      var ng = c.createLinearGradient(-17, 0, 17, 0);
+      ng.addColorStop(0, '#495057'); ng.addColorStop(0.45, '#ced4da'); ng.addColorStop(1, '#343a40');
+      c.fillStyle = ng; c.beginPath(); c.moveTo(-12, 50); c.lineTo(12, 50); c.lineTo(17, ROCKET_NOZZLE_Y); c.lineTo(-17, ROCKET_NOZZLE_Y); c.closePath(); c.fill(); c.stroke();
+      // fuselage: white metal with cylindrical shading
+      var bg = c.createLinearGradient(-27, 0, 27, 0);
+      bg.addColorStop(0, '#aeb8c4'); bg.addColorStop(0.3, '#ffffff'); bg.addColorStop(0.62, '#eef2f6'); bg.addColorStop(1, '#8e99a6');
+      rocketHull(c); c.fillStyle = bg; c.fill();
+      c.save(); rocketHull(c); c.clip();
+      // red nose cone + red band near the tail
+      var rg = c.createLinearGradient(-27, 0, 27, 0);
+      rg.addColorStop(0, '#a61e1e'); rg.addColorStop(0.32, '#ff6b6b'); rg.addColorStop(0.6, '#e03131'); rg.addColorStop(1, '#8f1717');
+      c.fillStyle = rg; c.fillRect(-30, -110, 60, 50); c.fillRect(-30, 22, 60, 10);
+      c.strokeStyle = 'rgba(29,43,58,0.55)'; c.lineWidth = 2.5;
+      c.beginPath(); c.moveTo(-30, -60); c.lineTo(30, -60); c.moveTo(-30, 22); c.lineTo(30, 22); c.moveTo(-30, 32); c.lineTo(30, 32); c.stroke();
+      // rivets
+      c.fillStyle = 'rgba(80,95,110,0.55)';
+      for (var rv = -18; rv <= 18; rv += 9) { c.beginPath(); c.arc(rv, -54, 1.6, 0, TAU); c.fill(); c.beginPath(); c.arc(rv, 16, 1.6, 0, TAU); c.fill(); }
+      // long specular highlight
+      c.fillStyle = 'rgba(255,255,255,0.55)'; rr(c, -17, -70, 6, 84, 3); c.fill();
+      c.restore();
+      rocketHull(c); c.strokeStyle = ink; c.lineWidth = 3.5; c.stroke();
+      // porthole: steel rim, blue glass, glint
+      c.fillStyle = '#868e96'; c.beginPath(); c.arc(0, -26, 14, 0, TAU); c.fill(); c.strokeStyle = ink; c.lineWidth = 2.5; c.stroke();
+      var gg = c.createRadialGradient(-4, -30, 1, 0, -26, 10);
+      gg.addColorStop(0, '#d0ebff'); gg.addColorStop(0.45, '#4dabf7'); gg.addColorStop(1, '#1864ab');
+      c.fillStyle = gg; c.beginPath(); c.arc(0, -26, 9.5, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.85)'; c.beginPath(); c.ellipse(-3.5, -30, 3.2, 2, -0.6, 0, TAU); c.fill();
+      // centre fin, seen edge-on
+      c.fillStyle = '#c92a2a'; c.beginPath(); c.moveTo(-3.5, 30); c.lineTo(3.5, 30); c.lineTo(4.5, 68); c.lineTo(-4.5, 68); c.closePath(); c.fill(); c.strokeStyle = ink; c.lineWidth = 2.5; c.stroke();
     });
+  }
+  // flickering engine flame under the nozzle (additive), length in sprite units
+  function rocketFlame(ctx, t, len, seed) {
+    var y0 = ROCKET_NOZZLE_Y - 2, L = len * (0.85 + 0.15 * Math.sin(t * 47 + (seed || 0)) + 0.08 * Math.sin(t * 83));
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    var g = ctx.createLinearGradient(0, y0, 0, y0 + L);
+    g.addColorStop(0, 'rgba(255,255,230,1)'); g.addColorStop(0.25, 'rgba(255,212,59,0.95)'); g.addColorStop(0.6, 'rgba(255,120,30,0.7)'); g.addColorStop(1, 'rgba(255,60,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(-15, y0); ctx.quadraticCurveTo(-11, y0 + L * 0.6, 0, y0 + L); ctx.quadraticCurveTo(11, y0 + L * 0.6, 15, y0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath(); ctx.moveTo(-7, y0); ctx.quadraticCurveTo(0, y0 + L * 0.45, 7, y0); ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
 
   /* ------------------------------------------------------------ storm cloud */
@@ -1732,15 +1776,8 @@
       var P = lerpPos(o, v);
       at(ctx, v, P[0], P[1] + Math.sin(v.t * 4 + o.seed) * 10);
       ctx.rotate(0.55 + Math.sin(v.t * 2.2 + o.seed) * 0.06);
+      rocketFlame(ctx, v.t, 46, o.seed);   // idling engine, ready to go
       blit(ctx, rocketSprite());
-      // fizzing fuse
-      var fx = 0, fy = 114;
-      ctx.globalCompositeOperation = 'lighter';
-      for (var k = 0; k < 4; k++) {
-        var a = v.t * 37 + k * 1.7;
-        ctx.fillStyle = k % 2 ? '#ffd43b' : '#ff922b';
-        star4(ctx, fx + Math.sin(a) * 10, fy + Math.cos(a * 1.3) * 8, 5 + 3 * Math.abs(Math.sin(a * 2)));
-      }
     },
     wings: function (ctx, v, o) {
       var P = lerpPos(o, v);
@@ -2400,14 +2437,7 @@
     ctx.translate(-22, -26);
     ctx.rotate(Math.PI / 2);
     var spr = rocketSprite();
-    // exhaust flame (behind the tube)
-    ctx.globalCompositeOperation = 'lighter';
-    var f0 = 50, fl = 70 + Math.sin(v.t * 60) * 18;
-    var g = ctx.createLinearGradient(0, f0, 0, f0 + fl * 2);
-    g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(0.3, 'rgba(255,170,60,0.9)'); g.addColorStop(1, 'rgba(255,60,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(-16, f0); ctx.quadraticCurveTo(0, f0 + fl * 2.4, 16, f0); ctx.closePath(); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    rocketFlame(ctx, v.t, 170, 0);   // full-thrust exhaust out of the engine bell
     blit(ctx, spr);
     ctx.restore();
   }
