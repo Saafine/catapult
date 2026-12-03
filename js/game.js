@@ -254,7 +254,10 @@
     sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
     takeoffCommon(quality);
     E.emit('jump', { quality: quality, late: !!late, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
-    if (quality === 'perfect') E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
+    if (quality === 'perfect') {
+      p.slip = { t: CFG.PERFECT_SLIP.t, ax: CFG.PERFECT_SLIP.ax };
+      E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
+    }
     E.emit('takeoff', { quality: quality, late: !!late, x: p.x, y: p.y, vx: p.vx, vy: p.vy });
   }
   /** ttl (game s) at the centre of the PERFECT band (autopilot / debug jumps aim here). */
@@ -377,7 +380,7 @@
     p.mode = kind === 'kaboom' ? 'crater' : 'splat';
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
-    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null;
+    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
     E.emit('crash', { kind: kind, x: p.x, y: 0, vx: vx, vy: vy });
     endRun(kind);
@@ -478,6 +481,20 @@
     } else {
       var g = CFG.GRAVITY * gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
       if (!p.onGround) p.vy -= g * dt;
+      if (p.spirit) {
+        // ghost angel dog's blessing: an immense forward-and-up push that eases off over its duration
+        var gk2 = U.clamp(p.spirit.t / 3, 0, 1);
+        p.vx += p.spirit.ax * (0.4 + 0.6 * gk2) * dt; p.vy += p.spirit.ay * gk2 * dt;
+        p.spirit.t -= dt; p.fallT = 0;
+        if (p.spirit.t <= 0 || p.crashed) { p.spirit = null; E.emit('ghostDog', { phase: 'end', x: p.x, y: p.y }); }
+      }
+      if (p.slip) {
+        // PERFECT jump slipstream: a forward push that eases off over its duration
+        var sk = U.clamp(p.slip.t / CFG.PERFECT_SLIP.t, 0, 1);
+        p.vx += p.slip.ax * (0.35 + 0.65 * sk) * dt;
+        p.slip.t -= dt;
+        if (p.slip.t <= 0 || p.crashed || p.onGround) p.slip = null;
+      }
       if (p.boost) {
         p.vx += p.boost.ax * dt; p.vy += p.boost.ay * dt;
         p.boost.t -= dt; p.fallT = 0;
@@ -547,7 +564,13 @@
     var speed = Math.hypot(p.vx, p.vy);
     if (p.y > st.maxAlt) st.maxAlt = p.y;
     if (speed > st.maxSpeed) st.maxSpeed = speed;
-    p.stamina = Math.min(CFG.STAMINA_MAX * dog.stamina, p.stamina + CFG.STAMINA_REGEN * dt);
+    // stamina comes back in a visible tick every second (HUD pulses the bar on player.regenAt)
+    p.regenT = (p.regenT || 0) + dt;
+    if (p.regenT >= CFG.STAMINA_TICK_T) {
+      p.regenT -= CFG.STAMINA_TICK_T;
+      var smax = CFG.STAMINA_MAX * dog.stamina;
+      if (p.stamina < smax) { p.stamina = Math.min(smax, p.stamina + CFG.STAMINA_REGEN); p.regenAt = w.time; }
+    }
     for (var i = 0; i < CFG.MILESTONES.length; i++) {
       var m = CFG.MILESTONES[i];
       if (!w.flags.milestones[m.id] && p.y >= m.y) {
@@ -695,6 +718,7 @@
   // portrait phones: frame ~820 u across instead of 1250 so the dog stays readable (UI/Meta edit)
   function baseZoom() { var S = DL.screen; return Math.min(S.h / 1000, S.w / (S.h > S.w * 1.2 ? 820 : 1250)); }
   G.baseZoom = baseZoom;
+  G.FAST_FLIGHT_ZOOM = 0.46; // × base: floor at high speed (camera zooms out with speed)
   G.MIN_FLIGHT_ZOOM = 0.58;   // × base; was 0.48 (hero got lost at altitude). Dogs.draw also up-scales the hero below ~0.82×.
 
   // gauge / ramp: keep the Falkbuilt roof line (+ the lit rooftop sign) in shot while the sled is on the in-run
@@ -736,10 +760,15 @@
       fr = rooftopFrame(tz, ty, p, zb); tz = fr[0]; ty = fr[1];
       rate = 7;
     } else {
+      // speed zoom: pull out a lot more when fast (was 1/(1+v/7000), floor 0.58x). Uses a smoothed speed so
+      // bounces and flaps don't pump the zoom; the floor drops to FAST_FLIGHT_ZOOM at high speed (Dogs.heroScale
+      // keeps the hero readable down to ~0.46x).
       var speed = Math.hypot(p.vx, p.vy);
+      c.spd = c.spd == null || snap ? speed : U.approach(c.spd, speed, 1.6, dt);
       var altF = 1 / (1 + Math.max(0, p.y - 300) / 5000);
-      var spF = 1 / (1 + speed / 7000);
-      tz = zb * U.clamp(altF * spF * 1.2, G.MIN_FLIGHT_ZOOM, 1.1);
+      var spF = 1 / (1 + c.spd / 3200);
+      var zFloor = U.lerp(G.MIN_FLIGHT_ZOOM, G.FAST_FLIGHT_ZOOM, U.smoothstep(1400, 4200, c.spd));
+      tz = zb * U.clamp(altF * spF * 1.35, zFloor, 1.1);
       if (st === 'flight') {
         // ground hold: through the low cruise band, zoom out just enough to keep both the dog
         // (<= 33% from the top) and the real ground (10% from the bottom) in frame, so trampolines,

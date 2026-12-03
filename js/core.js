@@ -37,8 +37,11 @@
     JUMP_LATE_TIME: 0.03,        // ttl below this = a hair late: counts as GOOD (jump event late:true), not a miss
     JUMP_GOOD_TIME: 0.42,        // s before lip counts as GOOD (else EARLY)
     CUE_SLOWMO: 0.6,             // gentle slow-mo while the cue is visible (was 0.45, which made PERFECT trivial)
-    JUMP_MULT: { perfect: 1.22, good: 1.06, early: 0.94, missed: 0.55 },
-    JUMP_KICK: { perfect: 780, good: 480, early: 260, missed: 0 },
+    // PERFECT = a real speed advantage: more takeoff speed, a flatter (forward) kick and a short slipstream
+    // push after takeoff (was 1.22 / 780 kick, which spent the bonus going UP: less vx than GOOD, ~9% more distance)
+    JUMP_MULT: { perfect: 1.45, good: 1.06, early: 0.94, missed: 0.55 },
+    JUMP_KICK: { perfect: 560, good: 480, early: 260, missed: 0 },
+    PERFECT_SLIP: { t: 1.5, ax: 750 },   // forward push (u/s^2) for t s after a PERFECT jump (player.slip)
 
     // flight
     STAMINA_MAX: 100,
@@ -46,7 +49,8 @@
     FLAP_VY: 640,                // vy set (at least) to this on flap
     FLAP_VX: 15,
     FLAP_COOLDOWN: 0.16,
-    STAMINA_REGEN: 1.0,          // per second in flight (was 0.5: empty->full 200 s -> 100 s for a 100-stamina dog)
+    STAMINA_REGEN: 2.0,          // stamina back per tick in flight (a visible tick every STAMINA_TICK_T s; was a smooth 1.0/s, ~11 s per flap)
+    STAMINA_TICK_T: 1.0,         // s between regen ticks (HUD bar pulses on each tick: player.regenAt)
     STOMP_ZONE: 300,             // altitude below which SPACE becomes STOMP when descending
     STOMP_VY: -1700,
     STOMP_COST: 0,               // dashing down is free (was 12) and works at zero stamina

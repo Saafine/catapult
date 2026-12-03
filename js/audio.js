@@ -980,4 +980,5 @@
   on('runStart', function () { srocketRide = false; });
   on('state', function (e) { if (e && e.to !== 'flight') srocketRide = false; });
   on('shiver', function () { A.play('shiver'); });
+  on('ghostDog', function (e) { if (e && e.phase === 'bless') { A.play('wings'); A.play('fanfareBig'); } });
 })();

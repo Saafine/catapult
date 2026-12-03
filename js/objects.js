@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -41,7 +41,11 @@
     rocket: { t: 1.2, ax: 1500, ay: 3000, minVy: 250 },
     wings: { t: 7 },
     reindeer: { vx: 650, vy: 1250, stompVy: 1550, airVx: 520, airVy: 950 },
-    chinook: { lift: 2600, coldMelt: 1.5 },
+    // compact updraft pocket (storm-cloud sized): strong lift while inside, capped so it kicks you up, not to orbit
+    chinook: { lift: 5200, maxVy: 2300, coldMelt: 2.5 },
+    // easter egg: the ghost of an angel dog above the clouds (rolled once per run when the dog first climbs past
+    // minY; `chance` of those runs). Touch = a heavenly push: spirit {t, ax, ay} + angel wings + full stamina.
+    ghostDog: { chance: 0.15, minY: 4300, maxY: 9000, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
@@ -82,7 +86,7 @@
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
-    w.srocket = null; w.ufoRoll = null;
+    w.srocket = null; w.ufoRoll = null; w.ghost = null;
     w.dirtPiles = [];
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
@@ -99,7 +103,7 @@
     wings: { r: 56 },
     reindeer: { r: 90, y: 0, variant: 'ground' },
     trampoline: { w: 300, y: 0 },
-    chinook: { w: 1200, h: 9000 },
+    chinook: { w: 600, h: 520 },
     sleigh: { r: 120, vx: 650 },
     storm: { r: 250 },
     wind: { w: 2200, h: 1400 },
@@ -108,7 +112,8 @@
     crater: { w: 340, y: 0 },
     ufo: { r: 150 },
     helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 },
-    spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 }
+    spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 },
+    ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -248,11 +253,10 @@
       }
       if (r.chance(0.25) && c.freeGround(rx + 330, 130)) O.spawn(w, 'reindeer', rx + 330, 0, { seed: 3 });
     }
-    if (km > 4 && r.chance(0.13)) {
-      var cx = r.range(x0, x1);
-      O.spawn(w, 'chinook', cx, 0);
-      // gifts riding the updraft
-      if (r.chance(0.7)) c.gifts('column', cx, 900, 0.2, r.int(4, 6));
+    if (km > 4 && r.chance(0.16)) {
+      // a pocket of warm Chinook air floating low in the sky; gifts ride up out of its top
+      var chn = c.place('chinook', 520, 1700, 380);
+      if (chn && r.chance(0.6)) c.gifts('rise', chn.x + 330, chn.y + 330, 0.2, 4);
     }
 
     // ---- low sky
@@ -415,6 +419,25 @@
     return false;
   }
   function spaceRocketBusy(w) { return easterBusy(w, 'spaceRocket'); }
+  /* ------------------------------------------------------------ ghost angel dog (easter egg) */
+  function ghostDogDirector(w, p, flying) {
+    var GD = T.ghostDog, gz = w.ghost || (w.ghost = { roll: null, done: false });
+    if (gz.done || !flying || p.crashed || p.tow || p.meteor || p.y < GD.minY || p.y > GD.maxY || p.vx < 500) return;
+    if (gz.roll == null) gz.roll = cellRng(w, 914, 96).chance(GD.chance);
+    if (!gz.roll) { gz.done = true; return; }
+    if (easterBusy(w, 'ufo') || easterBusy(w, 'spaceRocket')) return;
+    gz.done = true;
+    gz.obj = spawnGhostAhead(w, p);
+  }
+  function spawnGhostAhead(w, p) {
+    var view = viewRect(w, 0), x = Math.max(view ? view.r + 320 : p.x + 2200, p.x + 1500);
+    var dogs = DL.Dogs && DL.Dogs.list ? DL.Dogs.list : [], others = dogs.filter(function (d) { return d.id !== w.dogId; });
+    var pick = others.length ? others[(cellRng(w, 915, 97).range(0, others.length) | 0) % others.length].id : w.dogId;
+    var o = O.spawn(w, 'ghostDog', x, p.y + 120, { phase: 'drift', dogId: pick, vx: Math.max(250, p.vx * 0.45) });
+    E.emit('ghostDog', { phase: 'spot', x: o.x, y: o.y, obj: o });
+    return o;
+  }
+  O.spawnGhostDog = function (w) { w = w || DL.Game.world; (w.ghost || (w.ghost = {})).done = true; return spawnGhostAhead(w, w.player); };
   function spaceRocketDirector(w, p, flying) {
     var R = T.spaceRocket, sz = w.srocket || (w.srocket = { roll: null, done: false, obj: null });
     if (sz.done || !flying || p.crashed || p.tow || p.meteor || p.boost || p.vx < 700) return;
@@ -600,6 +623,7 @@
       }
     }
     spaceRocketDirector(w, p, flying);
+    ghostDogDirector(w, p, flying);
 
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
@@ -715,13 +739,14 @@
           o.near = flying && o.x - p.x < 1400 && o.x - p.x > -200 && p.y < 1500;
           break;
         case 'chinook':
-          if (flying && !p.meteor && p.x > o.x - o.w / 2 && p.x < o.x + o.w / 2 && p.y < o.h) {
+          var cdx = (p.x - o.x) / (o.w / 2), cdy = (p.y - o.y) / (o.h / 2);
+          if (flying && !p.meteor && !p.tow && cdx * cdx + cdy * cdy < 1) {
             inUpdraft = true;
-            var lift = T.chinook.lift * (1 - p.y / o.h) * (p.frozen > 0 ? 0.6 : 1);
-            p.vy += lift * dt;
+            if (p.vy < T.chinook.maxVy) p.vy = Math.min(T.chinook.maxVy, p.vy + T.chinook.lift * (p.frozen > 0 ? 0.6 : 1) * dt);
+            if (p.stomping) p.stomping = false;
             p.fallT = 0;
             p.cold = Math.max(0, p.cold - dt * T.chinook.coldMelt);
-            if (Math.random() < dt * 30) part('leaf', p.x + rnd(-200, 200), p.y - rnd(150, 300), rnd(-60, 60), rnd(500, 800), rnd(0.6, 1), rnd(6, 10), Math.random() < 0.5 ? '#ffb86b' : '#ffe08a', { drag: 1 });
+            if (Math.random() < dt * 30) part('leaf', p.x + rnd(-120, 120), p.y - rnd(80, 200), rnd(-60, 60), rnd(500, 800), rnd(0.6, 1), rnd(6, 10), Math.random() < 0.5 ? '#ffb86b' : '#ffe08a', { drag: 1 });
           }
           break;
         case 'sleigh':
@@ -837,6 +862,38 @@
               E.emit('heliRide', { x: p.x, y: p.y, obj: o });
               E.emit('dirtDump', { x: B[0], y: B[1], obj: o });
             }
+          }
+          break;
+        }
+        case 'ghostDog': {
+          var GD = T.ghostDog;
+          if (o.phase === 'drift') {
+            o.fade = Math.min(1, o.fade + dt * 1.5);
+            o.x += o.vx * dt;
+            // drifts toward the dog's flight path once it gets close, so the meeting can happen
+            var gdx = o.x - p.x;
+            if (flying && gdx > -200 && gdx < 3200) o.y = U.approach(o.y, p.y + 40, gdx < 900 ? 1.8 : 0.7, dt);
+            if (flying && !p.crashed && !p.tow && !p.meteor) {
+              var gd2 = U.dist2(p.x, p.y, o.x, o.y);
+              if (gd2 < GD.magnetR * GD.magnetR) { var gk = Math.min(1, dt * 5); o.x += (p.x - o.x) * gk * 0.5; o.y += (p.y - o.y) * gk; }
+              if (gd2 < GD.r * GD.r) {
+                o.phase = 'bless'; o.t = 0; o.used = true;
+                p.spirit = { t: GD.spirit.t, ax: GD.spirit.ax, ay: GD.spirit.ay };
+                p.wings = Math.max(p.wings || 0, GD.wings);
+                p.stamina = CFG.STAMINA_MAX * dog.stamina;
+                p.stomping = false; p.fallT = 0;
+                if (p.frozen > 0) DL.Game.thaw(false);
+                E.emit('ghostDog', { phase: 'bless', x: p.x, y: p.y, obj: o });
+              }
+            }
+            if (gdx < -1600 || o.t > 40) { o.phase = 'leave'; o.t = 0; }
+          } else {
+            // blessed (rises up with the dog, then dissolves) or missed (fades away)
+            if (o.phase === 'bless') { o.x = U.approach(o.x, p.x - 160, 4, dt); o.y = U.approach(o.y, p.y + 260 + o.t * 120, 4, dt); }
+            else o.x += o.vx * dt;
+            o.fade = Math.max(0, o.fade - dt * (o.phase === 'bless' ? 0.55 : 0.8));
+            if (Math.random() < dt * 24) part('star', o.x + rnd(-120, 120), o.y + rnd(-90, 90), rnd(-60, 60), rnd(40, 160), 0.9, rnd(5, 9), '#fff3bf', { drag: 1 });
+            if (o.fade <= 0) { list.splice(i, 1); break; }
           }
           break;
         }
@@ -1040,7 +1097,8 @@
       case 'trampoline': return [x - 240, x + 240, -20, 180];
       case 'hole': return [x - o.w / 2 * 1.55 - 100, x + o.w / 2 * 1.55 + 20, -80, 240];
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
-      case 'chinook': return [x - o.w * 1.2, x + o.w * 1.2, 0, o.h + 200];
+      case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
+      case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
       case 'sleigh': return [x - 150, x + 620, y - 100, y + 190];
       case 'storm': k = o.r / 250; return [x - 340 * k, x + 340 * k, y - 320 * k, y + 230 * k];
       case 'wind': return [x - o.w / 2 - 120, x + o.w / 2 + 180, y - o.h / 2 - 120, y + o.h / 2 + 200];
@@ -1061,8 +1119,7 @@
     for (var i = 0; i < list.length; i++) {
       var o = list[i], fn = D[o.type];
       if (!fn) continue;
-      if (o.type === 'chinook') { if (o.x + o.w < v.left - 400 || o.x - o.w > v.right + 400) continue; }
-      else if (o.type === 'spaceRocket') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
+      if (o.type === 'spaceRocket') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
       else if (!visible(v, o, o.type === 'ufo' || o.type === 'sleigh' ? 1200 : 700)) continue;
       if (O._trace) O._trace(o, layer); // debug/QA hook: which objects were drawn this frame (pop-in checks)
       ctx.save();
@@ -1675,7 +1732,7 @@
     var list = w.objects, S = 2600;
     for (var i = 0; i < list.length; i++) {
       var o = list[i], ty = o.type;
-      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter' && ty !== 'ufo' && ty !== 'spaceRocket') continue;
+      if (ty !== 'wind' && ty !== 'chinook' && ty !== 'helicopter' && ty !== 'ufo' && ty !== 'spaceRocket' && !(ty === 'ghostDog' && o.phase === 'drift')) continue;
       if (ty === 'helicopter' && o.phase !== 'fly') continue;
       if (ty === 'ufo' && o.phase !== 'approach') continue;
       if (ty === 'spaceRocket' && o.phase !== 'cruise') continue;
@@ -1685,14 +1742,14 @@
       var d = left - v.right, inPx = -d * v.z;
       // the super-rocket may also climb in from below the bottom-right corner: off-screen below counts too
       if (ty === 'spaceRocket') { d = Math.max(d, v.bottom - ex[3]); inPx = -d * v.z; }
-      var hold = ty === 'chinook' ? 150 + 0.12 * o.w * v.z : ty === 'wind' ? 40 : 120;
+      var hold = ty === 'wind' || ty === 'chinook' ? 40 : 120;
       if (d > S || inPx > hold) continue;
-      var yt = ty === 'wind' ? o.y + o.h / 2 : ty === 'chinook' ? o.h : ex ? ex[3] : o.y + 120 * hsk;
-      var yb = ty === 'wind' ? o.y - o.h / 2 : ty === 'chinook' ? 0 : ex ? ex[2] : o.y - 540 * hsk;
+      var yt = ty === 'wind' || ty === 'chinook' ? o.y + o.h / 2 : ex ? ex[3] : o.y + 120 * hsk;
+      var yb = ty === 'wind' || ty === 'chinook' ? o.y - o.h / 2 : ex ? ex[2] : o.y - 540 * hsk;
       var st = U.clamp(v.sy(yt), 0, v.h - 70), sb = U.clamp(v.sy(yb), 70, v.h);
       if (sb - st < 70) { var mid = (st + sb) / 2; st = mid - 35; sb = mid + 35; }
       var a = d >= 0 ? 0.95 * (1 - d / S) + 0.05 : 1 - U.smoothstep(hold * 0.35, hold, inPx), wdt = 120;
-      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : '255,212,60';
+      var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : ty === 'ghostDog' ? '230,240,255' : '255,212,60';
       var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
       g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
       ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
@@ -1778,6 +1835,48 @@
       ctx.rotate(0.55 + Math.sin(v.t * 2.2 + o.seed) * 0.06);
       rocketFlame(ctx, v.t, 46, o.seed);   // idling engine, ready to go
       blit(ctx, rocketSprite());
+    },
+    ghostDog: function (ctx, v, o) {
+      // the ghost of an angel dog: a pale, glowing, translucent pup with wings + halo, bobbing in the sky
+      var P = lerpPos(o, v), t = v.t, a = o.fade == null ? 1 : o.fade;
+      if (a <= 0.01) return;
+      at(ctx, v, P[0], P[1] + Math.sin(t * 1.6 + o.seed) * 18);
+      // heavenly glow
+      ctx.globalCompositeOperation = 'lighter';
+      glowDisc(ctx, 0, -10, 210, '200,225,255', 0.5 * a * (0.85 + 0.15 * Math.sin(t * 3)));
+      glowDisc(ctx, 0, -10, 120, '255,245,210', 0.35 * a);
+      ctx.globalCompositeOperation = 'source-over';
+      // the dog itself, rendered once into a buffer so it can be tinted ghost-pale and drawn see-through
+      var gb = ghostBuf(), gc = gb.ctx, dog = DL.Dogs && DL.Dogs.get ? DL.Dogs.get(o.dogId) : null;
+      if (dog) {
+        gc.setTransform(1, 0, 0, 1, 0, 0); gc.clearRect(0, 0, gb.c.width, gb.c.height);
+        gc.globalCompositeOperation = 'source-over'; gc.globalAlpha = 1;
+        gc.setTransform(1.5, 0, 0, 1.5, gb.c.width / 2, gb.c.height * 0.56);
+        try { DL.Dogs.drawDog(gc, dog, { t: t, mode: 'fly', flap: 0.5 + 0.5 * Math.sin(t * 4), wings: true, expr: 'happy', mouth: 'grin' }); } catch (e) {}
+        gc.setTransform(1, 0, 0, 1, 0, 0);
+        gc.globalCompositeOperation = 'source-atop';
+        var tg = gc.createLinearGradient(0, 0, 0, gb.c.height);
+        tg.addColorStop(0, 'rgba(240,248,255,0.78)'); tg.addColorStop(1, 'rgba(190,215,255,0.7)');
+        gc.fillStyle = tg; gc.fillRect(0, 0, gb.c.width, gb.c.height);
+        gc.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = a * (0.62 + 0.12 * Math.sin(t * 2.3));
+        ctx.drawImage(gb.c, -gb.c.width / 2, -gb.c.height * 0.56);
+        ctx.globalAlpha = 1;
+      }
+      // wispy ghost tail trailing behind
+      ctx.globalCompositeOperation = 'lighter';
+      for (var k = 0; k < 5; k++) {
+        var wx = -120 - k * 45, wy = 20 + Math.sin(t * 3 + k) * 14;
+        glowDisc(ctx, wx, wy, 46 - k * 7, '210,230,255', 0.22 * a * (1 - k / 5));
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      if (o.phase === 'drift' && a > 0.5) {
+        ctx.globalAlpha = Math.min(1, (a - 0.5) * 2);
+        ctx.font = '900 26px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(30,45,90,0.7)'; ctx.strokeText('woof...?', 0, -200);
+        ctx.fillStyle = '#e7f0ff'; ctx.fillText('woof...?', 0, -200);
+        ctx.globalAlpha = 1;
+      }
     },
     wings: function (ctx, v, o) {
       var P = lerpPos(o, v);
@@ -2039,79 +2138,52 @@
       }
     },
     chinook: function (ctx, v, o) {
-      // Chinook: a warm-orange column of rising air, leaves + heat shimmer, capped by the chinook arch cloud
-      var z = v.z, hw = o.w / 2, x0 = v.sx(o.x - hw), x1 = v.sx(o.x + hw), top = v.sy(o.h), gy = v.sy(0), cxs = v.sx(o.x);
-      var yTop = Math.max(top, -20), yBot = Math.min(gy, v.h + 20);
-      if (yBot > yTop) {
-        var g = ctx.createLinearGradient(x0, 0, x1, 0);
-        g.addColorStop(0, 'rgba(255,128,40,0)'); g.addColorStop(0.12, 'rgba(255,140,50,0.20)'); g.addColorStop(0.5, 'rgba(255,160,70,0.42)');
-        g.addColorStop(0.88, 'rgba(255,140,50,0.20)'); g.addColorStop(1, 'rgba(255,128,40,0)');
-        ctx.fillStyle = g; ctx.fillRect(x0, yTop, x1 - x0, yBot - yTop);
-        // hotter glow near the ground where the warm wind pours over the snow
-        if (gy > -60 && gy < v.h + 400) {
-          var hg = ctx.createLinearGradient(0, gy, 0, gy - 700 * z);
-          hg.addColorStop(0, 'rgba(255,120,30,0.30)'); hg.addColorStop(1, 'rgba(255,120,30,0)');
-          ctx.fillStyle = hg; ctx.fillRect(x0 + (x1 - x0) * 0.1, Math.max(yTop, gy - 700 * z), (x1 - x0) * 0.8, Math.min(gy, yBot) - Math.max(yTop, gy - 700 * z));
+      // Chinook updraft: a compact pocket of warm rising air about the size of a storm cloud (not a full-height
+      // column): soft orange glow, rising chevrons + swirling maple leaves inside, a small warm-lit arch cloud on top.
+      var P = lerpPos(o, v), hw = o.w / 2, hh = o.h / 2, t = v.t;
+      at(ctx, v, P[0], P[1] + Math.sin(t * 0.9 + o.seed) * 8);
+      // warm glow body
+      var g = ctx.createRadialGradient(0, 20, 30, 0, 0, hw * 1.05);
+      g.addColorStop(0, 'rgba(255,170,80,0.42)'); g.addColorStop(0.6, 'rgba(255,150,60,0.24)'); g.addColorStop(1, 'rgba(255,140,50,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, hw * 1.05, hh * 1.05, 0, 0, TAU); ctx.fill();
+      // inside the pocket: rising chevrons and heat shimmer (clipped to the ellipse)
+      ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, hw * 0.92, hh * 0.92, 0, 0, TAU); ctx.clip();
+      var sp = 150, off = (t * 330) % sp;
+      ctx.fillStyle = 'rgba(255,240,210,0.7)'; ctx.strokeStyle = 'rgba(214,100,20,0.5)'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (var col = -1; col <= 1; col++) {
+        var cxw = col * hw * 0.42, stg = col === 0 ? sp / 2 : 0;
+        for (var yy = hh + off + stg; yy > -hh - sp; yy -= sp) {
+          var Y = yy - sp, chw = 38, chh = 24, th = 12;
+          ctx.moveTo(cxw - chw, Y + chh); ctx.lineTo(cxw, Y); ctx.lineTo(cxw + chw, Y + chh); ctx.lineTo(cxw + chw, Y + chh + th); ctx.lineTo(cxw, Y + th); ctx.lineTo(cxw - chw, Y + chh + th); ctx.closePath();
         }
-        // warm dashed borders so the width of the column reads at any zoom
-        ctx.setLineDash([Math.max(6, 26 * z), Math.max(5, 20 * z)]); ctx.lineDashOffset = -v.t * 90;
-        ctx.strokeStyle = 'rgba(255,146,43,0.55)'; ctx.lineWidth = Math.max(1.5, 5 * z);
-        ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * 0.08, yTop); ctx.lineTo(x0 + (x1 - x0) * 0.08, yBot); ctx.moveTo(x1 - (x1 - x0) * 0.08, yTop); ctx.lineTo(x1 - (x1 - x0) * 0.08, yBot); ctx.stroke();
-        ctx.setLineDash([]);
-        var yLo = Math.max(0, v.bottom - 600), yHi = Math.min(o.h - 300, v.top + 600);
-        // heat shimmer
-        ctx.strokeStyle = 'rgba(255,248,230,0.26)'; ctx.lineWidth = Math.max(1.2, 4 * z);
-        for (var sh = 0; sh < 5; sh++) {
-          var sx0 = o.x - hw * 0.7 + sh * hw * 0.35;
-          ctx.beginPath();
-          for (var y3 = Math.floor(yLo / 90) * 90, f3 = true; y3 < yHi; y3 += 90) {
-            var X3 = v.sx(sx0 + Math.sin(y3 / 150 + v.t * 5 + sh * 1.7) * 22), Y3 = v.sy(y3);
-            if (f3) { ctx.moveTo(X3, Y3); f3 = false; } else ctx.lineTo(X3, Y3);
-          }
-          ctx.stroke();
-        }
-        // rising chevrons
-        var sp = 520, off = (v.t * 760) % sp;
-        ctx.fillStyle = 'rgba(255,236,200,0.62)'; ctx.strokeStyle = 'rgba(214,100,20,0.45)'; ctx.lineWidth = Math.max(1, 2.5 * z);
+      }
+      ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,248,230,0.3)'; ctx.lineWidth = 3;
+      for (var sh = 0; sh < 4; sh++) {
+        var sx0 = -hw * 0.62 + sh * hw * 0.41;
         ctx.beginPath();
-        for (var col = -1; col <= 1; col++) {
-          var cxw = o.x + col * o.w * 0.27, stagger = col === 0 ? sp / 2 : 0;
-          for (var yy = Math.floor((yLo - off - stagger) / sp) * sp + off + stagger; yy < yHi; yy += sp) {
-            if (yy < 80) continue;
-            var X = v.sx(cxw), Y = v.sy(yy), chw = Math.max(9, 78 * z), chh = Math.max(6, 50 * z), th = Math.max(3, 22 * z);
-            ctx.moveTo(X - chw, Y + chh); ctx.lineTo(X, Y); ctx.lineTo(X + chw, Y + chh); ctx.lineTo(X + chw, Y + chh + th); ctx.lineTo(X, Y + th); ctx.lineTo(X - chw, Y + chh + th); ctx.closePath();
-          }
-        }
-        ctx.fill(); ctx.stroke();
-        // rising maple leaves (deterministic field: same everywhere, no per-frame randomness)
-        var LSP = 300, lspd = 520, lsz = Math.max(0.2, 0.62 * z);
-        for (var ln = 0; ln < 7; ln++) {
-          var lh = ((ln + 3) * 2654435761 >>> 0) % 1000, lx0 = o.x - hw * 0.8 + ln * hw * 0.27;
-          var loff = (v.t * (lspd + lh % 160) + lh) % LSP;
-          for (var ly = Math.floor((yLo - loff) / LSP) * LSP + loff; ly < yHi; ly += LSP) {
-            if (ly < 30) continue;
-            var lk = ((ln * 31 + Math.round((ly - loff) / LSP) * 7) % 4 + 4) % 4;
-            ctx.save();
-            ctx.translate(v.sx(lx0 + Math.sin(ly / 180 + v.t * 2 + ln) * 70), v.sy(ly));
-            ctx.rotate(Math.sin(v.t * 3 + ly * 0.01 + ln) * 0.9);
-            ctx.scale(lsz, lsz);
-            blit(ctx, leafSprite(lk));
-            ctx.restore();
-          }
-        }
+        for (var y3 = hh; y3 > -hh; y3 -= 30) { var X3 = sx0 + Math.sin(y3 / 45 - t * 5 + sh * 1.7) * 12; if (y3 === hh) ctx.moveTo(X3, y3); else ctx.lineTo(X3, y3); }
+        ctx.stroke();
       }
-      // the chinook arch: a long warm-lit cloud bank capping the column. While the real top is above
-      // the view it hangs at the top of the screen as a beacon, so the column reads from far below.
-      var pinned = top < 34, ay = pinned ? 34 : top;
-      if (ay < v.h + 200 * z) archCloud(ctx, cxs, ay, Math.max(240, o.w * 2.4 * z), Math.max(0.35, z), pinned ? 0.85 : 1, v.t);
-      // melted ground patches (chinooks melt the snow)
-      if (gy < v.h + 40 && gy > -40) {
-        for (var m = 0; m < 6; m++) {
-          var mx = o.x - o.w * 0.42 + m * o.w * 0.17 + ((o.seed * (m + 3)) % 90);
-          ctx.fillStyle = m % 2 ? 'rgba(150,130,80,0.55)' : 'rgba(120,150,80,0.5)';
-          ctx.beginPath(); ctx.ellipse(v.sx(mx), gy + 6 * z, (50 + (m * 37 + o.seed) % 60) * z, 9 * z, 0, 0, TAU); ctx.fill();
-        }
+      ctx.restore();
+      // a small whirl of maple leaves spiralling up through the pocket
+      for (var ln = 0; ln < 6; ln++) {
+        var ph = (t * 0.55 + ln / 6) % 1, ang = ph * TAU * 1.5 + ln * 1.1;
+        ctx.save();
+        ctx.translate(Math.cos(ang) * hw * 0.55 * (0.6 + 0.4 * Math.sin(ln)), hh * 0.8 - ph * hh * 1.7);
+        ctx.rotate(Math.sin(t * 3 + ln) * 0.9);
+        ctx.globalAlpha = Math.min(1, Math.sin(ph * Math.PI) * 1.6);
+        ctx.scale(0.75, 0.75);
+        blit(ctx, leafSprite(ln % 4));
+        ctx.restore();
       }
+      // warm arch cloud capping the pocket
+      archCloud(ctx, 0, -hh + 10, o.w * 1.05, 0.75, 1, t);
+      // label
+      ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(90,35,0,0.75)'; ctx.strokeText('CHINOOK ↑', 0, hh + 26);
+      ctx.fillStyle = '#ffd8a8'; ctx.fillText('CHINOOK ↑', 0, hh + 26);
     },
     wind: function (ctx, v, o) {
       // Arctic wind: an organic icy gust instead of a box. A soft icy-blue mist (overlapping puffs) whose edge is a
@@ -2470,6 +2542,12 @@
       ctx.beginPath(); ctx.ellipse(cx - rw * 0.12, cy - rh * 0.85, rw * 0.28, rh * 0.12, -0.1, 0, TAU); ctx.fill();
       ctx.restore();
     }
+  }
+
+  var ghostB = null;
+  function ghostBuf() {
+    if (!ghostB) { var c = document.createElement('canvas'); c.width = 460; c.height = 380; ghostB = { c: c, ctx: c.getContext('2d') }; }
+    return ghostB;
   }
 
   function drawParts(ctx, v) {

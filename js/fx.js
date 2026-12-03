@@ -904,6 +904,18 @@
         for (i = 0; i < n; i++) part('spr', pl.x - dirx * 80 + R(-30, 30), pl.y - diry * 80 + R(-30, 30), -pl.vx * 0.06 + R(-40, 40), -pl.vy * 0.06 + R(-40, 40), R(1.2, 2.0), R(50, 80), R(170, 260), { spr: tint(SPR.smoke, '#3a3133', 'smk'), a0: 0.6, drag: 1.4, layer: 'back', fadeIn: 0.1 });
       }
     }
+    // ---- PERFECT jump slipstream: golden speed streaks peeling off the dog
+    if (pl.slip && pl.slip.t > 0) {
+      var sl = Math.hypot(pl.vx, pl.vy) || 1, sdx = pl.vx / sl, sdy = pl.vy / sl;
+      n = rate('slip', 70, dt);
+      for (i = 0; i < n; i++) part('streak', pl.x - sdx * R(20, 60) + R(-10, 10), pl.y - sdy * R(20, 60) + R(-34, 34), pl.vx * 0.25 - sdx * R(300, 700), pl.vy * 0.25 - sdy * R(300, 700), R(0.25, 0.45), R(2.5, 4.5), 1, { col: pick(['#ffd60a', '#fff3b0', '#ffffff']), add: true, drag: 2.5, len: 0.035 });
+    }
+    // ---- ghost angel dog blessing: a heavenly trail of glowing motes + feathers
+    if (pl.spirit && pl.spirit.t > 0) {
+      n = rate('spirit', 60, dt);
+      for (i = 0; i < n; i++) part('spr', pl.x + R(-50, 30), pl.y + R(-40, 40), pl.vx * 0.3 + R(-80, 80), pl.vy * 0.3 + R(-80, 80), R(0.5, 1.0), R(12, 24), 2, { spr: starSpr(Math.random() < 0.6 ? '#ffffff' : '#fff1b8'), add: true, drag: 1.6, rotate: true, vr: R(-4, 4) });
+      if (rate('spiritFeather', 5, dt)) FX.burst('feathers', pl.x, pl.y, { n: 1, speed: 160, vx: pl.vx * 0.4, vy: pl.vy * 0.3 });
+    }
     // ---- rocket boost
     if (pl.boost) {
       var bl = Math.hypot(pl.boost.ax || 0, pl.boost.ay || 0) || 1;
@@ -1566,7 +1578,7 @@
   E.on('jump', function (e) {
     if (e.quality === 'perfect') {
       FX.hitstop(0.09);
-      FX.banner('PERFECT JUMP!', { color: '#ffd60a', size: 80, dur: 1.9, rays: true, style: 'pop' });
+      FX.banner('PERFECT JUMP!', { color: '#ffd60a', size: 80, dur: 1.9, rays: true, style: 'pop', sub: 'SPEED BOOST!' });
       FX.flash('#ffffff', 0.55); FX.shake(0.5); FX.kick(0, -14);
       FX.burst('sparkle', e.x, e.y, { n: 46, speed: 950 });
       FX.burst('ring', e.x, e.y, { size: 420, color: 'rgba(255,214,10,0.95)', flat: 1, lw: 16, add: true });
@@ -1857,6 +1869,17 @@
     if (!e) return;
     FX.burst('puff', e.x, e.y, { n: 10, speed: 260, color: '#b08a62' });
     FX.popup('DIRT DELIVERED!', e.x, e.y - 40, { color: '#d9a066', size: 26 });
+  });
+  E.on('ghostDog', function (e) {
+    if (!e) return;
+    if (e.phase === 'spot') FX.popup('a ghostly woof...', e.x - 300, e.y + 200, { color: '#e7f0ff', size: 26 });
+    else if (e.phase === 'bless') {
+      FX.banner('GUARDIAN ANGEL PUP!', { color: '#ffffff', stroke: '#2b3a6b', size: 66, sub: 'heavenly boost!', style: 'pop', dur: 2.2, rays: true, rayColor: '#e7f0ff' });
+      FX.flash('#ffffff', 0.5); FX.shake(0.35); FX.hitstop(0.06);
+      FX.burst('feathers', e.x, e.y, { n: 24, speed: 600 });
+      FX.burst('sparkle', e.x, e.y, { n: 40, speed: 800, color: '#ffffff' });
+      FX.burst('ring', e.x, e.y, { size: 380, color: 'rgba(231,240,255,0.95)', flat: 1, lw: 14, add: true });
+    }
   });
   var helmetPopped = false;
   E.on('runStart', function () { helmetPopped = false; falk.last = -99; falk.pending = null; srk.ride = false; });

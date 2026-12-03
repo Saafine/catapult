@@ -1325,6 +1325,19 @@
       if (wings) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; for (var sx = (t * 120) % 30 - 30; sx < bw; sx += 30) ctx.fillRect(bx + sx, by, 10, bh); }
       ctx.restore();
     }
+    // regen tick: a bright pulse at the end of the fill + a small '+' rising from it
+    var ra = w.time - (p.regenAt == null ? -9 : p.regenAt);
+    if (!wings && ra >= 0 && ra < 0.5 && G.state === 'flight') {
+      var pa = 1 - ra / 0.5, ex = bx + bw * fk;
+      ctx.save(); rr(ctx, bx, by, bw, bh, bh / 2); ctx.clip();
+      var pg = ctx.createRadialGradient(ex, by + bh / 2, 0, ex, by + bh / 2, 34 * S);
+      pg.addColorStop(0, 'rgba(255,255,255,' + (0.9 * pa) + ')'); pg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = pg; ctx.fillRect(ex - 34 * S, by, 68 * S, bh);
+      ctx.restore();
+      ctx.save(); ctx.globalAlpha = pa;
+      plain(ctx, '+', ex, by - 4 * S - (1 - pa) * 12 * S, 15 * S, '#b8f2ff', 'center', 900);
+      ctx.restore();
+    }
     if (!wings) {
       var ck = cost / max;
       ctx.fillStyle = 'rgba(10,22,50,0.55)';
@@ -1351,6 +1364,7 @@
     if (p.boost) add('boost', 'rocket', p.boost.t, '#ff922b', 'ROCKET');
     else add('boost', 'rocket', 0);
     add('wings', 'wings', p.wings, '#fff3bf', 'WINGS');
+    add('spirit', 'wings', p.spirit ? p.spirit.t : 0, '#e7f0ff', 'ANGEL BOOST');
     if (p.tow) { var ti = towInfo(p.tow.kind); add('tow', ti.ic, p.tow.t, ti.col, ti.short); }
     else add('tow', 'sleigh', 0);
     add('updraft', 'updraft', p.updraft ? 1 : 0, '#ffc078', 'CHINOOK', true);

@@ -139,11 +139,13 @@ const SCENARIOS = {
   async chinook(page) {
     await page.evaluate(() => {
       const D = DL.debug;
-      D.teleport({ x: 40000, y: 600, vx: 900, vy: -200 });
+      D.teleport({ x: 40000, y: 900, vx: 900, vy: -100 });
       D.clearObjects();
-      D.spawn('chinook', 40400, 0);
+      D.spawn('chinook', 40420, 880);
     });
-    await sleep(900);
+    await sleep(350);
+    await snap(page, 'chinook-in');
+    await sleep(350);
     const s = await snapshot(page);
     check(s.vy > 0, 'chinook lifts the dog (vy=' + s.vy.toFixed(0) + ')');
     await snap(page, 'chinook');
@@ -261,8 +263,10 @@ const SCENARIOS = {
       for (const d of [{ vx: 900, vy: -300 }, { vx: 1600, vy: -900 }, { vx: 1300, vy: -2600 }]) {
         D.startRun({ dog: 'maple', seed: 4321, power: 0.86, jumpQuality: 'perfect' });
         D.fastForward(15, () => G.state === 'flight');
-        D.teleport({ x: 30000, y: 2700, vx: d.vx, vy: d.vy }); D.setPlayer({ stamina: 0 });
+        D.teleport({ x: 30000, y: 2700, vx: d.vx, vy: d.vy }); D.setPlayer({ stamina: 0, slip: null });
         DL.Objects.update(0, G.world);
+        // a floating Chinook pocket would lift the dive back up (by design); this test is about the ground
+        G.world.objects = G.world.objects.filter((o) => o.type !== 'chinook');
         seen = {}; for (const o of G.world.objects) seen[o.id] = { fresh: false, drawn: true, prev: true };
         cur = { reveal: null };
         const t0 = performance.now();
@@ -372,7 +376,7 @@ const SCENARIOS = {
   },
 
   async dash(page) {
-    // U6/U8 (controls): stamina regen (CFG.STAMINA_REGEN 1.0/s, was 0.5), dashing down is free and works at 0 stamina,
+    // U6/U8 (controls): stamina regen (CFG.STAMINA_REGEN per 1 s tick), dashing down is free and works at 0 stamina,
     // stomp tiredness bounds free stomp chains, player.spaceT counts continuous seconds in space
     const r = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, C = DL.CFG, out = {};
@@ -380,10 +384,10 @@ const SCENARIOS = {
       D.setPlayer({ stamina: 0 });
       for (let i = 0; i < 120 * 4; i++) { D.teleport({ x: 50000, y: 6000, vx: 800, vy: 0 }); G.step(C.STEP); }
       out.regen4s = G.world.player.stamina;
-      D.clearObjects(); D.teleport({ x: 60000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0 });
+      D.clearObjects(); D.teleport({ x: 60000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0, regenT: 0 });
       const st0 = G.world.stats.stomps; DL.Input.press('down'); G.step(C.STEP);
       out.downStomp = G.world.stats.stomps - st0; out.downStamina = G.world.player.stamina;
-      D.teleport({ x: 61000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false });
+      D.teleport({ x: 61000, y: 260, vx: 1200, vy: -600 }); D.setPlayer({ stamina: 0, stomping: false, regenT: 0 });
       DL.Input.press('action'); G.step(C.STEP);
       out.spaceStomp = G.world.stats.stomps - st0;
       // tiredness: the 1st stomp bounce vs one after many stomps in a row (fully tired = the plain bounce it
@@ -422,7 +426,8 @@ const SCENARIOS = {
       return out;
     });
     console.log('   dash:', JSON.stringify(r));
-    check(Math.abs(r.regen4s - 4) < 0.05, 'stamina regen 1.0/s in flight (' + r.regen4s.toFixed(2) + ' after 4 s)');
+    const DL_REGEN = await page.evaluate(() => DL.CFG.STAMINA_REGEN);
+    check(r.regen4s >= 3 * DL_REGEN - 0.01 && r.regen4s <= 4 * DL_REGEN + 0.01, 'stamina regen ticks ' + DL_REGEN + ' every second in flight (' + r.regen4s.toFixed(2) + ' after 4 s)');
     check(r.downStomp === 1 && r.downStamina < 0.05, '↓ stomps at zero stamina, costs nothing');
     check(r.spaceStomp === 2, 'SPACE in the stomp zone stomps at zero stamina');
     check(r.freshVy > 1000 && r.tiredVy < r.freshVy * 0.7 && r.tiredVy > 300, 'stomp tiredness lowers the bounce after many stomps (' + Math.round(r.freshVy) + ' -> ' + Math.round(r.tiredVy) + ')');
@@ -618,6 +623,25 @@ const SCENARIOS = {
     await snap(page, 'scoreboard');
   },
 
+  async ghost(page) {
+    // easter egg: ghost of an angel dog above the clouds; touching it = huge spirit boost + angel wings
+    await page.evaluate(() => { window.__gd = []; DL.events.on('ghostDog', (e) => window.__gd.push(e.phase)); });
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 70000, y: 5200, vx: 1300, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 100 }); DL.Objects.spawnGhostDog(); });
+    await sleep(900);
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001)); await sleep(250);
+    await snap(page, 'ghost-spot');
+    const g0 = await page.evaluate(() => { const o = DL.Game.world.objects.find((q) => q.type === 'ghostDog'); const v = DL.Game.view; return o && { onScreen: v.sx(o.x) < v.w + 50, dx: Math.round(o.x - DL.Game.world.player.x) }; });
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+    const before = await page.evaluate(() => ({ vx: DL.Game.world.player.vx, vy: DL.Game.world.player.vy }));
+    await waitFor(page, () => window.__gd.includes('bless'), 8000);
+    await sleep(900);
+    await snap(page, 'ghost-bless');
+    const after = await page.evaluate(() => { const p = DL.Game.world.player; return { vx: p.vx, vy: p.vy, wings: p.wings, spirit: !!p.spirit }; });
+    check(g0 && g0.dx > 0, 'ghost dog spawns ahead of the dog (' + JSON.stringify(g0) + ')');
+    check(after.vx > before.vx + 1200 && after.wings > 0, 'angel boost: vx ' + Math.round(before.vx) + ' -> ' + Math.round(after.vx) + ', vy ' + Math.round(after.vy) + ', wings ' + (after.wings || 0).toFixed(1));
+    console.log('   ghost events:', (await page.evaluate(() => window.__gd)).join(' '));
+  },
+
   async music(page) {
     // background track: Ride of the Valkyries (1921, public domain) during a run only, synth tune on menus/results
     const A = () => page.evaluate(() => DL.Audio._state().bgm);
@@ -684,7 +708,7 @@ const SCENARIOS = {
     check(vy > 1000, 'trampoline launches upward (vy=' + Math.round(vy) + ')');
     await sleep(120);
     await snap(page, 'trampoline');
-    await trial('chinook updraft', new Function(base(46000, 500, 800, -100) + "DL.debug.spawn('chinook', 46300, 0);"), () => window.__pk.includes('updraft:enter'));
+    await trial('chinook updraft', new Function(base(46000, 500, 800, -100) + "DL.debug.spawn('chinook', 46300, 480);"), () => window.__pk.includes('updraft:enter'));
     await trial('santa sleigh', new Function(base(50000, 1600, 1200, 0) + "DL.debug.spawn('sleigh', 50300, 1600, { vx: 0 });"), () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'sleigh');
     await trial('santa gifts on release', () => {}, () => window.__pk.includes('santa-gifts'), 6000);
     console.log('   pickup events:', [...new Set(await page.evaluate(() => window.__pk))].join(' '));
@@ -1051,7 +1075,7 @@ const SCENARIOS = {
   }
 };
 
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
