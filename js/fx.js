@@ -1784,7 +1784,17 @@
   E.on('crash', function (e) {
     killPopups(); // gift counters etc. get out of the way of SPLAT / KABOOM
     queueFalked(e.kind === 'splat' ? 'splat' : 'kaboom');
-    if (e.kind === 'splat') {
+    if (e.kind === 'splat' && e.cause === 'roof') {
+      // missed the jump: face-first into the snow below the roof (no ice hole, no water)
+      FX.hitstop(0.12);
+      FX.slowmo(0.2, 1.6);
+      FX.banner('SPLAT!', { color: '#ff6b6b', stroke: '#3a0a10', size: 104, dur: 2.5, style: 'slam', sub: 'no jump, no flight!' });
+      FX.shake(0.7); FX.kick(0, 24); FX.flash('#ffffff', 0.4);
+      FX.burst('snow', e.x, 0, { n: 70, speed: 1000 });
+      FX.burst('puff', e.x, 30, { n: 14, speed: 420, color: '#f1f3f5' });
+      FX.burst('ring', e.x, 4, { size: 420, color: 'rgba(255,255,255,0.95)', lw: 16 });
+      lensSplat(5);
+    } else if (e.kind === 'splat') {
       FX.hitstop(0.12);
       FX.slowmo(0.2, 1.8);
       FX.banner('SPLAT!', { color: '#ff6b6b', stroke: '#3a0a10', size: 104, dur: 2.5, style: 'slam', sub: 'into the ice hole!' });
@@ -1886,11 +1896,11 @@
   // space traffic: CLANK on a hit, CLOSE CALL on a near miss, a one-time tip when the first one shows up
   E.on('sat', function (e) {
     if (!e) return;
-    if (e.phase === 'spot') FX.popup(e.kind === 'starlink' ? 'SATELLITE TRAIN! dodge it!' : 'SATELLITE AHEAD! dodge it!', e.x - 200, e.y + 330, { color: '#ffa8a8', size: 28 });
+    if (e.phase === 'spot') FX.popup('SATELLITE AHEAD! dodge it!', e.x - 200, e.y + 330, { color: '#ffa8a8', size: 28 });
     else if (e.phase === 'near') FX.popup('CLOSE CALL! +stamina', e.x, e.y + 180, { color: '#8ce99a', size: 28 });
     else if (e.phase === 'hit') {
       FX.hitstop(0.09);
-      FX.banner('CLANK!', { color: '#d0ebff', stroke: '#1b2a4a', size: 78, dur: 1.2, style: 'slam', sub: e.kind === 'starlink' ? 'mind the satellite train!' : 'watch out for satellites!' });
+      FX.banner('CLANK!', { color: '#d0ebff', stroke: '#1b2a4a', size: 78, dur: 1.2, style: 'slam', sub: 'watch out for satellites!' });
       FX.flash('#e7f5ff', 0.45); FX.shake(0.55); FX.kick(R(-12, 12), 14);
       FX.burst('spark', e.x, e.y, { n: 36, speed: 900, color: '#ffe066' });
       FX.burst('stars', e.x, e.y, { n: 10, speed: 500 });

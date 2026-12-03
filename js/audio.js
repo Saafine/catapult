@@ -960,6 +960,7 @@
   on('missedJump', function () { A.play('missed'); });
   on('flap', function (e) { A.play(e.wings ? 'flapWings' : 'flap'); });
   on('flapFail', function () { A.play('tired'); });
+  on('stompCooldown', function () { A.play('tired'); });
   on('stomp', function () { A.play('stomp'); });
   on('stompLand', function () { A.play('stompLand'); });
   on('bounce', function (e) { if (e.kind === 'ice') A.play('iceBounce', e); else if (e.kind !== 'stomp' && e.kind !== 'trampoline') A.play('bounce', e); });

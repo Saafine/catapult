@@ -439,6 +439,7 @@
   var ENDINGS = {
     landed: ['TOUCHDOWN!', 'Safe landing in the snow'],
     splat: ['SPLAT!', 'Face-first into a snow hole'],
+    roof: ['SPLAT!', 'Missed the jump: straight off the roof'],
     kaboom: ['KABOOM!', 'Meteor impact crater'],
     timeout: ['STILL FLYING!', 'Out of time']
   };
@@ -452,12 +453,13 @@
   UI.falkerRank = falkerRank;
   var QUIPS = {
     landed: ['Stuck the landing. Nothing went sideways today &mdash; the crew is suspicious.', 'Clean touchdown. The Falkers on the roof want that on the safety poster.', 'Smooth landing. Somebody check the dog for a hard-hat sticker.'],
+    roof: ['No jump, no flight. The roof crew is already drawing a chalk outline in the snow.', 'Gravity: 1, Falker: 0. Hit the jump next time!', 'That was a drop, not a launch. Time the jump at the lip!'],
     splat: ['Ice hole 1, Falker 0. Back to the drawing board!', 'Face-first, tail up. A classic Falker move.', 'Splash! Maintenance says the hole was there before the dog. Probably.'],
     kaboom: ['That is not a landing, that is a renovation. A true Falk-tastrophe.', 'The crater has been added to the site plan.', 'Meteor-grade arrival. The incident report needs a second page.'],
     timeout: ['Still flying! Someone tell HR this dog is technically still on the clock.', 'Out of time, not out of altitude. Falkers never really land.']
   };
   function quipFor(r) {
-    var list = QUIPS[r.ending] || QUIPS.landed, h = Math.floor((r.dist || 0) * 7 + (r.presents || 0) * 13 + (r.runTime || 0) * 31);
+    var list = (r.cause === 'roof' && QUIPS.roof) || QUIPS[r.ending] || QUIPS.landed, h = Math.floor((r.dist || 0) * 7 + (r.presents || 0) * 13 + (r.runTime || 0) * 31);
     return list[Math.abs(h) % list.length];
   }
   function townTrack(dist) {
@@ -475,7 +477,7 @@
     var pc = el('canvas', 'rc-dog');
     head.appendChild(pc);
     portraits.push({ canvas: pc, id: r.dogId, i: 0, kind: 'result' });
-    var end = ENDINGS[r.ending] || ENDINGS.landed;
+    var end = (r.cause === 'roof' && ENDINGS.roof) || ENDINGS[r.ending] || ENDINGS.landed;
     head.appendChild(el('div', 'rc-title', '<div class="ending ' + r.ending + '"><span class="eico">' + (ENDING_ICON[r.ending] || '') + '</span>' + end[0] + '</div><div class="ending-sub">' + esc(r.dogName) + ' &middot; ' + end[1] + '</div>'));
     card.appendChild(head);
 
@@ -1400,8 +1402,36 @@
       ctx.fillStyle = 'rgba(10,22,50,0.55)';
       for (var tt = ck; tt < 1 - ck * 0.3; tt += ck) ctx.fillRect(bx + bw * tt - 1, by + 3, 2, bh - 6);
     }
+    if (G.state === 'flight' && G.stompCharge) drawDash(ctx, x + bw + 28 * S + 12 * S, y, panelH, S, t, p);
     return y;
   }
+  // dash-down badge right of the stamina panel: one dash per CFG.STOMP_COOLDOWN s. A pie fills while it
+  // recharges (seconds left in the middle); ready = bright arrow + pulse; a denied dash flashes it red.
+  function drawDash(ctx, x, y, h, S, t, p) {
+    var ch = G.stompCharge(), ready = ch >= 1, r = h / 2, cx = x + r, cy = y + r;
+    var deny = performance.now() - (hud.dashDenyAt || -1e9) < 450;
+    panel(ctx, x, y, h, h, r, deny ? 'rgba(140,20,30,0.85)' : null);
+    ctx.save();
+    if (!ready) {
+      ctx.fillStyle = 'rgba(116,192,252,0.35)';
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r - 5 * S, -Math.PI / 2, -Math.PI / 2 + ch * Math.PI * 2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#74c0fc'; ctx.lineWidth = 3 * S;
+      ctx.beginPath(); ctx.arc(cx, cy, r - 4 * S, -Math.PI / 2, -Math.PI / 2 + ch * Math.PI * 2); ctx.stroke();
+      plain(ctx, Math.ceil(((p.stompReadyAt || 0) - p.t) - 1e-6) + '', cx, cy + 1 * S, 17 * S, '#cfe3ff', 'center', 900);
+    } else {
+      var pu = 0.5 + 0.5 * Math.sin(t * 5);
+      ctx.strokeStyle = 'rgba(116,192,252,' + (0.6 + 0.4 * pu) + ')'; ctx.lineWidth = 3 * S;
+      ctx.beginPath(); ctx.arc(cx, cy, r - 4 * S, 0, Math.PI * 2); ctx.stroke();
+      // down arrow
+      ctx.fillStyle = '#ffffff';
+      var a = 9 * S, ay = cy + 2 * S + pu * 1.5 * S;
+      ctx.fillRect(cx - 3 * S, ay - 13 * S, 6 * S, 10 * S);
+      ctx.beginPath(); ctx.moveTo(cx - a, ay - 4 * S); ctx.lineTo(cx + a, ay - 4 * S); ctx.lineTo(cx, ay + 8 * S); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    plain(ctx, 'DASH', cx, y - 8 * S, 10 * S, ready ? '#a5d8ff' : '#8aa0c0', 'center', 900);
+  }
+  DL.events.on('stompCooldown', function () { hud.dashDenyAt = performance.now(); });
 
   // tow kinds -> HUD timer icon / colours / labels (ufo, heli, sleigh, and the rare space rocket ride)
   function towInfo(kind) {
@@ -1485,6 +1515,7 @@
 
   function drawPrompts(ctx, v, w, L, t) {
     var p = w.player, S = L.S;
+    if (p.doomed) return; // missed jump: falling off the roof, nothing to press
     var px = U.clamp(v.sx(v.player.x), 150 * S, v.w - 150 * S), py = U.clamp(v.sy(v.player.y), 170 * S, v.h - 170 * S);
     function prompt(label, col, yy, size, mash, side) {
       size = size || 30;
@@ -1511,7 +1542,7 @@
       bar(ctx, px - 90 * S, hy + 20 * S, 180 * S, 10 * S, p.heat, p.heat > 0.7 ? '#ff4d4d' : '#ff922b', 'rgba(10,22,50,0.7)');
     }
     if (p.holeRisk && (p.stomping || p.stamina >= CFG.FLAP_COST)) prompt('HOP!', '#ffa8a8', next(56 * S), 32); // hole below: SPACE hops (↓ still stomps)
-    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping) prompt(p.stompTired ? 'STOMP (TIRED)' : 'STOMP!', p.stompTired ? '#ffa94d' : '#74c0fc', next(56 * S), 32, false, inputMode === 'mouse' ? 'right' : null); // p.stompTired: game.js fatigue
+    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping && G.stompReady()) prompt(p.stompTired ? 'STOMP (TIRED)' : 'STOMP!', p.stompTired ? '#ffa94d' : '#74c0fc', next(56 * S), 32, false, inputMode === 'mouse' ? 'right' : null); // p.stompTired: game.js fatigue
     if (p.tow) {
       var tI = towInfo(p.tow.kind), tLbl = tI.long + ' ' + Math.max(0, p.tow.t).toFixed(1) + 's';
       var tPos = p.tow.kind === 'spaceRocket' && p.tow.obj ? rocketLabelPos(ctx, v, p.tow.obj, tLbl, px, Math.min(cy, maxY), S) : null;

@@ -96,6 +96,14 @@ const SCENARIOS = {
     const mb = await page.evaluate(() => DL.FX.layoutInfo().banners.map((b) => b.text));
     check(mb.includes('FALK OFF THE ROOF!') && !mb.some((t) => /FALKED/i.test(t)), 'missed jump shows FALK OFF THE ROOF! (' + mb.join(' | ') + ')');
     await snap(page, 'missed');
+    // a missed jump is fatal: no flapping or dashing out of it, the dog SPLATs where it lands
+    const f0 = await page.evaluate(() => DL.Game.world.stats.flaps);
+    for (let i = 0; i < 6; i++) { await page.mouse.click(640, 360); await page.mouse.click(640, 360, { button: 'right' }); await sleep(60); }
+    await waitFor(page, () => DL.Game.state === 'end' || DL.Game.state === 'results', 9000);
+    const mr = await page.evaluate(() => ({ r: DL.Game.world.result, flaps: DL.Game.world.stats.flaps, stomps: DL.Game.world.stats.stomps }));
+    check(mr.r && mr.r.ending === 'splat' && mr.r.cause === 'roof' && mr.flaps === f0 && mr.stomps === 0, 'missed jump crashes, no recovery (' + JSON.stringify({ ending: mr.r && mr.r.ending, cause: mr.r && mr.r.cause, km: mr.r && +(mr.r.dist / 1200).toFixed(2), flaps: mr.flaps, stomps: mr.stomps }) + ')');
+    await sleep(500);
+    await snap(page, 'missed-splat');
   },
 
   async flight(page) {
@@ -384,6 +392,9 @@ const SCENARIOS = {
     // stomp tiredness bounds free stomp chains, player.spaceT counts continuous seconds in space
     const r = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, C = DL.CFG, out = {};
+      // the stomp mechanics below (zero stamina, tiredness, chains) are tested with the 5 s dash cooldown off;
+      // the cooldown itself is checked at the end
+      const CD = C.STOMP_COOLDOWN; C.STOMP_COOLDOWN = 0;
       D.startRun({ dog: 'maple', seed: 11 }); D.teleport({ x: 50000, y: 6000, vx: 800, vy: 0 }); D.clearObjects(); D.setTimeScale(0.0001);
       D.setPlayer({ stamina: 0 });
       for (let i = 0; i < 120 * 4; i++) { D.teleport({ x: 50000, y: 6000, vx: 800, vy: 0 }); G.step(C.STEP); }
@@ -427,12 +438,35 @@ const SCENARIOS = {
       out.spaceT2 = D.getSnapshot().spaceT;
       D.teleport({ x: 71000, y: C.SPACE_Y * 0.9, vx: 1000, vy: 0 }); G.step(C.STEP); out.spaceTBand = D.getSnapshot().spaceT;
       D.teleport({ x: 72000, y: C.SPACE_Y * 0.8, vx: 1000, vy: 0 }); G.step(C.STEP); out.spaceTBelow = D.getSnapshot().spaceT;
+      // dash cooldown: one dash down per STOMP_COOLDOWN s (↓ / right click and the auto-stomp near the ground)
+      C.STOMP_COOLDOWN = CD; D.clearObjects();
+      const hold = (y, vy) => D.teleport({ x: 120000, y, vx: 1200, vy });
+      let denied = 0; const hd = DL.events.on('stompCooldown', () => denied++);
+      hold(900, -600); D.setPlayer({ stompReadyAt: 0, stomping: false, tumble: 0, stun: 0, stamina: 100, flapCd: 0 });
+      const cs0 = G.world.stats.stomps, cf0 = G.world.stats.flaps;
+      DL.Input.press('down'); G.step(C.STEP);
+      const after1 = G.world.stats.stomps - cs0; D.setPlayer({ stomping: false });
+      DL.Input.press('down'); G.step(C.STEP);
+      const after2 = G.world.stats.stomps - cs0;
+      // in the stomp zone while recharging: SPACE / left click flaps instead of stomping
+      hold(240, -600); D.setPlayer({ stomping: false, flapCd: 0 }); DL.Input.press('action'); G.step(C.STEP);
+      const zoneFlap = G.world.stats.flaps - cf0, zoneStomp = G.world.stats.stomps - cs0;
+      const t0 = G.world.player.t, ch0 = G.stompCharge();
+      while (G.world.player.t - t0 < CD - 0.3) { hold(900, -600); D.setPlayer({ stomping: false }); G.step(C.STEP); }
+      DL.Input.press('down'); G.step(C.STEP); const at47 = G.world.stats.stomps - cs0;
+      while (!G.stompReady()) { hold(900, -600); D.setPlayer({ stomping: false }); G.step(C.STEP); }
+      const readyAfter = +(G.world.player.t - t0).toFixed(2);
+      DL.Input.press('down'); G.step(C.STEP); const at5 = G.world.stats.stomps - cs0;
+      DL.events.off('stompCooldown', hd);
+      out.cd = { after1, after2, zoneFlap, zoneStomp, at47, readyAfter, at5, denied, ch0: +ch0.toFixed(2) };
       return out;
     });
     console.log('   dash:', JSON.stringify(r));
     const DL_REGEN = await page.evaluate(() => DL.CFG.STAMINA_REGEN);
     check(r.regen4s >= 3 * DL_REGEN - 0.01 && r.regen4s <= 4 * DL_REGEN + 0.01, 'stamina regen ticks ' + DL_REGEN + ' every second in flight (' + r.regen4s.toFixed(2) + ' after 4 s)');
     check(r.downStomp === 1 && r.downStamina < 0.05, '↓ stomps at zero stamina, costs nothing');
+    check(r.cd.after1 === 1 && r.cd.after2 === 1 && r.cd.zoneFlap === 1 && r.cd.zoneStomp === 1 && r.cd.at47 === 1 && r.cd.at5 === 2 && r.cd.denied >= 2 && r.cd.readyAfter > 4.6 && r.cd.ch0 < 0.1,
+      'one dash down per 5 s; while recharging ↓ is refused and a click near the ground flaps (' + JSON.stringify(r.cd) + ')');
     check(r.spaceStomp === 2, 'SPACE in the stomp zone stomps at zero stamina');
     check(r.freshVy > 1000 && r.tiredVy < r.freshVy * 0.7 && r.tiredVy > 300, 'stomp tiredness lowers the bounce after many stomps (' + Math.round(r.freshVy) + ' -> ' + Math.round(r.tiredVy) + ')');
     check(r.holeTired === 1 && r.holeVy > 1000, 'a tired stomp that would come down in a hole is a full-power stomp (' + Math.round(r.holeVy) + ')');
@@ -441,7 +475,7 @@ const SCENARIOS = {
     check(r.windMinVx >= 100, 'arctic wind never blows the dog backwards (min vx ' + r.windMinVx + ', was about -500 after a push)');
     check(Math.abs(r.spaceT2 - 2) < 0.05 && Math.abs(r.spaceTBand - r.spaceT2) < 0.05 && r.spaceTBelow === 0, 'player.spaceT counts space time, holds in the band, resets below 0.84*SPACE_Y');
     // real keyboard: zero stamina, ↓ in the stomp zone still dashes down (STOMP! prompt shown)
-    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.startRun({ dog: 'maple', seed: 12 }); D.teleport({ x: 110000, y: 280, vx: 1200, vy: -500 }); D.clearObjects(); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0, flapCd: 0 }); D.setTimeScale(0.08); });
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.startRun({ dog: 'maple', seed: 12 }); D.teleport({ x: 110000, y: 280, vx: 1200, vy: -500 }); D.clearObjects(); D.setPlayer({ stamina: 0, stomping: false, stompTire: 0, flapCd: 0, stompReadyAt: 0 }); D.setTimeScale(0.08); });
     await sleep(250);
     await snap(page, 'dash-prompt');
     const n0 = (await snapshot(page)).stats.stomps;
@@ -485,7 +519,7 @@ const SCENARIOS = {
     await sleep(60);
     s = await snapshot(page);
     check(s.stats.flaps === st0.flaps + 1 && s.stats.stomps === st0.stomps, 'ArrowUp in the stomp zone = flap, not stomp');
-    await page.evaluate(() => { DL.debug.teleport({ x: 103000, y: 240, vx: 1000, vy: -600 }); DL.debug.setPlayer({ stamina: 100, stomping: false }); });
+    await page.evaluate(() => { DL.debug.teleport({ x: 103000, y: 240, vx: 1000, vy: -600 }); DL.debug.setPlayer({ stamina: 100, stomping: false, stompReadyAt: 0 }); }); // dash recharged (one per 5 s)
     await sleep(40);
     await page.keyboard.press('Space');
     await sleep(60);
@@ -688,9 +722,6 @@ const SCENARIOS = {
       reset(300000); A = ahead(900); const st0 = G.world.player.stamina;
       D.spawn('satellite', A[0], A[1] - 165, { ang: 0, spin: 0, vx: 0 });
       fly(0.8); out.near = { ev: ev.join(' '), gain: G.world.player.stamina - st0 };
-      reset(400000); A = ahead(900);
-      D.spawn('starlink', A[0] - 2 * 230 * Math.cos(0.2), A[1] - 2 * 230 * Math.sin(0.2), { ang: 0.2, n: 8, spd: 0, w: 2000 });
-      fly(0.8); out.train = { ev: ev.join(' '), knocked: Object.keys((G.world.objects.find((o) => o.type === 'starlink') || {}).knocked || {}).join(',') };
       // invulnerable while riding the angel-dog boost
       reset(500000); A = ahead(900); D.setPlayer({ spirit: { t: 3, ax: 0, ay: 0 } });
       D.spawn('satellite', A[0], A[1], { ang: 0, spin: 0, vx: 0 });
@@ -698,21 +729,19 @@ const SCENARIOS = {
       // they actually get generated in space cells
       const w = G.world; D.clearObjects(true); w.noSpawn = false;
       for (let i = 100; i < 160; i++) for (let bb = 4; bb < 6; bb++) DL.Objects._genCell(w, i, bb);
-      out.gen = { sat: w.objects.filter((o) => o.type === 'satellite').length, train: w.objects.filter((o) => o.type === 'starlink').length };
+      out.gen = { sat: w.objects.filter((o) => o.type === 'satellite').length, other: w.objects.filter((o) => !['present', 'rocket', 'satellite'].includes(o.type)).map((o) => o.type) };
       DL.events.off('sat', h);
       return out;
     });
     check(/hit:satellite/.test(r.hit.ev) && r.hit.vx < 2000 && r.hit.hits === 1 && r.hit.knocked, 'flying into a satellite = CLANK, slowed, satellite knocked away (' + JSON.stringify(r.hit) + ')');
     check(/near:satellite/.test(r.near.ev) && !/hit/.test(r.near.ev) && r.near.gain >= 3, 'skimming past a satellite = CLOSE CALL + stamina (' + JSON.stringify(r.near) + ')');
-    check(/hit:starlink/.test(r.train.ev) && /^\d+$/.test(r.train.knocked), 'satellite train: the sat you hit gets knocked out of line (' + JSON.stringify(r.train) + ')');
     check(r.spirit === 0, 'angel boost passes through satellites');
-    check(r.gen.sat > 20 && r.gen.train > 5, 'satellites and trains spawn in space (' + JSON.stringify(r.gen) + ')');
+    check(r.gen.sat > 20 && !r.gen.other.length, 'satellites (and no satellite trains) spawn in space (' + JSON.stringify(r.gen) + ')');
     // visual
     await page.evaluate(() => {
       const D = DL.debug, G = DL.Game; D.clearObjects(); D.teleport({ x: 600000, y: 11500, vx: 2200, vy: 0 }); D.setPlayer({ stamina: 50, tumble: 0 });
       const p = G.world.player;
       D.spawn('satellite', p.x + 1300, p.y - 60, { ang: 0.3, spin: 0, vx: 0, v: 0 });
-      D.spawn('starlink', p.x + 300, p.y - 800, { ang: 0.15, n: 8, spd: 200, w: 2000 });
       for (let i = 0; i < 30; i++) G.step(DL.CFG.STEP);
       D.setTimeScale(0.0001);
     });

@@ -153,7 +153,7 @@
       // cancels a stomp into a hole with a HOP, stomps only where the stomp lands safely, else flaps.
       if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stomping || p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }
-      if (p.inStompZone && !p.stomping) { Input.press('action'); return; } // stomps are free (no stamina)
+      if (p.inStompZone && !p.stomping && G.stompReady()) { Input.press('action'); return; } // stomps are free (no stamina), one per STOMP_COOLDOWN s
       if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
       else if (p.onGround && p.stamina > 30) Input.press('action');
     }

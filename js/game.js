@@ -267,7 +267,9 @@
     var w = G.world, p = w.player, r = w.ramp, sl = w.sled;
     var speed = r.v * CFG.JUMP_MULT.missed;
     p.vx = speed; p.vy = 40;
-    p.tumble = 1.25; p.spin = 7;
+    // a missed jump is fatal: the dog tumbles off the roof, can't flap / dash / grab anything and SPLATs
+    // face-first into the snow where it lands (crash 'splat', cause 'roof')
+    p.tumble = 30; p.spin = 7; p.doomed = true;
     sl.vx = speed * 0.95; sl.vy = 20; sl.spin = 4;
     takeoffCommon('missed');
     E.emit('missedJump', { x: p.x, y: p.y, speed: speed });
@@ -277,7 +279,7 @@
   /* ------------------------------------------------------------ flight */
   function flap() {
     var w = G.world, p = w.player, dog = w.dog.stats;
-    if (p.flapCd > 0 || p.stun > 0 || p.tumble > 0) return;
+    if (p.flapCd > 0 || p.stun > 0 || p.tumble > 0 || p.doomed) return;
     var cost = p.wings > 0 ? 0 : CFG.FLAP_COST * dog.flapCost;
     var vy = Math.max(p.vy, 0) * 0.35 + CFG.FLAP_VY * dog.flap * (p.wings > 0 ? 1.15 : 1);
     // already rising faster than a flap would (e.g. SPACE a frame after a stomp bounce): no flap, no cost
@@ -298,9 +300,17 @@
   }
   G.flap = flap;
 
+  /** dash down available? (one per CFG.STOMP_COOLDOWN s) */
+  function stompReady(p) { return !(p.t < (p.stompReadyAt || 0)); }
+  G.stompReady = function () { var w = G.world; return !!w && stompReady(w.player); };
+  /** 0..1 dash cooldown progress (1 = ready) for the HUD */
+  G.stompCharge = function () { var w = G.world; if (!w) return 1; var p = w.player; return U.clamp(1 - ((p.stompReadyAt || 0) - p.t) / CFG.STOMP_COOLDOWN, 0, 1); };
+
   function stomp() {
     var w = G.world, p = w.player;
-    if (p.stomping || p.stun > 0 || p.tumble > 0) return false;
+    if (p.stomping || p.stun > 0 || p.tumble > 0 || p.doomed) return false;
+    if (!stompReady(p)) { E.emit('stompCooldown', { x: p.x, y: p.y, left: p.stompReadyAt - p.t }); return false; }
+    p.stompReadyAt = p.t + (CFG.STOMP_COOLDOWN || 0);
     // dashing down is free (CFG.STOMP_COST = 0): it works even at zero stamina
     var sc = CFG.STOMP_COST || 0;
     if (sc > 0 && p.stamina < sc) { E.emit('flapFail', { x: p.x, y: p.y }); return false; }
@@ -373,16 +383,16 @@
   }
   G.stompRescue = function () { var w = G.world; if (w && w.player.stomping) stompRescue(holeInPath(w, w.player)); };
 
-  function crash(kind) {
+  function crash(kind, cause) {
     var w = G.world, p = w.player;
     if (p.crashed) return;
-    p.crashed = true;
+    p.crashed = true; w.crashCause = cause || null;
     p.mode = kind === 'kaboom' ? 'crater' : 'splat';
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
     p.meteor = false; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
-    E.emit('crash', { kind: kind, x: p.x, y: 0, vx: vx, vy: vy });
+    E.emit('crash', { kind: kind, cause: cause || null, x: p.x, y: 0, vx: vx, vy: vy });
     endRun(kind);
   }
   G.crash = crash;
@@ -392,6 +402,7 @@
     if (G.state === 'end' || G.state === 'results') return;
     w.result = {
       ending: ending,                    // 'landed' | 'splat' | 'kaboom' | 'timeout'
+      cause: w.crashCause || null,       // 'roof' = missed the jump (splat off the roof), else null
       dist: Math.max(0, p.x),
       dogId: w.dogId, dogName: w.dog.name,
       maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
@@ -431,7 +442,7 @@
     p.squash = Math.max(0, p.squash - dt * 4);
     p.stompTire = Math.max(0, (p.stompTire || 0) - (CFG.STOMP_TIRE_RECOVER || 0) * dt);
     p.stompTired = p.stompTire + 1 > (CFG.STOMP_FATIGUE_AFTER || 1e9); // the next stomp lands tired (HUD cue)
-    if (p.tumble > 0) { p.tumble -= dt; p.spin *= Math.exp(-1.2 * dt); }
+    if (p.tumble > 0) { p.tumble -= dt; if (!p.doomed) p.spin *= Math.exp(-1.2 * dt); }
     if (p.frozen > 0) { p.frozen -= dt; if (p.frozen <= 0) thaw(true); }
     else if (p.frozen < 0) p.frozen = 0; // never leave a negative freeze behind (it disabled the stomp zone + hole checks)
 
@@ -457,7 +468,7 @@
         // SPACE mashed for a stomp that just landed: swallowed (it used to flap right off the stomp bounce)
       } else if (act) {
         if (p.stomping && hole) stompRescue(hole);                 // flap cancels a stomp heading into a hole
-        else if (p.inStompZone && !upKey && !(hc && hc.stomp)) stomp(); // SPACE near the ground = stomp, unless it would land in a hole
+        else if (p.inStompZone && !upKey && !(hc && hc.stomp) && stompReady(p)) stomp(); // SPACE near the ground = stomp (if the dash is ready), unless it would land in a hole
         else flap();
       }
     }
@@ -604,6 +615,7 @@
     var w = G.world, p = w.player, dog = w.dog.stats;
     var hit = DL.Objects && DL.Objects.groundContact ? DL.Objects.groundContact(w, p.x) : null;
     if (p.meteor) { p.y = 0; crash('kaboom'); return; }
+    if (p.doomed) { crash('splat', 'roof'); return; }
     if (hit && hit.type === 'hole') { crash('splat'); return; }
     if (p.onGround && p.vy <= 0 && !(hit && hit.type === 'trampoline')) { p.y = 0; p.vy = 0; return; }
     var impact = Math.max(0, -p.vy);

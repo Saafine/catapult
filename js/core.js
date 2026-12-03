@@ -54,6 +54,7 @@
     STOMP_ZONE: 300,             // altitude below which SPACE becomes STOMP when descending
     STOMP_VY: -1700,
     STOMP_COST: 0,               // dashing down is free (was 12) and works at zero stamina
+    STOMP_COOLDOWN: 5,           // s: one dash down per 5 s (explicit ↓ / right-click and the auto-stomp near the ground)
     // Free stomps would make the stomp kick an endless energy source (~1050+ u/s up every bounce, and a chain
     // keeps a speed floor), so a long burst of stomps tires the dog instead of costing stamina: p.stompTire
     // +1 per stomp landing, recovers STOMP_TIRE_RECOVER per s. The first STOMP_FATIGUE_AFTER stomps of a burst
