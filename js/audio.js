@@ -489,6 +489,13 @@
       for (var i = 0; i < 16; i++) bell(R(2200, 6500), R(0.12, 0.4), R(0.03, 0.07), t + R(0, 0.45), { ratio: 2.76, index: R(1, 2.5), rev: 0.3, pan: R(-0.7, 0.7) });
     },
     updraft: function () { var t = ctx.currentTime; whoosh(1.4, 0.32, 180, 1100, t, 0.8); tone('sine', 196, 392, 1.2, 0.05, t, { a: 0.3, rev: 0.5 }); tone('sine', 247, 494, 1.2, 0.04, t, { a: 0.3, rev: 0.5 }); },
+    satClank: function () {
+      var t = ctx.currentTime;
+      [523, 1187, 1730, 2611].forEach(function (f, i) { bell(f, 0.9 - i * 0.15, 0.08, t, { ratio: 2.41, index: 2.2, rev: 0.35 }); });
+      noise(0.2, 0.5, 'bandpass', 3200, 1200, t, 0.8);
+      tone('square', 150, 55, 0.28, 0.1, t, { filter: 'lowpass', ff: 900 });
+    },
+    nearMiss: function () { var t = ctx.currentTime; whoosh(0.45, 0.28, 700, 2600, t); tone('sine', 880, 1320, 0.18, 0.05, t + 0.12, { rev: 0.3 }); },
     truckHorn: function () {
       var t = ctx.currentTime;
       for (var h = 0; h < 2; h++) {
@@ -995,6 +1002,7 @@
   on('state', function (e) { if (e && e.to !== 'flight') srocketRide = false; });
   on('shiver', function () { A.play('shiver'); });
   on('truck', function (e) { if (e && e.phase === 'honk') A.play('truckHorn'); });
+  on('sat', function (e) { if (e && e.phase === 'hit') A.play('satClank'); else if (e && e.phase === 'near') A.play('nearMiss'); });
   on('bearKick', function () { A.play('bearKick'); A.play('fanfareBig'); });
   on('ghostDog', function (e) { if (e && e.phase === 'bless') { A.play('wings'); A.play('fanfareBig'); } });
 })();

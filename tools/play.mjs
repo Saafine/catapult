@@ -667,6 +667,56 @@ const SCENARIOS = {
     console.log('   visitor events:', (await page.evaluate(() => window.__vz)).join(' '));
   },
 
+  async sats(page) {
+    // space traffic: satellites + satellite trains to dodge. Deterministic: stepped in-page, gravity-aware placement.
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG, ev = [], out = {};
+      const h = DL.events.on('sat', (e) => ev.push(e.phase + ':' + e.kind));
+      D.startRun({ dog: 'maple', seed: 9, power: 0.86, jumpQuality: 'good' }); D.fastForward(15, () => G.state === 'flight');
+      const fly = (s) => { for (let i = 0; i < s * 120 && G.state === 'flight'; i++) G.step(C.STEP); };
+      // where will the dog be dx ahead?
+      const ahead = (dx) => { const p = G.world.player, g = C.GRAVITY * G.gravityScale(p.y) * G.world.dog.stats.weight, t = dx / p.vx; return [p.x + dx, p.y + p.vy * t - 0.5 * g * t * t]; };
+      const reset = (x) => { D.clearObjects(); D.teleport({ x, y: 11000, vx: 2500, vy: 0 }); D.setPlayer({ stamina: 10, tumble: 0, boost: null, slip: null, spirit: null, launch: null }); G.world.satCd = 0; ev.length = 0; };
+      reset(200000); let A = ahead(900);
+      D.spawn('satellite', A[0], A[1], { ang: 0.2, spin: 0, vx: 0 });
+      fly(0.8); const p = G.world.player;
+      out.hit = { ev: ev.join(' '), vx: Math.round(p.vx), hits: G.world.stats.satHits, knocked: G.world.objects.some((o) => o.type === 'satellite' && o.phase === 'knocked') };
+      reset(300000); A = ahead(900); const st0 = G.world.player.stamina;
+      D.spawn('satellite', A[0], A[1] - 165, { ang: 0, spin: 0, vx: 0 });
+      fly(0.8); out.near = { ev: ev.join(' '), gain: G.world.player.stamina - st0 };
+      reset(400000); A = ahead(900);
+      D.spawn('starlink', A[0] - 2 * 230 * Math.cos(0.2), A[1] - 2 * 230 * Math.sin(0.2), { ang: 0.2, n: 8, spd: 0, w: 2000 });
+      fly(0.8); out.train = { ev: ev.join(' '), knocked: Object.keys((G.world.objects.find((o) => o.type === 'starlink') || {}).knocked || {}).join(',') };
+      // invulnerable while riding the angel-dog boost
+      reset(500000); A = ahead(900); D.setPlayer({ spirit: { t: 3, ax: 0, ay: 0 } });
+      D.spawn('satellite', A[0], A[1], { ang: 0, spin: 0, vx: 0 });
+      fly(0.5); out.spirit = ev.filter((e) => e.startsWith('hit')).length;
+      // they actually get generated in space cells
+      const w = G.world; D.clearObjects(true); w.noSpawn = false;
+      for (let i = 100; i < 160; i++) for (let bb = 4; bb < 6; bb++) DL.Objects._genCell(w, i, bb);
+      out.gen = { sat: w.objects.filter((o) => o.type === 'satellite').length, train: w.objects.filter((o) => o.type === 'starlink').length };
+      DL.events.off('sat', h);
+      return out;
+    });
+    check(/hit:satellite/.test(r.hit.ev) && r.hit.vx < 2000 && r.hit.hits === 1 && r.hit.knocked, 'flying into a satellite = CLANK, slowed, satellite knocked away (' + JSON.stringify(r.hit) + ')');
+    check(/near:satellite/.test(r.near.ev) && !/hit/.test(r.near.ev) && r.near.gain >= 3, 'skimming past a satellite = CLOSE CALL + stamina (' + JSON.stringify(r.near) + ')');
+    check(/hit:starlink/.test(r.train.ev) && /^\d+$/.test(r.train.knocked), 'satellite train: the sat you hit gets knocked out of line (' + JSON.stringify(r.train) + ')');
+    check(r.spirit === 0, 'angel boost passes through satellites');
+    check(r.gen.sat > 20 && r.gen.train > 5, 'satellites and trains spawn in space (' + JSON.stringify(r.gen) + ')');
+    // visual
+    await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game; D.clearObjects(); D.teleport({ x: 600000, y: 11500, vx: 2200, vy: 0 }); D.setPlayer({ stamina: 50, tumble: 0 });
+      const p = G.world.player;
+      D.spawn('satellite', p.x + 1300, p.y - 60, { ang: 0.3, spin: 0, vx: 0, v: 0 });
+      D.spawn('starlink', p.x + 300, p.y - 800, { ang: 0.15, n: 8, spd: 200, w: 2000 });
+      for (let i = 0; i < 30; i++) G.step(DL.CFG.STEP);
+      D.setTimeScale(0.0001);
+    });
+    await sleep(300);
+    await snap(page, 'satellites');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async music(page) {
     // background track: Ride of the Valkyries (2022, Philip Milman, CC BY 3.0) during a run only, synth tune on menus/results
     const A = () => page.evaluate(() => DL.Audio._state().bgm);
@@ -1100,7 +1150,7 @@ const SCENARIOS = {
   }
 };
 
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

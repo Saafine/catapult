@@ -199,7 +199,7 @@
       var steps = 0;
       while ((G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight') && steps < 120 * 300) { G.step(CFG.STEP); steps++; }
       var w = G.world, r = w.result || {};
-      out.push({ seed: seed, dog: w.dogId, ending: r.ending, km: +U.toKm(r.dist || 0).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed });
+      out.push({ seed: seed, dog: w.dogId, ending: r.ending, km: +U.toKm(r.dist || 0).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed, satHits: w.stats.satHits || 0 });
     }
     auto = prevAuto;
     G.toTitle();

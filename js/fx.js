@@ -1883,6 +1883,21 @@
     FX.burst('stars', e.x, e.y, { n: 14, speed: 700 });
     FX.burst('ring', e.x, e.y, { size: 360, color: 'rgba(255,192,120,0.95)', flat: 1, lw: 14, add: true });
   });
+  // space traffic: CLANK on a hit, CLOSE CALL on a near miss, a one-time tip when the first one shows up
+  E.on('sat', function (e) {
+    if (!e) return;
+    if (e.phase === 'spot') FX.popup(e.kind === 'starlink' ? 'SATELLITE TRAIN! dodge it!' : 'SATELLITE AHEAD! dodge it!', e.x - 200, e.y + 330, { color: '#ffa8a8', size: 28 });
+    else if (e.phase === 'near') FX.popup('CLOSE CALL! +stamina', e.x, e.y + 180, { color: '#8ce99a', size: 28 });
+    else if (e.phase === 'hit') {
+      FX.hitstop(0.09);
+      FX.banner('CLANK!', { color: '#d0ebff', stroke: '#1b2a4a', size: 78, dur: 1.2, style: 'slam', sub: e.kind === 'starlink' ? 'mind the satellite train!' : 'watch out for satellites!' });
+      FX.flash('#e7f5ff', 0.45); FX.shake(0.55); FX.kick(R(-12, 12), 14);
+      FX.burst('spark', e.x, e.y, { n: 36, speed: 900, color: '#ffe066' });
+      FX.burst('stars', e.x, e.y, { n: 10, speed: 500 });
+      FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(208,235,255,0.95)', flat: 1, lw: 10, add: true });
+      queueFalked('sat');
+    }
+  });
   E.on('truck', function (e) {
     if (e && e.phase === 'honk') FX.popup('HONK HONK! Falkbuilt delivery!', e.x - 200, 420, { color: '#ffc078', size: 24 });
   });

@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite', 'starlink'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -52,6 +52,13 @@
     ghostDog: { chance: 0.15, minY: 4300, maxY: 9000, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
+    // space traffic to dodge: lone satellites (chance per space cell) and Starlink-style trains of flat satellites
+    // (trainChance per cell, n sats spaced sp apart, drifting at spd along the train line). Hitting one = CLANK:
+    // vx *= vxMul, vy capped at knockVy, a dizzy tumble (no flapping) and the satellite is knocked away.
+    // hitA/hitB: satellite hit ellipse (along/across its panels, incl. the dog), trainR: hit radius per train sat.
+    // Passing within nearPad of the hitbox untouched = CLOSE CALL (+nearStamina). warnT: s ahead a threat glows.
+    sat: { chance: 0.5, trainChance: 0.32, n: [7, 11], sp: 230, spd: [160, 320], hitA: 215, hitB: 80, trainR: 92,
+           vxMul: 0.64, knockVy: -380, tumble: 0.8, spin: 8, cd: 1.2, nearPad: 170, nearStamina: 3, warnT: 1.6 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
     // UFO: a rare easter egg near ORBIT. Once per run, the first time the dog climbs above minY (just under the
     // ORBIT milestone), a seeded roll with `chance` decides whether a saucer swoops in from off-screen ahead.
@@ -90,7 +97,7 @@
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
-    w.srocket = null; w.ufoRoll = null; w.ghost = null; w.truckZ = null; w.bearZ = null;
+    w.srocket = null; w.ufoRoll = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
     w.dirtPiles = [];
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
@@ -119,7 +126,9 @@
     spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 },
     ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 },
     truck: { w: 1000, h: 800, vx: 520, phase: 'drive' },
-    bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' }
+    bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' },
+    satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 },
+    starlink: { r: 92, w: 2400, h: 400, phase: 'orbit', ang: 0, n: 8, spd: 220 }
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
@@ -292,6 +301,18 @@
       // space: sparse, golden gifts, a rare rocket
       if (r.chance(0.4)) c.randomGifts(lo, hi, 0.35);
       if (r.chance(0.06 * RM())) c.place('rocket', lo, hi, 120);
+      // space traffic to dodge (placed last: keeps the gifts/rockets of older seeds where they were)
+      var SA = T.sat;
+      if (r.chance(SA.chance)) c.place('satellite', lo, hi, 300, { vx: r.range(-260, 160), ang: r.range(0, TAU), spin: r.range(-0.5, 0.5), v: r.int(0, 1) });
+      if (r.chance(SA.trainChance)) {
+        var tn = r.int(SA.n[0], SA.n[1]), ta = r.range(-0.35, 0.35), tl = (tn - 1) * SA.sp, tsp = r.range(SA.spd[0], SA.spd[1]);
+        for (var tt = 0; tt < 6; tt++) {
+          var tx = r.range(x0, x1 - tl * 0.5), ty = r.range(lo, hi);
+          if (c.freeAir(tx + tl / 2 * Math.cos(ta), ty + tl / 2 * Math.sin(ta), tl / 2 + 120)) {
+            c.put('starlink', tx, ty, { n: tn, ang: ta, spd: tsp, w: tl + 300 }, tl + 200); break;
+          }
+        }
+      }
       return;
     }
     var low = b === 1;
@@ -647,6 +668,101 @@
     }
   }
 
+  /* ------------------------------------------------------------ space traffic (satellites, trains) */
+  // Positions of a train's sats: k = 0 leads (the left end), the rest trail along the train line (angle o.ang).
+  function trainPt(o, k) { return [o.x + k * T.sat.sp * Math.cos(o.ang), o.y + k * T.sat.sp * Math.sin(o.ang)]; }
+  function satCanHit(w, p, flying) {
+    return flying && !p.crashed && !p.tow && !p.meteor && !p.spirit && !p.launch && !(w.satCd > 0);
+  }
+  // will the dog's straight-line path pass near (x, y) within the next warnT seconds?
+  function satThreat(p, x, y, pad) {
+    var t = (x - p.x) / Math.max(300, p.vx);
+    if (t < -0.1 || t > T.sat.warnT) return false;
+    t = Math.max(0, t);
+    var g = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * DL.Game.world.dog.stats.weight;
+    return Math.abs(p.y + p.vy * t - 0.5 * g * t * t - y) < pad;
+  }
+  function satHit(w, p, o, kind) {
+    var SA = T.sat;
+    p.vx *= SA.vxMul; p.vy = Math.min(p.vy, SA.knockVy);
+    p.tumble = Math.max(p.tumble || 0, SA.tumble); p.spin = (Math.random() < 0.5 ? -1 : 1) * SA.spin;
+    p.boost = null; p.slip = null; p.stomping = false;
+    w.satCd = SA.cd;
+    w.stats.satHits = (w.stats.satHits || 0) + 1;
+    E.emit('sat', { phase: 'hit', kind: kind, x: p.x, y: p.y, obj: o });
+  }
+  function satNear(w, p, o, kind) {
+    p.stamina = Math.min(CFG.STAMINA_MAX * w.dog.stats.stamina, p.stamina + T.sat.nearStamina);
+    E.emit('sat', { phase: 'near', kind: kind, x: p.x, y: p.y, obj: o });
+  }
+  function satSpot(w, o, flying) {
+    if (!flying || w.flags.satSpotted) return;
+    var v = viewRect(w, 0), e = O.extent(o);
+    if (v && e[0] < v.r - 150 && e[1] > v.l && e[2] < v.t && e[3] > v.b) {
+      w.flags.satSpotted = true;
+      E.emit('sat', { phase: 'spot', kind: o.type, x: o.x, y: o.y, obj: o });
+    }
+  }
+  function updateSatellite(w, p, o, dt, flying) {
+    var SA = T.sat;
+    o.ang += o.spin * dt;
+    if (o.phase === 'knocked') { o.x += o.vx * dt; o.y += o.vy * dt; return o.t > 6; }
+    o.x += o.vx * dt; o.y += Math.sin(o.t * 0.5 + o.seed) * 14 * dt;
+    satSpot(w, o, flying);
+    o.warn = U.approach(o.warn || 0, flying && satThreat(p, o.x, o.y, 260) ? 1 : 0, 4, dt);
+    if (!flying || p.crashed) return false;
+    var dx = p.x - o.x, dy = p.y - o.y, c = Math.cos(o.ang), s = Math.sin(o.ang);
+    var lx = dx * c + dy * s, ly = -dx * s + dy * c;
+    var e = Math.sqrt((lx / SA.hitA) * (lx / SA.hitA) + (ly / SA.hitB) * (ly / SA.hitB));
+    if (e < 1 && satCanHit(w, p, flying)) {
+      o.phase = 'knocked'; o.t = 0; o.hit = true; o.warn = 0;
+      o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * rnd(250, 450); o.spin = (lx > 0 ? -1 : 1) * rnd(4, 7);
+      satHit(w, p, o, 'satellite');
+      return false;
+    }
+    // distance outside the hitbox, roughly in world units across the thin side
+    var gap = (e - 1) * SA.hitB * 1.6;
+    o.gap = Math.min(o.gap == null ? 1e9 : o.gap, gap);
+    if (!o.passed && dx > SA.hitA + 60) {
+      o.passed = true;
+      if (!o.hit && o.gap < SA.nearPad) satNear(w, p, o, 'satellite');
+    }
+    return false;
+  }
+  function updateStarlink(w, p, o, dt, flying) {
+    var SA = T.sat, c = Math.cos(o.ang), s = Math.sin(o.ang);
+    o.x -= o.spd * c * dt; o.y -= o.spd * s * dt;
+    var kn = o.knocked || (o.knocked = {});
+    for (var kk in kn) { var q = kn[kk]; q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.spin * dt; }
+    satSpot(w, o, flying);
+    o.warnK = -1;
+    var can = satCanHit(w, p, flying), best = 1e9, hit = -1;
+    for (var k = 0; k < o.n; k++) {
+      if (kn[k]) continue;
+      var P = trainPt(o, k), dx = p.x - P[0], dy = p.y - P[1], d = Math.sqrt(dx * dx + dy * dy);
+      if (flying && o.warnK < 0 && satThreat(p, P[0], P[1], 200)) o.warnK = k;
+      if (d < SA.trainR && can && hit < 0) hit = k;
+      if (d < best) best = d;
+    }
+    o.warn = U.approach(o.warn || 0, o.warnK >= 0 ? 1 : 0, 4, dt);
+    if (hit >= 0) {
+      var H = trainPt(o, hit);
+      kn[hit] = { x: H[0], y: H[1], vx: p.vx * 0.45 + 300, vy: (p.y > H[1] ? -1 : 1) * rnd(250, 450), rot: o.ang, spin: rnd(-7, 7) };
+      o.hit = true;
+      satHit(w, p, o, 'starlink');
+      return;
+    }
+    if (flying && !p.crashed) {
+      o.gap = Math.min(o.gap == null ? 1e9 : o.gap, best - SA.trainR);
+      var tail = trainPt(o, o.n - 1);
+      if (!o.passed && p.x > Math.max(o.x, tail[0]) + 160) {
+        o.passed = true;
+        if (!o.hit && o.gap < SA.nearPad) satNear(w, p, o, 'starlink');
+      }
+    }
+  }
+  O._trainPt = trainPt;
+
   /* ------------------------------------------------------------ update */
   O.update = function (dt, w) {
     if (!w.objects) O.reset(w);
@@ -670,6 +786,7 @@
     truckDirector(w, p, flying);
     bearDirector(w, p, flying);
 
+    if (w.satCd > 0) w.satCd -= dt;
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
 
@@ -825,6 +942,12 @@
             E.emit('tow', { kind: 'sleigh', phase: 'start', x: p.x, y: p.y });
             pickup(w, o);
           }
+          break;
+        case 'satellite':
+          if (updateSatellite(w, p, o, dt, flying)) { list.splice(i, 1); continue; }
+          break;
+        case 'starlink':
+          updateStarlink(w, p, o, dt, flying);
           break;
         case 'storm': {
           o.x += Math.sin(o.t * 0.4 + o.seed) * 20 * dt;
@@ -1168,6 +1291,11 @@
       case 'hole': return [x - o.w / 2 * 1.55 - 100, x + o.w / 2 * 1.55 + 20, -80, 240];
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
+      case 'satellite': return [x - 270, x + 270, y - 270, y + 270];
+      case 'starlink': {
+        var tl = (o.n - 1) * T.sat.sp, tx = x + tl * Math.cos(o.ang), ty = y + tl * Math.sin(o.ang);
+        return [Math.min(x, tx) - 260, Math.max(x, tx) + 260, Math.min(y, ty) - 260, Math.max(y, ty) + 260];
+      }
       case 'truck': return [x - 620, x + 340, -130, 300];
       case 'bear': return [x - 180, x + 180, -10, 400];
       case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
@@ -1191,7 +1319,7 @@
     for (var i = 0; i < list.length; i++) {
       var o = list[i], fn = D[o.type];
       if (!fn) continue;
-      if (o.type === 'spaceRocket') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
+      if (o.type === 'spaceRocket' || o.type === 'starlink') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
       else if (!visible(v, o, o.type === 'ufo' || o.type === 'sleigh' ? 1200 : 700)) continue;
       if (O._trace) O._trace(o, layer); // debug/QA hook: which objects were drawn this frame (pop-in checks)
       ctx.save();
@@ -1491,6 +1619,87 @@
       c.fillStyle = '#5c677d'; c.beginPath(); c.ellipse(0, 12, 120, 18, 0, 0, Math.PI); c.fill();
       c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 3; c.beginPath(); c.ellipse(0, -6, 140, 22, 0, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
     });
+  }
+
+  /* ------------------------------------------------------------ satellites */
+  function solarPanel(c, x0, x1, h, cols) {
+    var g = c.createLinearGradient(0, -h, 0, h);
+    g.addColorStop(0, '#3d6fd6'); g.addColorStop(0.5, '#1d3f8c'); g.addColorStop(1, '#13285e');
+    c.fillStyle = g; c.fillRect(x0, -h, x1 - x0, h * 2);
+    c.strokeStyle = 'rgba(160,200,255,0.55)'; c.lineWidth = 1.5; c.beginPath();
+    for (var k = 1; k < cols; k++) { var gx = x0 + (x1 - x0) * k / cols; c.moveTo(gx, -h); c.lineTo(gx, h); }
+    c.moveTo(x0, 0); c.lineTo(x1, 0); c.stroke();
+    c.strokeStyle = '#0a1733'; c.lineWidth = 3; c.strokeRect(x0, -h, x1 - x0, h * 2);
+    c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(x0 + 4, -h + 4, (x1 - x0) * 0.4, h * 0.5);
+  }
+  // v 0: gold-foil comms satellite with a dish; v 1: silver telescope-style cylinder. Centred, panels along x.
+  function satelliteSprite(v) {
+    return sprite('sat' + v, 470, 240, 235, 120, function (c) {
+      c.strokeStyle = '#868e96'; c.lineWidth = 6; c.beginPath(); c.moveTo(-200, 0); c.lineTo(200, 0); c.stroke();
+      solarPanel(c, -222, -78, 40, 4); solarPanel(c, 78, 222, 40, 4);
+      if (v === 0) {
+        // dish + feed on top, antenna whip below
+        c.strokeStyle = '#495057'; c.lineWidth = 4; c.beginPath(); c.moveTo(0, -46); c.lineTo(0, -70); c.moveTo(22, 46); c.lineTo(38, 92); c.stroke();
+        c.fillStyle = '#f1f3f5'; c.strokeStyle = '#495057'; c.lineWidth = 3;
+        c.beginPath(); c.ellipse(0, -76, 46, 15, 0, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(0, -76); c.lineTo(0, -104); c.stroke();
+        c.fillStyle = '#ced4da'; c.beginPath(); c.arc(0, -106, 5, 0, TAU); c.fill();
+        var gg = c.createLinearGradient(-56, -48, 56, 48);
+        gg.addColorStop(0, '#ffe08a'); gg.addColorStop(0.45, '#e0a82e'); gg.addColorStop(1, '#8a5a0b');
+        c.fillStyle = gg; rr(c, -58, -48, 116, 96, 8); c.fill();
+        // crinkled foil
+        c.strokeStyle = 'rgba(255,248,210,0.7)'; c.lineWidth = 2; c.beginPath();
+        c.moveTo(-50, -30); c.lineTo(-20, -38); c.lineTo(6, -22); c.lineTo(40, -34);
+        c.moveTo(-48, 6); c.lineTo(-14, -6); c.lineTo(18, 10); c.lineTo(50, -2);
+        c.moveTo(-44, 34); c.lineTo(-6, 24); c.lineTo(30, 38); c.stroke();
+        c.strokeStyle = 'rgba(110,70,5,0.6)'; c.beginPath(); c.moveTo(-30, -44); c.lineTo(-38, 40); c.moveTo(24, -44); c.lineTo(14, 42); c.stroke();
+        c.strokeStyle = '#6b4a0c'; c.lineWidth = 3; rr(c, -58, -48, 116, 96, 8); c.stroke();
+      } else {
+        var sg = c.createLinearGradient(0, -40, 0, 40);
+        sg.addColorStop(0, '#f8f9fa'); sg.addColorStop(0.5, '#ced4da'); sg.addColorStop(1, '#6c757d');
+        c.fillStyle = sg; rr(c, -72, -38, 144, 76, 18); c.fill();
+        c.fillStyle = '#e0a82e'; c.fillRect(-20, -38, 16, 76);
+        c.fillStyle = '#212529'; c.beginPath(); c.ellipse(70, 0, 10, 34, 0, 0, TAU); c.fill();
+        c.strokeStyle = '#495057'; c.lineWidth = 3; rr(c, -72, -38, 144, 76, 18); c.stroke();
+        c.beginPath(); c.ellipse(70, 0, 10, 34, 0, 0, TAU); c.stroke();
+        c.fillStyle = 'rgba(255,255,255,0.5)'; rr(c, -60, -30, 100, 10, 5); c.fill();
+      }
+    });
+  }
+  // one flat internet satellite of a train: slim chassis + a single long solar wing. Centred.
+  function starlinkSprite() {
+    return sprite('starlink', 260, 80, 130, 40, function (c) {
+      c.strokeStyle = '#868e96'; c.lineWidth = 4; c.beginPath(); c.moveTo(-40, 0); c.lineTo(-16, 0); c.stroke();
+      solarPanel(c, -16, 120, 22, 6);
+      var g = c.createLinearGradient(0, -12, 0, 12);
+      g.addColorStop(0, '#dee2e6'); g.addColorStop(1, '#495057');
+      c.fillStyle = g; rr(c, -122, -11, 84, 22, 4); c.fill();
+      c.strokeStyle = '#343a40'; c.lineWidth = 2.5; rr(c, -122, -11, 84, 22, 4); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.7)'; c.fillRect(-114, -8, 60, 4);
+    });
+  }
+  // pulsing red hazard ring (local units, already scaled by at())
+  function satWarn(ctx, v, o, rad) {
+    if (!(o.warn > 0.02)) return;
+    var a = o.warn * (0.55 + 0.45 * Math.sin(v.t * 14));
+    ctx.save();
+    var gl = ctx.createRadialGradient(0, 0, rad * 0.5, 0, 0, rad * 1.1);
+    gl.addColorStop(0, 'rgba(255,60,60,0)'); gl.addColorStop(1, 'rgba(255,60,60,0.28)');
+    ctx.globalAlpha = o.warn; ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, rad * 1.1, 0, TAU); ctx.fill();
+    ctx.globalAlpha = Math.min(1, a + 0.25); ctx.strokeStyle = '#ff5252'; ctx.lineWidth = 15; ctx.setLineDash([40, 22]);
+    ctx.lineDashOffset = -v.t * 60;
+    ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = o.warn; ctx.fillStyle = '#ff5252'; ctx.strokeStyle = '#4a0d0d'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(0, -rad - 110); ctx.lineTo(52, -rad - 20); ctx.lineTo(-52, -rad - 20); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 64px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', 0, -rad - 52);
+    ctx.restore();
+  }
+  function sunGlint(ctx, v, seed, r) {
+    var a = 0.35 + 0.25 * Math.sin(v.t * 2.2 + seed);
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, 'rgba(255,255,255,' + a + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
   }
 
   /* ------------------------------------------------------------ space super-rocket art */
@@ -2110,6 +2319,39 @@
   };
 
   var DRAW_BACK = {
+    satellite: function (ctx, v, o) {
+      var P = lerpPos(o, v);
+      at(ctx, v, P[0], P[1]);
+      sunGlint(ctx, v, o.seed, 200);
+      if (o.phase !== 'knocked') satWarn(ctx, v, o, 250);
+      ctx.save(); ctx.rotate(-o.ang);
+      if (o.phase === 'knocked') ctx.globalAlpha = Math.max(0, 1 - o.t / 6);
+      blit(ctx, satelliteSprite(o.v || 0));
+      // blinking nav light
+      if (o.phase !== 'knocked' && Math.sin(v.t * 5 + o.seed) > 0.4) {
+        ctx.fillStyle = '#ff4d4d'; ctx.shadowColor = '#ff4d4d'; ctx.shadowBlur = 16;
+        ctx.beginPath(); ctx.arc(-46, -40, 6, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+      if (o.phase === 'knocked' && o.t < 1.2 && Math.random() < 0.5) {
+        ctx.fillStyle = '#fff3bf'; ctx.beginPath(); ctx.arc(rnd(-60, 60), rnd(-40, 40), rnd(3, 8), 0, TAU); ctx.fill();
+      }
+    },
+    starlink: function (ctx, v, o) {
+      var P = lerpPos(o, v), kn = o.knocked || {}, spr = starlinkSprite();
+      for (var k = 0; k < o.n; k++) {
+        var q = kn[k], x, y, rot;
+        if (q) { x = q.x; y = q.y; rot = q.rot; }
+        else { x = P[0] + k * T.sat.sp * Math.cos(o.ang); y = P[1] + k * T.sat.sp * Math.sin(o.ang); rot = o.ang + Math.sin(v.t * 1.3 + k) * 0.05; }
+        ctx.save();
+        at(ctx, v, x, y);
+        if (!q) sunGlint(ctx, v, o.seed + k * 1.7, 110);
+        if (!q && k === o.warnK) satWarn(ctx, v, o, 140);
+        ctx.rotate(-rot);
+        blit(ctx, spr);
+        ctx.restore();
+      }
+    },
     truck: function (ctx, v, o) {
       // Falkbuilt flatbed on the Trans-Canada: orange cab facing east, a load of white cladding panels and long
       // aluminium horizontals strapped down, the horizontals sticking out past the tail with a red safety flag
