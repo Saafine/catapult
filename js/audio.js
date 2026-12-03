@@ -957,6 +957,7 @@
     else if (e.quality === 'good') A.play('good');
     else A.play('early');
   });
+  on('earlyJump', function () { A.play('tired'); });
   on('missedJump', function () { A.play('missed'); });
   on('flap', function (e) { A.play(e.wings ? 'flapWings' : 'flap'); });
   on('flapFail', function () { A.play('tired'); });

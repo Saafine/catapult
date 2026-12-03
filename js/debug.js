@@ -145,7 +145,7 @@
       var mid = (CFG.SWEET_MIN + CFG.SWEET_MAX) / 2;
       if (Math.abs(w.gauge.value - mid) < 0.03) Input.press('action');
     } else if (G.state === 'ramp') {
-      if (w.ramp.cue && !w.ramp.jumped && w.ramp.ttl < G.jumpPerfectMid()) Input.press('action');
+      if (w.ramp.cue && !w.ramp.jumped && !w.ramp.early && w.ramp.ttl < G.jumpPerfectMid()) Input.press('action');
     } else if (G.state === 'flight') {
       if (p.frozen > 0) { if (Math.random() < 0.1) Input.press('action'); return; }
       if (p.flapCd > 0 || p.tow || p.meteor) return;

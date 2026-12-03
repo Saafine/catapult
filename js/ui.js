@@ -440,6 +440,7 @@
     landed: ['TOUCHDOWN!', 'Safe landing in the snow'],
     splat: ['SPLAT!', 'Face-first into a snow hole'],
     roof: ['SPLAT!', 'Missed the jump: straight off the roof'],
+    roofEarly: ['SPLAT!', 'Jumped too early: straight off the roof'],
     kaboom: ['KABOOM!', 'Meteor impact crater'],
     timeout: ['STILL FLYING!', 'Out of time']
   };
@@ -477,7 +478,7 @@
     var pc = el('canvas', 'rc-dog');
     head.appendChild(pc);
     portraits.push({ canvas: pc, id: r.dogId, i: 0, kind: 'result' });
-    var end = (r.cause === 'roof' && ENDINGS.roof) || ENDINGS[r.ending] || ENDINGS.landed;
+    var end = (r.cause === 'roof' && (r.jumpQuality === 'early' ? ENDINGS.roofEarly : ENDINGS.roof)) || ENDINGS[r.ending] || ENDINGS.landed;
     head.appendChild(el('div', 'rc-title', '<div class="ending ' + r.ending + '"><span class="eico">' + (ENDING_ICON[r.ending] || '') + '</span>' + end[0] + '</div><div class="ending-sub">' + esc(r.dogName) + ' &middot; ' + end[1] + '</div>'));
     card.appendChild(head);
 
@@ -1073,7 +1074,7 @@
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(bx + bw * k, by + 12 * S, 7 * S, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#1d2333'; ctx.lineWidth = 2; ctx.stroke();
     }
-    if (!(r.cue && !r.jumped)) return;
+    if (!(r.cue && !r.jumped && !r.early)) return;
     // ---- jump cue
     var CUE = CFG.JUMP_CUE_TIME, PT = CFG.JUMP_PERFECT_TIME, GT = CFG.JUMP_GOOD_TIME, LT = CFG.JUMP_LATE_TIME || 0;
     var kk = U.clamp(1 - r.ttl / CUE, 0, 1);

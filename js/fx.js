@@ -1215,7 +1215,7 @@
       }
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     }
-    if (st === 'ramp' && w.ramp && w.ramp.cue && !w.ramp.jumped) {
+    if (st === 'ramp' && w.ramp && w.ramp.cue && !w.ramp.jumped && !w.ramp.early) {
       var ttl = w.ramp.ttl, perfect = ttl < CFG.JUMP_PERFECT_TIME * 1.6;
       var k = clamp(1 - ttl / CFG.JUMP_CUE_TIME, 0, 1);
       var pr = (cueRing * 2.2) % 1;
@@ -1446,7 +1446,7 @@
 
     // jump-cue focus vignette
     var vk = 0;
-    if (st === 'ramp' && w.ramp && w.ramp.cue && !w.ramp.jumped) vk = 0.55 * clamp(1 - w.ramp.ttl / CFG.JUMP_CUE_TIME, 0.3, 1);
+    if (st === 'ramp' && w.ramp && w.ramp.cue && !w.ramp.jumped && !w.ramp.early) vk = 0.55 * clamp(1 - w.ramp.ttl / CFG.JUMP_CUE_TIME, 0.3, 1);
     if (p && p.meteor) vk = Math.max(vk, 0.3);
     if (bars > 0.02) vk = Math.max(vk, 0.5 * bars);
     if (vk > 0.01) {
@@ -1601,9 +1601,15 @@
     }
     FX.burst('snow', e.x, e.y - 20, { n: 28, speed: 650, vx: e.vx });
   });
+  E.on('earlyJump', function (e) {
+    // pressed before the GOOD window: the jump is wasted and the dog is going over the lip anyway
+    FX.banner('TOO EARLY!', { color: '#ff8787', stroke: '#3a0a10', size: 64, style: 'drop', dur: 1.2 });
+    FX.shake(0.15);
+    FX.burst('snow', e.x, e.y - 10, { n: 14, speed: 300 });
+  });
   E.on('missedJump', function (e) {
     // the one and only place the game says FALK OFF THE ROOF!: big comic hazard-tape slam
-    FX.banner('FALK OFF THE ROOF!', { tape: true, color: '#ffd60a', stroke: '#101116', size: 84, sub: 'missed the jump!', style: 'slam', dur: 2.2, tilt: -0.05, delay: 0.06 }); // delay: lay out against the flight HUD, not the ramp one
+    FX.banner('FALK OFF THE ROOF!', { tape: true, color: '#ffd60a', stroke: '#101116', size: 84, sub: e.early ? 'jumped too early!' : 'missed the jump!', style: 'slam', dur: 2.2, tilt: -0.05, delay: 0.06 }); // delay: lay out against the flight HUD, not the ramp one
     FX.shake(0.3); FX.kick(0, 8);
     FX.burst('snow', e.x, e.y - 10, { n: 30, speed: 380 });
     FX.burst('ice', e.x, e.y - 20, { n: 6, speed: 250 });

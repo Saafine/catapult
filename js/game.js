@@ -215,22 +215,28 @@
           (q === 'early' && r.ttl < CFG.JUMP_CUE_TIME * 0.95)) pressed = true;
       if (q === 'missed') pressed = false;
     }
-    if (pressed && r.cue && !r.jumped) {
+    if (pressed && r.cue && !r.jumped && !r.early) {
       // PERFECT is a narrow band just before the lip (~80 ms real); a hair later is a forgiving
-      // late GOOD rather than a miss; before JUMP_GOOD_TIME it's EARLY
+      // late GOOD rather than a miss; before JUMP_GOOD_TIME it's EARLY, which is as fatal as a miss:
+      // the jump is wasted (no second try), the dog slides on and falls off the lip
       var LATE = CFG.JUMP_LATE_TIME || 0;
       var quality = r.ttl > CFG.JUMP_GOOD_TIME ? 'early' : (r.ttl <= CFG.JUMP_PERFECT_TIME && r.ttl >= LATE) ? 'perfect' : 'good';
-      placeOnRamp(r.s);
-      doJump(quality, a, quality === 'good' && r.ttl < LATE);
-      return;
+      if (quality === 'early') {
+        r.early = true; r.quality = 'early';
+        E.emit('earlyJump', { x: p.x, y: p.y, ttl: r.ttl });
+      } else {
+        placeOnRamp(r.s);
+        doJump(quality, a, quality === 'good' && r.ttl < LATE);
+        return;
+      }
     }
     if (r.s >= L) {
       placeOnRamp(L);
-      doMissed();
+      doMissed(r.early);
       return;
     }
     placeOnRamp(r.s);
-    G.cueSlow = r.cue ? CFG.CUE_SLOWMO : 1;
+    G.cueSlow = r.cue && !r.early ? CFG.CUE_SLOWMO : 1;
   }
 
   function takeoffCommon(quality) {
@@ -263,7 +269,7 @@
   /** ttl (game s) at the centre of the PERFECT band (autopilot / debug jumps aim here). */
   G.jumpPerfectMid = function () { return (CFG.JUMP_PERFECT_TIME + (CFG.JUMP_LATE_TIME || 0)) / 2; };
 
-  function doMissed() {
+  function doMissed(early) {
     var w = G.world, p = w.player, r = w.ramp, sl = w.sled;
     var speed = r.v * CFG.JUMP_MULT.missed;
     p.vx = speed; p.vy = 40;
@@ -271,8 +277,8 @@
     // face-first into the snow where it lands (crash 'splat', cause 'roof')
     p.tumble = 30; p.spin = 7; p.doomed = true;
     sl.vx = speed * 0.95; sl.vy = 20; sl.spin = 4;
-    takeoffCommon('missed');
-    E.emit('missedJump', { x: p.x, y: p.y, speed: speed });
+    takeoffCommon(early ? 'early' : 'missed');
+    E.emit('missedJump', { x: p.x, y: p.y, speed: speed, early: !!early });
     E.emit('takeoff', { quality: 'missed', x: p.x, y: p.y, vx: p.vx, vy: p.vy });
   }
 

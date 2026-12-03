@@ -78,7 +78,8 @@ const SCENARIOS = {
     const s = await snapshot(page);
     check(s.ramp.cue && !s.ramp.jumped, 'jump cue visible');
     await snap(page, 'cue');
-    // press SPACE for real and verify a jump happened
+    // press SPACE for real inside the GOOD window (an EARLY press is fatal) and verify a jump happened
+    await page.waitForFunction(() => DL.Game.world.ramp.ttl < DL.CFG.JUMP_GOOD_TIME * 0.6, null, { timeout: 5000 });
     await page.keyboard.press('Space');
     await sleep(200);
     const s2 = await snapshot(page);
@@ -615,6 +616,21 @@ const SCENARIOS = {
     check(await at(C.PT + 0.04) === 'good', 'press a bit early = good');
     check(await at(C.LT - 0.012) === 'good', 'press a hair late = good');
     check(await at(C.GT + 0.06) === 'early', 'press well early = early');
+    // an EARLY press is fatal: no jump, a second press is ignored, the dog falls off the lip and SPLATs
+    const e = await page.evaluate((GT) => {
+      const D = DL.debug, G = DL.Game;
+      D.startRun({ dog: 'maple', power: 0.86 });
+      D.fastForward(15, () => G.world.ramp.ttl < GT + 0.06);
+      DL.Input.press('action'); D.fastForward(0.05, () => false);
+      const stillRamp = G.state === 'ramp', early = !!G.world.ramp.early;
+      D.fastForward(15, () => G.world.ramp.ttl < DL.Game.jumpPerfectMid());
+      DL.Input.press('action'); D.fastForward(0.1, () => G.state !== 'ramp');
+      const doomed = !!G.world.player.doomed;
+      D.fastForward(20, () => G.state !== 'flight');
+      const r = G.world.result || {};
+      return { stillRamp, early, doomed, ending: r.ending, cause: r.cause, jq: r.jumpQuality, flaps: G.world.stats.flaps };
+    }, C.GT);
+    check(e.stillRamp && e.early && e.doomed && e.ending === 'splat' && e.cause === 'roof' && e.jq === 'early' && e.flaps === 0, 'early press = no jump, second press ignored, SPLAT off the roof (' + JSON.stringify(e) + ')');
     await page.evaluate((mid) => { DL.debug.startRun({ dog: 'maple', power: 0.86 }); DL.debug.fastForward(15, () => DL.Game.world.ramp.ttl < mid); DL.debug.setTimeScale(0.0001); }, C.mid);
     await sleep(200);
     await snap(page, 'jumpwin');
