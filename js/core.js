@@ -30,6 +30,8 @@
 
     // ramp / jump
     RAMP_FRICTION: 0.035,
+    RAMP_PUSH_TIME: 0.55,        // s over which the gauge push is applied (sled starts at 0 km/h)
+    RAMP_PUSH_GAIN: 0.89,        // push accel = push * GAIN / TIME (tuned so the lip speed matches the old instant push)
     // Jump timing is judged on r.ttl (game s to the lip). Real ms = game s / CUE_SLOWMO.
     // Measured (tools/qa_jump.mjs): PERFECT ~80 ms real (was ~245 ms), GOOD ~560 ms + ~50 ms late grace.
     JUMP_CUE_TIME: 0.95,         // s (game time) before the lip the cue appears (~1.4 s real)

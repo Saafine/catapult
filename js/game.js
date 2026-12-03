@@ -180,7 +180,9 @@
   function startRide() {
     var w = G.world, g = w.gauge, r = w.ramp;
     var push = U.lerp(CFG.PUSH_MIN, CFG.PUSH_MAX, g.power) * (g.sweet ? CFG.SWEET_BONUS : 1) * w.dog.stats.ramp;
-    r.phase = 'ride'; r.v = push; r.s = 0;
+    // the sled starts from a standstill: the push is a strong shove spread over the first RAMP_PUSH_TIME s
+    // (it used to set the full push speed instantly, so the HUD read ~90 km/h on the very first frame)
+    r.phase = 'ride'; r.v = 0; r.s = 0; r.push = push; r.pushT = 0;
     w.player.mode = 'sled';
     try { DL.Storage.incTodayFlights(w.dogId); } catch (e) { console.error(e); }
     E.emit('launch', { power: g.power, sweet: g.sweet, speed: push, dogId: w.dogId });
@@ -199,8 +201,10 @@
   function stepRamp(dt) {
     var w = G.world, r = w.ramp, p = w.player, L = Ramp.length;
     var a = Ramp.at(r.s);
-    r.v += (-CFG.GRAVITY * Math.sin(a.angle) - CFG.RAMP_FRICTION * r.v) * dt;
-    r.v = Math.max(r.v, 120);
+    var pushA = 0;
+    if (r.push && r.pushT < CFG.RAMP_PUSH_TIME) { pushA = r.push * CFG.RAMP_PUSH_GAIN / CFG.RAMP_PUSH_TIME; r.pushT += dt; }
+    r.v += (pushA - CFG.GRAVITY * Math.sin(a.angle) - CFG.RAMP_FRICTION * r.v) * dt;
+    r.v = Math.max(r.v, 10);
     r.s += r.v * dt;
     r.ttl = (L - r.s) / r.v;
     p.vx = Math.cos(a.angle) * r.v; p.vy = Math.sin(a.angle) * r.v;
