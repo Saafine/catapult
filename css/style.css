@@ -91,6 +91,8 @@ html, body {
 .col .btn { margin: 6px 0; }
 .hint { margin-top: 12px; font-size: 13px; color: #dbe6ff; opacity: 0.9; text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6); min-height: 1em; }
 .kbd { display: inline-block; padding: 3px 8px 2px; border-radius: 6px; background: linear-gradient(#fff, #dfe5ef); color: var(--ink); font-weight: 900; font-size: 11px; letter-spacing: 0.04em; box-shadow: 0 2px 0 #8b97ad; vertical-align: 1px; }
+.kbd.mouse { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 1px 5px; }
+.kbd.mouse svg { display: block; }
 .kbd.tap { background: linear-gradient(#ffe45c, #ffc300); box-shadow: 0 2px 0 var(--gold-d); }
 .h { margin: 0 0 10px; font-size: clamp(24px, 4.2vw, 34px); font-weight: 900; letter-spacing: 0.01em; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center; gap: 10px; }
 .ico { display: inline-flex; vertical-align: middle; }

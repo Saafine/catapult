@@ -1718,7 +1718,7 @@
   });
   E.on('freeze', function (e) {
     cracks.length = 0;
-    FX.banner('FROZEN!', { color: '#a5d8ff', stroke: '#0b2a4a', size: 70, sub: 'mash SPACE to break free', style: 'slam' });
+    FX.banner('FROZEN!', { color: '#a5d8ff', stroke: '#0b2a4a', size: 70, sub: 'mash ' + (DL.UI && DL.UI.actionWord ? DL.UI.actionWord() : 'CLICK') + ' to break free', style: 'slam' });
     FX.burst('ice', e.x, e.y, { n: 26, speed: 520 });
     FX.burst('flakes', e.x, e.y, { n: 16, speed: 500 });
     FX.burst('ring', e.x, e.y, { size: 300, color: 'rgba(200,240,255,0.95)', flat: 1, lw: 12 });

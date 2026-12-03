@@ -39,6 +39,10 @@ const SCENARIOS = {
     await sleep(900);
     const s = await snapshot(page);
     check(s.state === 'title', 'title state, got ' + s.state);
+    // mouse is the main control: with a mouse the how-to shows CLICK / RIGHT-CLICK, never SPACE (touch shows TAP)
+    const h = await page.evaluate(() => ({ mode: DL.UI.inputMode(), how: document.querySelector('.howto').textContent, hint: document.querySelector('.title .hint').textContent }));
+    if (MOBILE) check(h.mode === 'touch' && /TAP/.test(h.how), 'touch device shows TAP hints (' + h.mode + ')');
+    else check(h.mode === 'mouse' && /RIGHT-CLICK/.test(h.how) && !/SPACE/.test(h.how + h.hint), 'mouse device shows CLICK / RIGHT-CLICK, no SPACE (' + h.mode + ': ' + h.how + ')');
     await snap(page, 'title');
   },
 
