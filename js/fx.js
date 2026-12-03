@@ -1591,10 +1591,23 @@
       FX.burst('confetti', e.x, e.y, { n: 36, speed: 750 });
       FX.burst('stars', e.x, e.y, { n: 12, speed: 620 });
     } else if (e.quality === 'good') {
-      FX.banner('GOOD JUMP!', { color: '#8ce99a', stroke: '#14432a', size: 62, style: 'pop' });
-      FX.shake(0.28); FX.kick(0, -8);
-      FX.burst('sparkle', e.x, e.y, { n: 20, speed: 600 });
-      FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(140,233,154,0.9)', flat: 1, lw: 10 });
+      // graded by timing: GREAT (near-perfect) / GOOD / WEAK, with the timing % so players see how close they were
+      var pct = 'timing ' + Math.round((e.acc != null ? e.acc : 0.5) * 100) + '%';
+      if (e.tier === 'great') {
+        FX.banner('GREAT JUMP!', { color: '#b2f2bb', stroke: '#0f3d22', size: 70, style: 'pop', rays: true, rayColor: '#8ce99a', sub: pct + ' \u00b7 almost perfect!' });
+        FX.shake(0.36); FX.kick(0, -11); FX.flash('#ffffff', 0.25);
+        FX.burst('sparkle', e.x, e.y, { n: 32, speed: 800 });
+        FX.burst('ring', e.x, e.y, { size: 340, color: 'rgba(178,242,187,0.95)', flat: 1, lw: 13, add: true });
+      } else if (e.tier === 'weak') {
+        FX.banner('WEAK JUMP', { color: '#ffc078', stroke: '#4a2405', size: 56, style: 'drop', sub: pct + ' \u00b7 jump closer to the lip!' });
+        FX.shake(0.16);
+        FX.burst('sparkle', e.x, e.y, { n: 8, speed: 400 });
+      } else {
+        FX.banner('GOOD JUMP!', { color: '#8ce99a', stroke: '#14432a', size: 62, style: 'pop', sub: pct });
+        FX.shake(0.28); FX.kick(0, -8);
+        FX.burst('sparkle', e.x, e.y, { n: 20, speed: 600 });
+        FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(140,233,154,0.9)', flat: 1, lw: 10 });
+      }
     } else {
       FX.banner('EARLY JUMP', { color: '#ffa94d', stroke: '#4a2405', size: 54, style: 'drop' });
       FX.shake(0.12);

@@ -1683,7 +1683,8 @@
   DL.events.on('jump', function (e) {
     var q = e && e.quality;
     if (q === 'perfect') crewReact('cheer', 3.2, 'perfect', 0);
-    else if (q === 'good') crewReact('clap', 2.4, 'good', 1);
+    else if (q === 'good' && e.tier === 'great') crewReact('cheer', 2.8, 'perfect', 0);
+    else if (q === 'good' && e.tier !== 'weak') crewReact('clap', 2.4, 'good', 1);
     else crewReact('shrug', 2.4, 'early', 3);
   });
   DL.events.on('missedJump', function () { crewReact('facepalm', 3.4, 'missed', 1); });

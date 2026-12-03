@@ -41,6 +41,12 @@
     // push after takeoff (was 1.22 / 780 kick, which spent the bonus going UP: less vx than GOOD, ~9% more distance)
     JUMP_MULT: { perfect: 1.45, good: 1.06, early: 0.94, missed: 0.55 },
     JUMP_KICK: { perfect: 560, good: 480, early: 260, missed: 0 },
+    // a GOOD jump is graded by timing accuracy acc 0..1 (1 = touching the PERFECT band, 0 = the very start of
+    // the GOOD window; late presses 0.95 -> 0.55 at the lip): speed mult and kick scale with it, and from
+    // acc > JUMP_SLIP_FROM it also gets a share of PERFECT_SLIP. Tiers: GREAT >= 0.7, GOOD >= 0.35, else WEAK.
+    JUMP_GOOD_MULT: [0.9, 1.32],
+    JUMP_GOOD_KICK: [360, 540],
+    JUMP_SLIP_FROM: 0.6,
     PERFECT_SLIP: { t: 1.5, ax: 750 },   // forward push (u/s^2) for t s after a PERFECT jump (player.slip)
 
     // flight

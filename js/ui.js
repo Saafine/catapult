@@ -507,8 +507,9 @@
     cell(SVG.speed, 'Top speed', UI.fmtSpeed(r.maxSpeed));
     cell(SVG.clock, 'Air time', (r.airTime || 0).toFixed(1) + ' s');
     cell(SVG.gift, 'Presents', r.presents || 0);
-    var jq = (r.jumpQuality || 'none');
-    cell(SVG.ski, 'Jump', '<em class="jq ' + jq + '">' + jq.toUpperCase() + '</em>' + (r.sweet ? ' <em class="jq sweet">+SWEET</em>' : ''));
+    var jq = (r.jumpQuality || 'none'), jt = r.jumpTier || jq;
+    var jpct = jq === 'good' && r.jumpAcc != null ? ' <small>' + Math.round(r.jumpAcc * 100) + '%</small>' : '';
+    cell(SVG.ski, 'Jump', '<em class="jq ' + jq + ' ' + jt + '">' + jt.toUpperCase() + '</em>' + jpct + (r.sweet ? ' <em class="jq sweet">+SWEET</em>' : ''));
     cell(SVG.bounce, 'Bounces', (r.bounces || 0) + (r.stomps ? ' <small>(' + r.stomps + ' stomp' + (r.stomps === 1 ? '' : 's') + ')</small>' : ''));
     card.appendChild(g);
 

@@ -631,6 +631,21 @@ const SCENARIOS = {
     check(await at(C.PT + 0.04) === 'good', 'press a bit early = good');
     check(await at(C.LT - 0.012) === 'good', 'press a hair late = good');
     check(await at(C.GT + 0.06) === 'early', 'press well early = early');
+    // GOOD jumps are graded: closer to the PERFECT band = faster takeoff, tier WEAK < GOOD < GREAT
+    const g = await page.evaluate((C) => {
+      const D = DL.debug, G = DL.Game, out = [];
+      for (const ttl of [C.GT - 0.02, (C.GT + C.PT) / 2, C.PT + 0.03]) {
+        D.startRun({ dog: 'maple', power: 0.86 });
+        D.fastForward(15, () => G.world.ramp.ttl < ttl);
+        DL.Input.press('action'); D.fastForward(0.05, () => G.state !== 'ramp');
+        const r = G.world.ramp, p = G.world.player;
+        out.push({ tier: r.tier, acc: Math.round(r.acc * 100), v: Math.round(Math.hypot(p.vx, p.vy)) });
+      }
+      return out;
+    }, C);
+    console.log('   graded GOOD jumps:', JSON.stringify(g));
+    check(g[0].tier === 'weak' && g[1].tier === 'good' && g[2].tier === 'great', 'jump tiers WEAK / GOOD / GREAT by timing (' + JSON.stringify(g) + ')');
+    check(g[0].v < g[1].v && g[1].v < g[2].v && g[2].v > g[0].v * 1.25, 'closer to perfect = clearly faster takeoff');
     // an EARLY press is fatal: no jump, a second press is ignored, the dog falls off the lip and SPLATs
     const e = await page.evaluate((GT) => {
       const D = DL.debug, G = DL.Game;

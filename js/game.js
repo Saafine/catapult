@@ -226,7 +226,7 @@
         E.emit('earlyJump', { x: p.x, y: p.y, ttl: r.ttl });
       } else {
         placeOnRamp(r.s);
-        doJump(quality, a, quality === 'good' && r.ttl < LATE);
+        doJump(quality, a, quality === 'good' && r.ttl < LATE, G.jumpAccuracy(r.ttl));
         return;
       }
     }
@@ -249,20 +249,43 @@
     setState('flight');
   }
 
-  function doJump(quality, a, late) {
+  /** Timing accuracy 0..1 of a jump pressed at ttl (1 = PERFECT band; GOOD presses scale down to 0 at the
+   *  start of the GOOD window; a hair late 0.95 -> 0.55 at the lip; EARLY 0). */
+  G.jumpAccuracy = function (ttl) {
+    var PT = CFG.JUMP_PERFECT_TIME, LT = CFG.JUMP_LATE_TIME || 0, GT = CFG.JUMP_GOOD_TIME;
+    if (ttl > GT) return 0;
+    if (ttl >= LT && ttl <= PT) return 1;
+    if (ttl > PT) return U.clamp(1 - (ttl - PT) / (GT - PT), 0, 1);
+    return LT > 0 ? U.clamp(0.55 + 0.4 * ttl / LT, 0.55, 0.95) : 0.55;
+  };
+  /** Jump tier label for an accuracy: PERFECT / GREAT / GOOD / WEAK. */
+  G.jumpTier = function (quality, acc) {
+    if (quality !== 'good') return quality;
+    return acc >= 0.7 ? 'great' : acc >= 0.35 ? 'good' : 'weak';
+  };
+
+  function doJump(quality, a, late, acc) {
     var w = G.world, p = w.player, r = w.ramp, dog = w.dog.stats, sl = w.sled;
-    var speed = r.v * CFG.JUMP_MULT[quality];
+    acc = quality === 'perfect' ? 1 : acc != null ? acc : 0.5;
+    var good = quality === 'good';
+    var speed = r.v * (good ? U.lerp(CFG.JUMP_GOOD_MULT[0], CFG.JUMP_GOOD_MULT[1], acc) : CFG.JUMP_MULT[quality]);
     var nx = -Math.sin(a.angle), ny = Math.cos(a.angle);
-    var kick = CFG.JUMP_KICK[quality] * dog.jump;
+    var kick = (good ? U.lerp(CFG.JUMP_GOOD_KICK[0], CFG.JUMP_GOOD_KICK[1], acc) : CFG.JUMP_KICK[quality]) * dog.jump;
+    var tier = G.jumpTier(quality, acc);
+    r.acc = acc; r.tier = tier; w.stats.jumpAcc = acc; w.stats.jumpTier = tier;
     p.vx = Math.cos(a.angle) * speed + nx * kick;
     p.vy = Math.sin(a.angle) * speed + ny * kick;
     p.y += 10;
     sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
     takeoffCommon(quality);
-    E.emit('jump', { quality: quality, late: !!late, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
+    E.emit('jump', { quality: quality, tier: tier, acc: acc, late: !!late, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
     if (quality === 'perfect') {
       p.slip = { t: CFG.PERFECT_SLIP.t, ax: CFG.PERFECT_SLIP.ax };
       E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
+    } else if (good && acc > CFG.JUMP_SLIP_FROM) {
+      // near-perfect: part of the PERFECT forward push (up to ~60 % of it just outside the band)
+      var sk = (acc - CFG.JUMP_SLIP_FROM) / (1 - CFG.JUMP_SLIP_FROM) * 0.6;
+      p.slip = { t: CFG.PERFECT_SLIP.t * (0.5 + 0.5 * sk), ax: CFG.PERFECT_SLIP.ax * sk };
     }
     E.emit('takeoff', { quality: quality, late: !!late, x: p.x, y: p.y, vx: p.vx, vy: p.vy });
   }
@@ -437,7 +460,7 @@
       dogId: w.dogId, dogName: w.dog.name,
       maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
       presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps, stomps: w.stats.stomps,
-      jumpQuality: w.stats.jumpQuality, sweet: w.stats.sweet, runTime: w.runTime,
+      jumpQuality: w.stats.jumpQuality, jumpAcc: w.stats.jumpAcc, jumpTier: w.stats.jumpTier, sweet: w.stats.sweet, runTime: w.runTime,
       milestones: Object.keys(w.flags.milestones)
     };
     w.endTimer = CFG.END_DELAY;
