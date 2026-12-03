@@ -905,6 +905,96 @@
       x.fillStyle = 'rgba(255,255,255,0.95)'; x.fillRect(14, -73, 452, 4); x.fillRect(14, -41, 452, 4);
       x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(0, 4); x.quadraticCurveTo(240, -24, 480, 4); x.fill();
     });
+    // ---- Alberta wildlife (decoration only), all facing +x, anchored at the hooves
+    function leg(x, x0, top, x1, len, w, col, hoof) {
+      x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(x0, top); x.quadraticCurveTo(x0 + (x1 - x0) * 0.3, top + len * 0.55, x1, -6); x.stroke();
+      x.fillStyle = hoof; x.beginPath(); x.ellipse(x1 + 2, -4, w * 0.7, 4, 0, 0, TAU); x.fill();
+    }
+    function snowCap(x, cx, cy, rx) { x.fillStyle = 'rgba(255,255,255,0.92)'; x.beginPath(); x.ellipse(cx, cy, rx, rx * 0.22, 0, Math.PI, TAU); x.fill(); }
+    // plains bison: huge shaggy hump, low head, short horns, beard (ranchland)
+    C.bison = sprite(300, 220, 140, 210, S, function (x) {
+      leg(x, -70, -70, -74, 64, 15, '#3b2616', '#1c120a'); leg(x, -40, -70, -36, 64, 15, '#3b2616', '#1c120a');
+      leg(x, 46, -70, 50, 64, 17, '#2f1d10', '#1c120a'); leg(x, 72, -70, 78, 64, 17, '#2f1d10', '#1c120a');
+      // hindquarters (lighter, short-haired)
+      var g = x.createLinearGradient(0, -150, 0, -50); g.addColorStop(0, '#7a5232'); g.addColorStop(1, '#4e331f');
+      x.fillStyle = g; x.beginPath(); x.ellipse(-40, -100, 72, 46, 0.05, 0, TAU); x.fill();
+      x.strokeStyle = '#3b2616'; x.lineWidth = 6; x.beginPath(); x.moveTo(-108, -112); x.quadraticCurveTo(-124, -88, -116, -64); x.stroke();
+      // shaggy hump + shoulders
+      var h = x.createRadialGradient(30, -150, 10, 40, -120, 95); h.addColorStop(0, '#6b4426'); h.addColorStop(1, '#2e1c0f');
+      x.fillStyle = h; x.beginPath();
+      x.moveTo(-20, -70); x.quadraticCurveTo(-18, -150, 26, -178); x.quadraticCurveTo(80, -186, 104, -130);
+      x.quadraticCurveTo(122, -96, 112, -60); x.quadraticCurveTo(60, -50, -20, -70); x.fill();
+      x.strokeStyle = 'rgba(150,105,60,0.55)'; x.lineWidth = 2;
+      for (var k = 0; k < 9; k++) { var hx = -6 + k * 13; x.beginPath(); x.moveTo(hx, -150 + Math.abs(k - 4) * 6); x.lineTo(hx + 5, -126 + Math.abs(k - 4) * 4); x.stroke(); }
+      // head (low), beard, horns, eye
+      x.fillStyle = '#24160c'; x.beginPath(); x.ellipse(122, -84, 30, 34, 0.25, 0, TAU); x.fill();
+      x.beginPath(); x.moveTo(104, -64); x.quadraticCurveTo(116, -20, 132, -40); x.quadraticCurveTo(140, -58, 130, -70); x.fill();
+      x.fillStyle = '#4a3020'; x.beginPath(); x.ellipse(144, -70, 10, 12, 0.2, 0, TAU); x.fill();
+      x.strokeStyle = '#e9e1cf'; x.lineWidth = 5; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(112, -110); x.quadraticCurveTo(100, -128, 112, -134); x.stroke();
+      x.beginPath(); x.moveTo(132, -112); x.quadraticCurveTo(144, -128, 136, -136); x.stroke();
+      x.fillStyle = '#000'; x.beginPath(); x.arc(134, -92, 3.2, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.8)'; x.beginPath(); x.arc(135, -93, 1, 0, TAU); x.fill();
+      snowCap(x, 46, -172, 50); snowCap(x, -48, -142, 44);
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-130, 4); x.quadraticCurveTo(0, -16, 150, 4); x.fill();
+    });
+    // moose: long legs, shoulder hump, bulbous nose, dewlap, palmate antlers (foothill forest)
+    C.moose = sprite(330, 340, 150, 330, S, function (x) {
+      leg(x, -62, -112, -68, 108, 17, '#2d2118', '#14100c'); leg(x, -36, -112, -30, 108, 17, '#3a2b20', '#14100c');
+      leg(x, 46, -112, 52, 108, 18, '#2d2118', '#14100c'); leg(x, 68, -112, 76, 108, 18, '#3a2b20', '#14100c');
+      x.save(); x.translate(0, 36); // body sits lower on sturdier legs
+      var g = x.createLinearGradient(0, -240, 0, -140); g.addColorStop(0, '#5a4130'); g.addColorStop(1, '#2f2219');
+      x.fillStyle = g; x.beginPath();
+      x.moveTo(-96, -176); x.quadraticCurveTo(-100, -222, -50, -224); x.quadraticCurveTo(10, -232, 40, -248);
+      x.quadraticCurveTo(80, -258, 96, -222); x.quadraticCurveTo(104, -170, 74, -148); x.quadraticCurveTo(0, -136, -80, -146);
+      x.quadraticCurveTo(-98, -152, -96, -176); x.fill();
+      // neck + long head
+      x.fillStyle = '#3d2c20'; x.beginPath(); x.moveTo(78, -238); x.quadraticCurveTo(110, -246, 126, -222); x.lineTo(104, -186); x.quadraticCurveTo(90, -196, 78, -238); x.fill();
+      x.fillStyle = '#4a3527'; x.beginPath(); x.moveTo(108, -236); x.quadraticCurveTo(150, -232, 162, -204);
+      x.quadraticCurveTo(168, -186, 150, -184); x.quadraticCurveTo(128, -186, 110, -200); x.closePath(); x.fill();
+      x.fillStyle = '#2a1e16'; x.beginPath(); x.ellipse(156, -196, 10, 9, 0, 0, TAU); x.fill();
+      x.fillStyle = '#000'; x.beginPath(); x.arc(162, -194, 2, 0, TAU); x.fill();
+      // dewlap ("bell")
+      x.fillStyle = '#2f2219'; x.beginPath(); x.moveTo(112, -196); x.quadraticCurveTo(108, -160, 118, -156); x.quadraticCurveTo(124, -176, 122, -192); x.fill();
+      // ear + eye
+      x.fillStyle = '#3d2c20'; x.beginPath(); x.ellipse(104, -244, 6, 14, -0.7, 0, TAU); x.fill();
+      x.fillStyle = '#000'; x.beginPath(); x.arc(124, -224, 3, 0, TAU); x.fill();
+      // palmate antlers
+      x.fillStyle = '#d8c7a4'; x.strokeStyle = '#a8946c'; x.lineWidth = 2;
+      [[-1, 0], [1, 1]].forEach(function (s) {
+        var bx = 112 + s[1] * 6, by = -246;
+        x.beginPath(); x.moveTo(bx, by);
+        x.quadraticCurveTo(bx - 30 * (s[0] < 0 ? 1.1 : 0.6), by - 22, bx - 62 * (s[0] < 0 ? 1 : 0.5), by - 30);
+        for (var k = 0; k < 5; k++) { var tx = bx - 62 * (s[0] < 0 ? 1 : 0.5) + k * 16, ty = by - 30 - 26 - (k % 2) * 6; x.lineTo(tx, ty); x.lineTo(tx + 8, by - 42); }
+        x.quadraticCurveTo(bx + 30, by - 24, bx + 4, by); x.closePath(); x.fill(); x.stroke();
+      });
+      snowCap(x, -10, -230, 70);
+      x.restore();
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-120, 4); x.quadraticCurveTo(0, -16, 140, 4); x.fill();
+    });
+    // bighorn sheep ram: compact tan body, white rump + muzzle, big curled horns (mountains)
+    C.bighorn = sprite(200, 170, 90, 160, S, function (x) {
+      leg(x, -40, -60, -44, 56, 7, '#6b5038', '#2a2018'); leg(x, -22, -60, -18, 56, 7, '#7c5e43', '#2a2018');
+      leg(x, 26, -60, 30, 56, 8, '#6b5038', '#2a2018'); leg(x, 42, -60, 48, 56, 8, '#7c5e43', '#2a2018');
+      var g = x.createLinearGradient(0, -110, 0, -50); g.addColorStop(0, '#a07a52'); g.addColorStop(1, '#6e5038');
+      x.fillStyle = g; x.beginPath(); x.ellipse(0, -80, 56, 30, 0, 0, TAU); x.fill();
+      x.fillStyle = '#f3ede2'; x.beginPath(); x.ellipse(-46, -80, 14, 22, 0, 0, TAU); x.fill();          // white rump
+      x.fillStyle = '#f3ede2'; x.beginPath(); x.ellipse(6, -56, 36, 7, 0, 0, Math.PI); x.fill();          // pale belly line
+      x.fillStyle = '#4b3a2c'; x.beginPath(); x.ellipse(-56, -84, 5, 9, 0.3, 0, TAU); x.fill();           // tail
+      // neck + head
+      x.fillStyle = '#8c6a48'; x.beginPath(); x.moveTo(36, -100); x.quadraticCurveTo(56, -128, 72, -126); x.lineTo(78, -104); x.quadraticCurveTo(58, -88, 44, -70); x.fill();
+      x.fillStyle = '#93704c'; x.beginPath(); x.ellipse(80, -116, 20, 13, 0.35, 0, TAU); x.fill();
+      x.fillStyle = '#f3ede2'; x.beginPath(); x.ellipse(94, -108, 8, 7, 0.3, 0, TAU); x.fill();            // white muzzle
+      x.fillStyle = '#000'; x.beginPath(); x.arc(80, -122, 2.4, 0, TAU); x.fill();
+      // massive curled horn
+      x.strokeStyle = '#c9b48a'; x.lineCap = 'round'; x.lineWidth = 11;
+      x.beginPath(); x.arc(66, -118, 17, -2.6, 1.9); x.stroke();
+      x.strokeStyle = '#a8946c'; x.lineWidth = 2;
+      for (var k = 0; k < 6; k++) { var a = -2.4 + k * 0.7; x.beginPath(); x.moveTo(66 + Math.cos(a) * 12, -118 + Math.sin(a) * 12); x.lineTo(66 + Math.cos(a) * 22, -118 + Math.sin(a) * 22); x.stroke(); }
+      snowCap(x, -6, -108, 40);
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-80, 4); x.quadraticCurveTo(0, -12, 100, 4); x.fill();
+    });
     C.snowman = sprite(160, 220, 80, 210, S, function (x) {
       function ball(cy, R) {
         var g = x.createRadialGradient(10, cy - R * 0.3, 2, 0, cy, R);
@@ -1116,16 +1206,17 @@
       if (p.spr === C.lamp || p.spr === C.snowman) p.s = 1;
     } else if (b === 'cop' || b === 'ranch') {
       if (r > 0.7) return null;
-      p.spr = q < 0.34 ? C.fence : q < 0.5 ? C.hay : q < 0.58 ? C.barn : q < 0.78 ? C.bare[(hash(j, 507) * 3) | 0] : C.pines[(hash(j, 508) * 6) | 0];
+      p.spr = q < 0.32 ? C.fence : q < 0.46 ? C.hay : q < 0.54 ? C.barn : (q < 0.64 && b === 'ranch') ? C.bison : q < 0.8 ? C.bare[(hash(j, 507) * 3) | 0] : C.pines[(hash(j, 508) * 6) | 0];
       if (p.spr === C.fence) p.flip = false;
+      if (p.spr === C.bison) p.s = 0.9 + hash(j, 505) * 0.2;
     } else if (b === 'forest') {
       if (r > 0.85) return null;
-      p.spr = q < 0.78 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.9 ? C.rock : q < 0.96 ? C.cabin : C.snowman;
-      p.s *= 1.1;
+      p.spr = q < 0.7 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.8 ? C.moose : q < 0.9 ? C.rock : q < 0.96 ? C.cabin : C.snowman;
+      p.s = p.spr === C.moose ? 0.95 + hash(j, 505) * 0.15 : p.s * 1.1;
     } else {
       if (r > 0.88) return null;
-      p.spr = q < 0.7 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.86 ? C.rock : C.cabin;
-      p.s *= 1.2;
+      p.spr = q < 0.62 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.74 ? C.bighorn : q < 0.88 ? C.rock : C.cabin;
+      p.s = p.spr === C.bighorn ? 0.95 + hash(j, 505) * 0.15 : p.s * 1.2;
     }
     return p;
   }
@@ -1678,6 +1769,12 @@
     var n = nowS(), a = LINES[key];
     crewMood = { kind: kind, t0: n, until: n + dur, line: a ? a[(Math.random() * a.length) | 0] : '', who: who || 0 };
   }
+  /** debug / QA: ground props in [km0, km1] as {x, kind} for the wildlife sprites (bison / moose / bighorn). */
+  Sc._wildlife = function (km0, km1) {
+    var out = [], j0 = Math.floor(km0 * KM / PROP_SLOT), j1 = Math.ceil(km1 * KM / PROP_SLOT);
+    for (var j = j0; j <= j1; j++) { var p = propAt(j); if (p && (p.spr === C.bison || p.spr === C.moose || p.spr === C.bighorn)) out.push({ x: p.x, kind: p.spr === C.bison ? 'bison' : p.spr === C.moose ? 'moose' : 'bighorn' }); }
+    return out;
+  };
   Sc.crewMood = function () { return crewMood.until > nowS() ? crewMood.kind : 'idle'; };   // (debug / tests)
   DL.events.on('launch', function () { crewReact('wave', 2.4, 'launch', 2); });
   DL.events.on('jump', function (e) {
