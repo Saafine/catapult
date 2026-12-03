@@ -70,7 +70,7 @@
       x: a.x, y: a.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, px: a.x, py: a.y, angle: a.angle, pangle: a.angle,
       mode: 'sled',        // sled | fly | slide | splat | crater | stopped
       onGround: false, stamina: CFG.STAMINA_MAX, flapCd: 0, flapT: 99, stomping: false,
-      fallT: 0, heat: 0, meteor: false,
+      fallT: 0, heat: 0, meteor: false, meteorFlaps: 0,
       cold: 0, frozen: 0, wings: 0, stun: 0, boost: null, tow: null, updraft: 0,
       tumble: 0, spin: 0, squash: 0, inStompZone: false, crashed: false, t: 0, stompTire: 0, stompTired: false,
       spaceT: 0            // continuous s at/above SPACE_Y (held in the hysteresis band, 0 below 0.84*SPACE_Y)
@@ -306,6 +306,30 @@
   }
   G.flap = flap;
 
+  /** Flap while a meteor: costs a normal flap's stamina and brakes the fall; CFG.METEOR_FLAPS of them put the
+   *  fire out (meteorOut) and pop the dog back up like a flap. */
+  function meteorFlap() {
+    var w = G.world, p = w.player, dog = w.dog.stats;
+    if (p.flapCd > 0) return;
+    var cost = CFG.FLAP_COST * dog.flapCost;
+    if (p.stamina < cost) { E.emit('flapFail', { x: p.x, y: p.y }); p.flapCd = 0.25; return; }
+    p.stamina -= cost;
+    p.flapCd = CFG.FLAP_COOLDOWN; p.flapT = 0;
+    w.stats.flaps++;
+    p.meteorFlaps = (p.meteorFlaps || 0) + 1;
+    var need = CFG.METEOR_FLAPS;
+    if (p.meteorFlaps >= need) {
+      p.meteor = false; p.meteorFlaps = 0; p.fallT = 0; p.heat = 0; w.flags.meteorWarned = false;
+      p.vy = CFG.FLAP_VY * dog.flap;
+      E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: false });
+      E.emit('meteorOut', { x: p.x, y: p.y });
+    } else {
+      p.vy *= CFG.METEOR_FLAP_BRAKE;
+      E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: false });
+      E.emit('meteorFlap', { x: p.x, y: p.y, n: p.meteorFlaps, need: need });
+    }
+  }
+
   /** dash down available? (one per CFG.STOMP_COOLDOWN s) */
   function stompReady(p) { return !(p.t < (p.stompReadyAt || 0)); }
   G.stompReady = function () { var w = G.world; return !!w && stompReady(w.player); };
@@ -465,7 +489,9 @@
     // sliding along the ground toward a hole: SPACE hops (flap) out of it
     if (p.onGround && !p.meteor && !p.tow && p.vx > 40) hole = holeAheadOnGround(w, p);
     p.holeRisk = !!hole;
-    if (!p.meteor && !p.tow) {
+    if (p.meteor) {
+      if (act || upKey) meteorFlap();
+    } else if (!p.tow) {
       if (p.frozen > 0) {
         if (act || dn) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); if (p.frozen <= 0) thaw(true); } // mashed free: shatter
       } else if (dn && !p.onGround) {
@@ -557,7 +583,7 @@
     }
     if (p.fallT < 0.2) w.flags.meteorWarned = false;
     if (!p.meteor && p.fallT > CFG.METEOR_TIME && p.y > CFG.METEOR_MIN_ALT) {
-      p.meteor = true; p.frozen = 0; p.cold = 0; p.wings = 0; p.stomping = false;
+      p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.stomping = false;
       E.emit('meteor', { x: p.x, y: p.y, vx: p.vx, vy: p.vy });
     }
 

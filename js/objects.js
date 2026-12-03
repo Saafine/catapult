@@ -56,7 +56,7 @@
     // knockVy, a dizzy tumble (no flapping) and the satellite is knocked away. hitA/hitB: hit ellipse (along /
     // across its panels, incl. the dog). Passing within nearPad of it untouched = CLOSE CALL (+nearStamina).
     // warnT: s ahead a satellite on the dog's path gets a red warning ring.
-    sat: { chance: 0.5, hitA: 215, hitB: 80,
+    sat: { chance: 0.12, hitA: 215, hitB: 80,
            vxMul: 0.64, knockVy: -380, tumble: 0.8, spin: 8, cd: 1.2, nearPad: 170, nearStamina: 3, warnT: 1.6 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
     // UFO: a rare easter egg near ORBIT. Once per run, the first time the dog climbs above minY (just under the

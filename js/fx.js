@@ -1782,10 +1782,22 @@
     FX.flash('#ff8a3c', 0.15);
   });
   E.on('meteor', function (e) {
-    FX.banner('METEOR!', { color: '#ff922b', stroke: '#3d1206', size: 78, sub: 'free fall too long!', style: 'slam', rays: true, rayColor: '#ff6b35' });
+    FX.banner('METEOR!', { color: '#ff922b', stroke: '#3d1206', size: 78, sub: 'flap ' + CFG.METEOR_FLAPS + ' times to put it out!', style: 'slam', rays: true, rayColor: '#ff6b35' });
     FX.flash('#ffb347', 0.5); FX.shake(0.5); FX.hitstop(0.06);
     FX.burst('fire', e.x, e.y, { n: 30, speed: 500, layer: 'front' });
     FX.burst('ring', e.x, e.y, { size: 320, color: 'rgba(255,170,80,0.95)', flat: 1, lw: 14, add: true });
+  });
+  E.on('meteorFlap', function (e) {
+    var left = e.need - e.n;
+    FX.popup(left + ' MORE!', e.x, e.y + 110, { color: '#ffd8a8', size: 30, dur: 0.8 });
+    FX.burst('puff', e.x, e.y, { n: 10, speed: 320, color: '#e9ecef' });
+    FX.shake(0.15);
+  });
+  E.on('meteorOut', function (e) {
+    FX.banner('COOLED OFF!', { color: '#a5d8ff', stroke: '#0b2545', size: 70, sub: 'meteor put out', style: 'pop', dur: 1.6 });
+    FX.flash('#d0ebff', 0.3); FX.shake(0.25);
+    FX.burst('puff', e.x, e.y, { n: 26, speed: 520, color: '#f1f3f5' });
+    FX.burst('ring', e.x, e.y, { size: 300, color: 'rgba(165,216,255,0.9)', flat: 1, lw: 12 });
   });
   E.on('crash', function (e) {
     killPopups(); // gift counters etc. get out of the way of SPLAT / KABOOM

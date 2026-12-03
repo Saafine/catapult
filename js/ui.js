@@ -1536,6 +1536,16 @@
       var fw = 150 * S, fk = U.clamp(p.frozen / (hud.timerMax.frozen || 3.2), 0, 1);
       bar(ctx, px - fw / 2, fy0 + 30 * S, fw, 9 * S, fk, '#a5d8ff', 'rgba(10,22,50,0.7)');
     }
+    if (p.meteor) {
+      // fireball: CFG.METEOR_FLAPS flaps put it out; pips show the progress
+      var need = CFG.METEOR_FLAPS, done = p.meteorFlaps || 0, my = next(70 * S);
+      prompt('FLAP ' + (need - done) + '\u00d7 TO COOL OFF!', '#ffa94d', my, 26, true);
+      for (var mi = 0; mi < need; mi++) {
+        ctx.beginPath(); ctx.arc(px + (mi - (need - 1) / 2) * 26 * S, my + 32 * S, 8 * S, 0, Math.PI * 2);
+        ctx.fillStyle = mi < done ? '#a5d8ff' : 'rgba(10,22,50,0.7)'; ctx.fill();
+        ctx.lineWidth = 2 * S; ctx.strokeStyle = '#ff922b'; ctx.stroke();
+      }
+    }
     if (p.heat > 0.05 && !p.meteor && !(p.frozen > 0)) { // frozen: MASH only, no mixed hot/cold prompt
       var hy = next(56 * S), shake = p.heat * 3 * Math.sin(t * 50);
       icon(ctx, 'flame', px - 118 * S + shake, hy, 26 * S);

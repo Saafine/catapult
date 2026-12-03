@@ -440,7 +440,7 @@
   var MID_PX = 0.05;
   function landmark(L, i) {
     if (L !== MT.mid) return null;
-    var three = Math.round(U.fromKm(101) * MID_PX / L.S), rundle = Math.round(U.fromKm(127) * MID_PX / L.S);
+    var three = Math.round(U.fromKm(95) * MID_PX / L.S), rundle = Math.round(U.fromKm(107) * MID_PX / L.S);
     if (i >= three - 1 && i <= three + 1) return { kind: 'sister', n: i - three };
     if (i === rundle) return { kind: 'rundle' };
     if (i === rundle + 1 || i === three + 2) return { kind: 'gap' };
@@ -1032,13 +1032,13 @@
       var skm = function (lx) { return lx / D.px / KM; };
       for (var j = i0; j <= i1; j++) {
         var hv = hash(j, 900 + d), lxj = j * slot + hash(j, 910 + d) * slot * 0.8, kmj = skm(lxj);
-        var dens = kmj < 10 ? 0.25 : kmj < 60 ? 0.3 : 0.75;
+        var dens = kmj < 20 ? 0.25 : kmj < 60 ? 0.3 : 0.75;
         dens = lerp(dens, 0.9, mtn) * D.tree * 1.6;
         if (hv > dens) continue;
         var hy = hillH(lxj, D.amp, D.seed) - 4;
         var X = L.X(lxj), Y = L.Y(hy), k = L.sc * (d ? 0.5 : 0.42) * (0.7 + hash(j, 920 + d) * 0.6);  // near-hill props kept small + hazy so they read as distant, not the playable ground
         if (X < -60 || X > v.w + 60) continue;
-        if (kmj > 0.5 && kmj < 11 && hash(j, 930) < 0.35) blit(ctx, C.house[(hash(j, 940) * 5) | 0], X, Y + 4 * L.sc, k * 0.5);
+        if (kmj > 0.5 && kmj < 20 && hash(j, 930) < 0.35) blit(ctx, C.house[(hash(j, 940) * 5) | 0], X, Y + 4 * L.sc, k * 0.5);
         else if (kmj < 55 && kmj > 0.5 && hash(j, 950) < 0.12) blit(ctx, C.barn, X, Y + 4 * L.sc, k * 0.45);
         else blit(ctx, C.farPine, X, Y + 2, k * (d ? 1.5 : 1.4));
       }
@@ -1098,10 +1098,10 @@
   /* ================================================================ GROUND */
   var ROAD_Y0 = -70, ROAD_Y1 = -122;
   function biome(km) {
-    if (km < 11) return 'city';
-    if (km < 14) return 'cop';
-    if (km < 56) return 'ranch';
-    if (km < 95) return 'forest';
+    if (km < 20) return 'city';     // SE Calgary to the west edge of the city
+    if (km < 25) return 'cop';      // Canada Olympic Park, 22 km
+    if (km < 60) return 'ranch';    // Bearspaw / Cochrane ranchland
+    if (km < 84) return 'forest';   // Ghost Lake foothills, mountains from Exshaw
     return 'mountain';
   }
   var PROP_SLOT = 430, GROUND_REACH = 560;

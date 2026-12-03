@@ -84,6 +84,8 @@
     METEOR_TIME: 2.3,            // s of uninterrupted free fall -> fireball
     METEOR_WARN_TIME: 1.1,
     METEOR_MIN_ALT: 900,
+    METEOR_FLAPS: 3,             // flaps (each a normal flap's stamina) that put a meteor out
+    METEOR_FLAP_BRAKE: 0.45,     // each meteor flap keeps this share of the fall speed
 
     // altitude
     SPACE_Y: 9600,               // 8 km "space" (stylised)
@@ -99,21 +101,22 @@
     END_DELAY: 1.7,              // real seconds between run end and results card
     MAX_RUN_TIME: 240,
 
-    // signposts (km from the Falkbuilt factory, Calgary)
+    // signposts: straight-line km (as the dog flies) from the Falkbuilt plant, 4100 106 Ave SE, Calgary
+    // (~50.960 N, 113.960 W), great-circle to each town centre
     SIGNPOSTS: [
       { km: 0.6, name: 'Calgary', home: true },   // "Welcome to Calgary": you start here, so no km pill and not a HUD target
-      { km: 12, name: 'Canada Olympic Park' },
-      { km: 22, name: 'Bearspaw' },
-      { km: 35, name: 'Cochrane' },
-      { km: 58, name: 'Ghost Lake' },
-      { km: 80, name: 'Exshaw' },
-      { km: 100, name: 'Canmore' },
-      { km: 125, name: 'Banff' },
-      { km: 182, name: 'Lake Louise' },
-      { km: 210, name: 'Field, BC' },
-      { km: 262, name: 'Golden' },
-      { km: 410, name: 'Revelstoke' },
-      { km: 970, name: 'Vancouver' }
+      { km: 22, name: 'Canada Olympic Park' },
+      { km: 33, name: 'Bearspaw' },
+      { km: 44, name: 'Cochrane' },
+      { km: 63, name: 'Ghost Lake' },
+      { km: 85, name: 'Exshaw' },
+      { km: 99, name: 'Canmore' },
+      { km: 115, name: 'Banff' },
+      { km: 163, name: 'Lake Louise' },
+      { km: 183, name: 'Field, BC' },
+      { km: 213, name: 'Golden' },
+      { km: 297, name: 'Revelstoke' },
+      { km: 679, name: 'Vancouver' }
     ]
   };
 

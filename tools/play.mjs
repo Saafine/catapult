@@ -323,6 +323,21 @@ const SCENARIOS = {
     await snap(page, 'kaboom');
     const s = await snapshot(page);
     check(s.result && s.result.ending === 'kaboom', 'kaboom ending');
+    // with stamina for METEOR_FLAPS flaps, that many flaps put the meteor out (no kaboom)
+    const m = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG;
+      D.startRun({ dog: 'maple', seed: 3, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
+      D.teleport({ x: 90000, y: 9000, vx: 1000, vy: -1300 }); D.clearObjects();
+      const cost = C.FLAP_COST * G.world.dog.stats.flapCost;
+      D.setPlayer({ stamina: cost * C.METEOR_FLAPS + 0.5 });
+      D.fastForward(10, () => G.world.player.meteor);
+      const was = G.world.player.meteor, outs = [];
+      DL.events.on('meteorOut', function h() { outs.push(1); DL.events.off('meteorOut', h); });
+      for (let i = 0; i < C.METEOR_FLAPS; i++) { D.setPlayer({ flapCd: 0 }); DL.Input.press('action'); G.step(C.STEP); }
+      const p = G.world.player;
+      return { was, meteor: p.meteor, out: outs.length, vy: Math.round(p.vy), state: G.state, y: Math.round(p.y) };
+    });
+    check(m.was && !m.meteor && m.out === 1 && m.vy > 0 && m.state === 'flight', METEOR_FLAPS_MSG + JSON.stringify(m));
   },
 
   async hole(page) {
@@ -752,7 +767,7 @@ const SCENARIOS = {
     check(/hit:satellite/.test(r.hit.ev) && r.hit.vx < 2000 && r.hit.hits === 1 && r.hit.knocked, 'flying into a satellite = CLANK, slowed, satellite knocked away (' + JSON.stringify(r.hit) + ')');
     check(/near:satellite/.test(r.near.ev) && !/hit/.test(r.near.ev) && r.near.gain >= 3, 'skimming past a satellite = CLOSE CALL + stamina (' + JSON.stringify(r.near) + ')');
     check(r.spirit === 0, 'angel boost passes through satellites');
-    check(r.gen.sat > 20 && !r.gen.other.length, 'satellites (and no satellite trains) spawn in space (' + JSON.stringify(r.gen) + ')');
+    check(r.gen.sat >= 5 && r.gen.sat <= 30 && !r.gen.other.length, 'satellites (rare: ~12 % of space cells, no satellite trains) spawn in space (' + JSON.stringify(r.gen) + ')');
     // visual
     await page.evaluate(() => {
       const D = DL.debug, G = DL.Game; D.clearObjects(); D.teleport({ x: 600000, y: 11500, vx: 2200, vy: 0 }); D.setPlayer({ stamina: 50, tumble: 0 });
@@ -948,7 +963,7 @@ const SCENARIOS = {
 
   async signpost(page) {
     // approach Banff; the sign and banner must appear
-    await page.evaluate(() => { DL.debug.teleport({ x: DL.U.fromKm(124.2), y: 500, vx: 1400, vy: 150 }); DL.debug.clearObjects(); DL.debug.setPlayer({ stamina: 100 }); });
+    await page.evaluate(() => { DL.debug.teleport({ x: DL.U.fromKm(114.2), y: 500, vx: 1400, vy: 150 }); DL.debug.clearObjects(); DL.debug.setPlayer({ stamina: 100 }); });
     await waitFor(page, () => DL.Game.world.flags.signposts['Banff'], 4000);
     await sleep(350);
     await snap(page, 'signpost');
@@ -1199,6 +1214,7 @@ const SCENARIOS = {
   }
 };
 
+const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
 const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {

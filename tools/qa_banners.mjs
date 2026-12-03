@@ -61,7 +61,7 @@ const SCEN = {
   async clouds_ufo(page, tag) {
     await page.evaluate(setup, { x: 80000, y: DL_SPACE, vx: 1500, vy: 100, ts: 1, keep: true });
     await page.waitForFunction(() => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'ufo', null, { timeout: 12000 });
-    await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('signpost', { name: 'Canmore', km: 100, x: p.x }); DL.events.emit('milestone', { id: 'clouds', label: 'ABOVE THE CLOUDS', alt: 3600, x: p.x, y: p.y }); });
+    await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('signpost', { name: 'Canmore', km: 99, x: p.x }); DL.events.emit('milestone', { id: 'clouds', label: 'ABOVE THE CLOUDS', alt: 3600, x: p.x, y: p.y }); });
     await sleep(250); await shot(page, tag + 'clouds-ufo-a');
     await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('tow', { kind: 'ufo', phase: 'start', x: p.x, y: p.y }); });
     await sleep(350); await shot(page, tag + 'clouds-ufo-b');
@@ -70,7 +70,7 @@ const SCEN = {
     await page.evaluate(setup, { y: 700, vy: 300, ts: 0.25 });
     await page.evaluate(() => {
       const p = DL.Game.world.player;
-      DL.events.emit('signpost', { name: 'Cochrane', km: 35, x: p.x });
+      DL.events.emit('signpost', { name: 'Cochrane', km: 44, x: p.x });
       DL.events.emit('pickup', { type: 'reindeer', kind: 'ground', x: p.x, y: p.y });
       DL.events.emit('trampoline', { x: p.x + 100, y: 0, vy: 2000 });
     });

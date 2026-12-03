@@ -481,6 +481,8 @@
       noise(0.05, 0.45, 'highpass', R(1800, 3200), null, t, 1);
       bell(R(1800, 3200), 0.12, 0.05, t, { ratio: 2.76, index: 1.2, rev: 0.2 });
     },
+    fizz: function () { var t = ctx.currentTime; noise(0.3, 0.28, 'highpass', 2600, 1200, t, 0.8); tone('sine', 520, 700, 0.12, 0.05, t, { rev: 0.2 }); },
+    cooled: function () { var t = ctx.currentTime; noise(0.8, 0.32, 'highpass', 3200, 700, t, 0.8); whoosh(0.5, 0.25, 400, 2200, t + 0.05); tone('triangle', 440, 880, 0.3, 0.12, t + 0.1, { rev: 0.4 }); bell(1319, 0.5, 0.07, t + 0.3, { rev: 0.4 }); },
     thaw: function () { var t = ctx.currentTime; noise(0.45, 0.3, 'highpass', 3000, 900, t, 0.8); for (var i = 0; i < 5; i++) bell(R(2000, 4000), 0.2, 0.04, t + i * 0.05, { ratio: 2.76, index: 1.2 }); },
     shatter: function () {
       var t = ctx.currentTime;
@@ -982,6 +984,8 @@
   on('boostEnd', function () { A.play('sputter'); });
   on('meteorWarn', function () { A.play('meteorWarn'); });
   on('meteor', function () { A.play('meteor'); });
+  on('meteorFlap', function () { A.play('fizz'); });
+  on('meteorOut', function () { A.play('cooled'); });
   on('crash', function (e) { A.play(e.kind === 'splat' ? 'splat' : 'kaboom'); });
   on('milestone', function (e) { A.play(e.id === 'space' || e.id === 'orbit' ? 'fanfareBig' : 'milestone'); });
   on('signpost', function (e) { if (e.km >= 1) A.play('signpost'); });
