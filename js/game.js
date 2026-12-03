@@ -70,7 +70,7 @@
       x: a.x, y: a.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, px: a.x, py: a.y, angle: a.angle, pangle: a.angle,
       mode: 'sled',        // sled | fly | slide | splat | crater | stopped
       onGround: false, stamina: CFG.STAMINA_MAX, flapCd: 0, flapT: 99, stomping: false,
-      fallT: 0, heat: 0, meteor: false, meteorFlaps: 0,
+      fallT: 0, heat: 0, meteor: false, meteorFlaps: 0, fromOrbit: false,
       cold: 0, frozen: 0, wings: 0, stun: 0, boost: null, tow: null, updraft: 0,
       tumble: 0, spin: 0, squash: 0, inStompZone: false, crashed: false, t: 0, stompTire: 0, stompTired: false,
       spaceT: 0            // continuous s at/above SPACE_Y (held in the hysteresis band, 0 below 0.84*SPACE_Y)
@@ -193,6 +193,8 @@
     p.x = sl.x; p.y = sl.y; p.angle = a.angle;
     return a;
   }
+
+  var ORBIT_Y = (CFG.MILESTONES.filter(function (m) { return m.id === 'orbit'; })[0] || { y: 16800 }).y;
 
   function stepRamp(dt) {
     var w = G.world, r = w.ramp, p = w.player, L = Ramp.length;
@@ -596,8 +598,11 @@
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    // ---- meteor check
-    if (!p.meteor && !p.tow && !p.boost && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
+    // ---- meteor check: only a dog diving back down from ORBIT can burn up (p.fromOrbit: set on reaching the
+    // ORBIT altitude, cleared on touching the ground)
+    if (p.y >= ORBIT_Y) p.fromOrbit = true;
+    else if (p.y <= 1 && !p.meteor) p.fromOrbit = false;
+    if (!p.meteor && !p.tow && !p.boost && p.fromOrbit && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
     else if (!p.meteor) p.fallT = Math.max(0, p.fallT - dt * 3);
     p.heat = p.meteor ? 1 : U.clamp((p.fallT - CFG.METEOR_WARN_TIME) / (CFG.METEOR_TIME - CFG.METEOR_WARN_TIME), 0, 1);
     if (!p.meteor && p.fallT > CFG.METEOR_WARN_TIME && !w.flags.meteorWarned) {

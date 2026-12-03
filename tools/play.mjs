@@ -313,7 +313,7 @@ const SCENARIOS = {
   async meteor(page) {
     await page.evaluate(() => {
       DL.debug.teleport({ x: 90000, y: 9000, vx: 1000, vy: -1300 });
-      DL.debug.setPlayer({ stamina: 0 });
+      DL.debug.setPlayer({ stamina: 0, fromOrbit: true }); // meteors only happen diving back from ORBIT
     });
     await waitFor(page, () => DL.Game.world.player.meteor, 10000);
     await sleep(250);
@@ -329,7 +329,7 @@ const SCENARIOS = {
       D.startRun({ dog: 'maple', seed: 3, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
       D.teleport({ x: 90000, y: 9000, vx: 1000, vy: -1300 }); D.clearObjects();
       const cost = C.FLAP_COST * G.world.dog.stats.flapCost;
-      D.setPlayer({ stamina: cost * C.METEOR_FLAPS + 0.5 });
+      D.setPlayer({ stamina: cost * C.METEOR_FLAPS + 0.5, fromOrbit: true });
       D.fastForward(10, () => G.world.player.meteor);
       const was = G.world.player.meteor, outs = [];
       DL.events.on('meteorOut', function h() { outs.push(1); DL.events.off('meteorOut', h); });
@@ -337,6 +337,15 @@ const SCENARIOS = {
       const p = G.world.player;
       return { was, meteor: p.meteor, out: outs.length, vy: Math.round(p.vy), state: G.state, y: Math.round(p.y) };
     });
+    // a long free fall that never reached ORBIT never becomes a meteor
+    const noOrbit = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game;
+      D.startRun({ dog: 'maple', seed: 3, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
+      D.teleport({ x: 90000, y: 14000, vx: 1000, vy: -1300 }); D.clearObjects(); D.setPlayer({ stamina: 0, fromOrbit: false });
+      let met = false; D.fastForward(20, () => { met = met || G.world.player.meteor; return G.state !== 'flight'; });
+      return { met, heat: G.world.player.heat, ending: G.world.result && G.world.result.ending };
+    });
+    check(!noOrbit.met && noOrbit.ending !== 'kaboom', 'no meteor from a fall that never reached ORBIT (' + JSON.stringify(noOrbit) + ')');
     check(m.was && !m.meteor && m.out === 1 && m.vy > 0 && m.state === 'flight', METEOR_FLAPS_MSG + JSON.stringify(m));
   },
 
@@ -749,6 +758,27 @@ const SCENARIOS = {
     const by = await page.evaluate(() => ({ y: DL.Game.world.player.y, space: DL.CFG.SPACE_Y }));
     check(by.y >= by.space, 'bear kick reaches space (y=' + Math.round(by.y) + ')');
     console.log('   visitor events:', (await page.evaluate(() => window.__vz)).join(' '));
+  },
+
+  async santa(page) {
+    // Santa hat on the sled ride; it flies off at takeoff and lands on the roof / snow
+    await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect' }); DL.debug.fastForward(15, () => DL.Game.world.ramp.cue); DL.debug.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'santa-ramp');
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game; D.setTimeScale(1);
+      const before = !!G.world.santaHat;
+      D.fastForward(15, () => G.state === 'flight');
+      const h0 = G.world.santaHat && { ...G.world.santaHat };
+      D.fastForward(6, () => G.world.santaHat && G.world.santaHat.landed);
+      const h = G.world.santaHat;
+      return { before, off: !!h0, landed: h && h.landed, y: h && Math.round(h.y), x: h && Math.round(h.x) };
+    });
+    check(!r.before && r.off && r.landed && (r.y === 8 || r.y === 428), 'Santa hat stays on until the jump, then falls off and lands (' + JSON.stringify(r) + ')');
+    await page.evaluate(() => { DL.debug.startRun({ dog: 'bruno', power: 0.86, jumpQuality: 'perfect' }); DL.debug.fastForward(15, () => DL.Game.state === 'flight'); DL.debug.fastForward(0.25, () => false); DL.debug.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'santa-off');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
   async wildlife(page) {
@@ -1275,7 +1305,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

@@ -94,10 +94,33 @@
       if (hooked || !DL.Game || !DL.Game.hooks) return;
       hooked = true;
       DL.Game.hooks.postStep.push(helmetUpdate);
+      DL.Game.hooks.postStep.push(hatUpdate);
       DL.events.on('runStart', resetHelmet);
+      // the Santa hat flies off at takeoff (jump or missed jump) and tumbles down onto the roof / snow
+      DL.events.on('takeoff', function (e) {
+        var w = DL.Game.world; if (!w) return;
+        w.santaHat = { x: e.x + 18, y: e.y + 62, vx: (e.vx || 0) * 0.3, vy: Math.max(0, (e.vy || 0) * 0.25) + 420, ang: 0, spin: -5.5, landed: false, t: 0 };
+        DL.events.emit('hatOff', { x: w.santaHat.x, y: w.santaHat.y });
+      });
     }
   });
   var hooked = false;
+
+  /* ================================================================ Santa hat (sim side) */
+  function hatUpdate(dt, w) {
+    var h = w && w.santaHat;
+    if (!h || h.landed) return;
+    h.t += dt;
+    h.vy -= DL.CFG.GRAVITY * 0.75 * dt;
+    h.vx *= Math.exp(-0.6 * dt);
+    h.x += h.vx * dt; h.y += h.vy * dt; h.ang += h.spin * dt;
+    var F = DL.Ramp && DL.Ramp.factory, floor = F && h.x > F.x0 && h.x < F.x1 ? F.roofY : 0;
+    if (h.y <= floor + 8 && h.vy < 0) {
+      h.y = floor + 8;
+      if (h.vy < -260) { h.vy *= -0.25; h.vx *= 0.5; h.spin *= 0.4; }
+      else { h.landed = true; h.vy = 0; h.ang = 0.35; }
+    }
+  }
 
   /* ================================================================ astronaut helmet state */
   // On at/above the SPACE milestone, off again once back below 84% of it (hysteresis so it doesn't flicker).
@@ -499,6 +522,22 @@
       ctx.strokeStyle = T(OL); ctx.lineWidth = 2; ctx.stroke();
     }
   }
+
+  function drawSantaHat(ctx, R, sway) {
+    var tipX = -R * 1.25 + sway * R * 0.18, tipY = -R * 1.42 + Math.abs(sway) * R * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(-R * 0.86, -R * 0.74);
+    ctx.quadraticCurveTo(-R * 0.95, -R * 1.25, tipX, tipY);
+    ctx.quadraticCurveTo(R * 0.25, -R * 2.25, R * 0.72, -R * 0.84);
+    ctx.closePath();
+    var g = ctx.createLinearGradient(0, -R * 2, 0, -R * 0.7);
+    g.addColorStop(0, T('#f03e3e')); g.addColorStop(1, T('#b0151c'));
+    fillStroke(ctx, g, 2.2);
+    ell(ctx, -R * 0.06, -R * 0.8, R * 0.98, R * 0.27, -0.06); fillStroke(ctx, T('#ffffff'), 2.2);
+    ctx.fillStyle = T('#e3eaf3'); ell(ctx, -R * 0.06, -R * 0.72, R * 0.86, R * 0.1, -0.06); ctx.fill();
+    ell(ctx, tipX, tipY, R * 0.3, R * 0.3); fillStroke(ctx, T('#ffffff'), 2.2);
+  }
+  Dogs._drawSantaHat = drawSantaHat;
 
   function drawHead(ctx, dog, P) {
     var lk = dog.look, R = lk.head, sn = lk.snL, sh = lk.snH;
@@ -995,6 +1034,7 @@
     ctx.translate(hx, hy);
     ctx.rotate(hr);
     drawHead(ctx, dog, P);
+    if (P.santa && !hg) drawSantaHat(ctx, R, Math.sin(t * 3.1) * 0.6 + (P.speed ? Math.min(1, P.speed / 1500) * -0.5 : 0));
     if (hg) { drawBreath(ctx, lk, P, hg); drawHelmet(ctx, P, hg, nAng); }
     ctx.restore();
     if (P.wings) drawHalo(ctx, P, hx + 2, hg ? hy + hg.cy - hg.r * helmetLook(P).sc - 8 : hy - R * 1.45);
@@ -1097,6 +1137,14 @@
 
   Dogs.draw = function (ctx, view, p, world) {
     var dog = world.dog, x = view.player.x, y = view.player.y, a = view.player.angle, t = world.time;
+    // the Santa hat that flew off at takeoff
+    var sh = world.santaHat;
+    if (sh) {
+      ctx.save(); ctx.translate(view.sx(sh.x), view.sy(sh.y)); ctx.scale(view.z * DS, view.z * DS); ctx.rotate(-sh.ang);
+      var hr0 = dog.look.head; ctx.translate(0, hr0 * 1.1);
+      drawSantaHat(ctx, hr0, 0);
+      ctx.restore();
+    }
     var speed = Math.hypot(p.vx, p.vy);
     var P = { t: t, speed: speed, mode: 'fly', flap: clamp(1 - p.flapT / 0.45, 0, 1), wings: p.wings > 0, heat: p.heat || 0,
       expr: 'open', mouth: 'grin', brow: 0, blink: blinkAt(t), goggles: 'on', earLift: 0,
@@ -1109,7 +1157,7 @@
       begin(ctx, view, x, y, a, 1);
       drawSledShape(ctx);
       var cue = world.ramp && world.ramp.cue;
-      P.mode = 'sled'; P.expr = cue ? 'wide' : 'squint'; P.mouth = cue ? 'o' : 'grin'; P.brow = cue ? -0.6 : 0.8; P.capeHang = 6;
+      P.mode = 'sled'; P.santa = true; P.expr = cue ? 'wide' : 'squint'; P.mouth = cue ? 'o' : 'grin'; P.brow = cue ? -0.6 : 0.8; P.capeHang = 6;
       P.headRot = -0.12 + Math.sin(t * 3) * 0.04;
       ctx.translate(-8, -26 - dog.look.leg * 0.35);
       ctx.rotate(-0.06);
@@ -1393,7 +1441,7 @@
     var t = opts.t || 0, flap = opts.flap || 0;
     ctx.translate(0, Math.sin(t * 2.2) * 3);
     ctx.rotate(-0.06 + Math.sin(t * 1.7) * 0.04);
-    Dogs.drawDog(ctx, dog, { t: t, mode: opts.mode || 'fly', speed: 1500, flap: flap, expr: flap > 0.6 ? 'happy' : 'open', mouth: 'grin', blink: blinkAt(t + 1.3 * dog.id.length), goggles: 'on' });
+    Dogs.drawDog(ctx, dog, { t: t, mode: opts.mode || 'fly', speed: 1500, flap: flap, expr: flap > 0.6 ? 'happy' : 'open', mouth: 'grin', blink: blinkAt(t + 1.3 * dog.id.length), goggles: 'on', santa: opts.santa !== false });
     ctx.restore();
   };
 })();
