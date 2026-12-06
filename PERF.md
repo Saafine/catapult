@@ -1,0 +1,101 @@
+# Measuring performance
+
+`tools/bench.mjs` measures how much work one frame of the game costs, in a way that can be
+repeated and compared: it tells you whether a change made the game faster, and by how much.
+
+## Quick use
+
+```sh
+npm run bench                         # measure the working tree (about 3 min)
+npm run bench -- --breakdown          # ...and show which layer costs what
+npm run bench:compare                 # last commit (A) vs your uncommitted changes (B)  (about 6 min)
+node tools/bench.mjs --base <ref> --head <ref>   # any two commits / branches
+```
+
+Typical workflow for an optimization:
+
+1. `npm run bench -- --breakdown` to find where the time goes.
+2. Make the change; don't commit yet.
+3. `npm run bench:compare` and read the **mean change** column and the verdict.
+4. Commit and quote the overall number in the commit message, e.g. `space -21% [-23%, -19%]`.
+
+## What is measured
+
+The bench replays 7 fixed scenes: title, launch (ramp and jump), city, clouds, space,
+mountains, and results. Each scene runs 20 warm-up frames, then 240 measured frames.
+
+| number | meaning |
+|---|---|
+| **total** | ms to produce one frame: `js + raster`. The headline number. 16.7 ms = the 60 fps budget. |
+| js | the game's JavaScript: simulation step plus canvas draw commands |
+| raster | turning those draw commands into pixels |
+| p95 / p99 | slow frames (stutter); 95% / 99% of frames are faster than this |
+| >16.7ms | share of frames over the 60 fps budget, on this machine |
+| run-to-run | how much the scene's mean varied between runs (noise) |
+
+`--breakdown` attributes js + raster to each draw layer (sky, background, objects, dog, HUD, ...).
+It flushes the canvas between layers, so the layer sum is a little higher than `total`. Use it to
+see *where* to optimize, and use the plain run to see *how much* it helped.
+
+## Why the numbers are trustworthy
+
+* **Same work every time.** The bench takes over `requestAnimationFrame` and drives the game loop
+  itself, with a virtual clock that advances exactly 1/60 s per frame. Every frame is therefore one
+  simulation step plus one render. `Math.random` is replaced with a seeded generator, the game sees
+  only the virtual clock, and the run seed is fixed. Two builds replay the identical frame
+  sequence, so any difference comes from the code, not from where the dog happened to fly.
+  If a change alters gameplay (different positions or object counts), the comparison prints
+  `workload differs`.
+* **Not capped by the display.** Timing a normal browser session only tells you "60 fps" until the
+  game gets too slow. The bench times the frame work directly, so a 3 ms improvement on a 10 ms
+  frame shows up even though both versions would show 60 fps on screen.
+* **Pixels are counted.** Canvas drawing is deferred: JavaScript only records commands. The bench
+  forces each frame to finish by reading back one pixel. In headless Chrome the canvas is
+  software-rendered (no GPU), so this measures the real pixel cost. Most of this game's frame time
+  is raster, not JavaScript, so a JS-only stopwatch would miss most of it.
+* **Comparisons cancel drift.** `--base` runs A and B in alternating pairs (A B, B A, A B, ...), each
+  in a fresh browser tab, after a discarded warm-up run. It reports each scene's change with a 95%
+  confidence interval from the paired runs. The verdict is FASTER or SLOWER only when the whole
+  interval is on one side of zero.
+* **Works on old commits.** The bench needs no hooks in the game code. It extracts any git ref
+  with `git archive` (into the OS temp dir) and benchmarks it as-is.
+
+### Validation (Dec 2026, this VM, 8 cores)
+
+* Noise: run-to-run variation of a scene's mean is about 0.1–2%.
+* **Same-code test (A/A).** Comparing the last commit with a working tree that has identical game
+  code should show no change. Result: overall **−0.7% [−1.6%, +0.2%]**, and every scene
+  reads "no clear change" (per-scene intervals about ±1–3.5%).
+* **Sensitivity test.** Injecting 0.5 ms of busy work per frame into B (`--inject-ms 0.5`, about 3%
+  of a frame) must be detected. Result: overall **+3.2% [+2.7%, +3.7%]** (expected about +3%), and 6 of 7 scenes read SLOWER.
+* So one `--base` comparison (5 pairs, about 6 min) resolves about **1% overall** and **about 3% per scene**.
+  For smaller effects, use `--runs 10`.
+
+### Baseline (commit 5f666a2, 1280×720 @1x, this VM)
+
+| scene | total ms | p95 | js | raster |
+|---|---|---|---|---|
+| title | 14.6 | 15.4 | 1.1 | 13.4 |
+| launch | 17.1 | 23.2 | 1.5 | 15.6 |
+| city | 15.3 | 18.5 | 1.2 | 14.1 |
+| clouds | 15.5 | 20.6 | 1.4 | 14.1 |
+| space | 23.0 | 33.0 | 2.4 | 20.6 |
+| mountains | 15.3 | 17.9 | 1.1 | 14.2 |
+| results | 16.5 | 17.5 | 1.3 | 15.2 |
+
+Raster is about 90% of the frame. By layer (`--breakdown`), the sky (about 4.7 ms, 11.7 ms in space)
+and the background (about 4.4 ms) are the biggest costs in every scene. They are the first places to look.
+
+## Caveats
+
+* Absolute ms depend on the machine. Compare runs from the same machine, ideally in one
+  `--base` session. `--compare a.json b.json` compares saved files, but only fairly if they were
+  made under the same conditions.
+* Close heavy programs while benchmarking; the bench warns when the machine is busy.
+* This measures CPU (software) rendering. On a player's machine with GPU canvas, raster is
+  cheaper and partly runs in parallel, so the speed-up players see from raster work will be
+  smaller than measured here. The direction of the change is the same. JS improvements carry
+  over roughly 1:1. Run headed (`--headed`) to try the real GPU path, if the machine has one.
+* `--cpu 4` throttles the CPU 4× (Chrome DevTools emulation) to approximate a slow laptop or phone.
+* `--size 1920x1080 --dpr 2` measures a HiDPI screen. Raster cost grows with pixel count.
+* Audio is muted and not measured. It runs on its own thread.
