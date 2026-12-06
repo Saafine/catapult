@@ -1,4 +1,4 @@
-// QA: visual + behavioural checks for arctic wind / chinook readability, boost lanes and stomp chains.
+// QA: visual + behavioural checks for arctic wind / chinook readability and boost lanes.
 //   node tools/qa_zones.mjs [--w=1280 --h=720]   screenshots -> tools/shots/zones-*.png
 import { chromium } from 'playwright';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -72,27 +72,6 @@ const hit = await page.evaluate(() => ({ hit: DL.Game.world.lanes.hit, boost: DL
 console.log('  lane result', JSON.stringify(hit));
 check(hit.hit === 1, 'followed the boost lane and got its ' + lane.kind);
 await sleep(200); await shot('lane-boost');
-
-// 7. stomp chain: drop from height, keep stomping, check the multiplier grows and the badge shows
-await page.evaluate(() => {
-  const D = DL.debug; D.teleport({ x: 300000, y: 900, vx: 1600, vy: -200 }); D.clearObjects();
-  window.__ch = []; DL.events.on('stompLand', (e) => window.__ch.push([e.chain, +e.mult.toFixed(2), Math.round(DL.Game.world.player.vx)]));
-  D.setPlayer({ stamina: 100 });
-});
-const t1 = Date.now();
-let shotChain = false;
-while (Date.now() - t1 < 12000) {
-  const s = await page.evaluate(() => ({ zone: DL.Game.world.player.inStompZone, chain: DL.Game.world.player.chain || 0, st: DL.Game.state, y: DL.Game.world.player.y }));
-  if (s.st !== 'flight') break;
-  if (s.zone) await page.keyboard.press('ArrowDown');
-  if (s.chain >= 2 && !shotChain && s.y > 120) { await freeze(); await sleep(250); await shot('chain'); await run(); shotChain = true; }
-  if (s.chain >= 4 && shotChain) break;
-  await sleep(30);
-}
-const ch = await page.evaluate(() => window.__ch);
-console.log('  stomp chain [chain, mult, vx after]:', JSON.stringify(ch));
-check(ch.length >= 3 && ch[2][0] === 3 && ch[2][1] > ch[0][1], 'stomp chain builds a multiplier');
-check(shotChain, 'chain badge screenshot taken');
 
 console.log(errs.length ? 'ERRORS ' + JSON.stringify(errs) : 'no console errors', '| render errors', await page.evaluate(() => DL.Game.renderErrors || 0));
 await browser.close();

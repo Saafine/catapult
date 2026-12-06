@@ -42,7 +42,7 @@
     // angel wings: low gravity + free flaps for t s, an instant forward kick and a steady forward push (ax);
     // pairs stack (DL.Game.addWings): two pairs push twice as hard
     wings: { t: 7, ax: 240, kick: 300 },
-    reindeer: { vx: 650, vy: 1250, stompVy: 1550, airVx: 520, airVy: 950 },
+    reindeer: { vx: 650, vy: 1250, airVx: 520, airVy: 950 },
     // compact updraft pocket (storm-cloud sized): strong lift while inside, capped so it kicks you up, not to orbit
     chinook: { lift: 5200, maxVy: 2300, coldMelt: 2.5 },
     // easter egg: the ghost of an angel dog above the clouds (rolled once per run when the dog first climbs past
@@ -61,23 +61,21 @@
     sat: { chance: 0.12, hitA: 215, hitB: 80,
            vxMul: 0.64, knockVy: -380, tumble: 0.8, spin: 8, cd: 1.2, nearPad: 170, nearStamina: 3, warnT: 1.6 },
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
-    // UFO: a rare easter egg near ORBIT. Once per run, the first time the dog climbs above minY (just under the
-    // ORBIT milestone), a seeded roll with `chance` decides whether a saucer swoops in from off-screen ahead.
-    ufo: { t: 4.5, vx: 4200, minY: CFG.ORBIT_Y - 1200, chance: 0.055 },
+    // UFO: a rare easter egg in space. Every time the dog enters space (crosses SPACE_Y going up; re-armed once it
+    // drops back below the helmet line, 0.84 * SPACE_Y) a seeded roll with `chance` decides whether a saucer swoops
+    // in from off-screen ahead.
+    ufo: { t: 4.5, vx: 4200, chance: 0.055 },
     // very rare stainless super-rocket cruising through space ('MARS EXPRESS'). Once per run, after minSpaceT s in
     // space (and a calm moment: ~75% of space runs qualify), a seeded roll with `chance` sends one in from off-screen
-    // ahead (edge cue first; ~1 in 40 space runs), placed across the dog's
-    // path. Touch it = hitch a ride (tow kind 'spaceRocket'): big forward/up boost, then release.
+    // ahead (edge cue first), placed across the dog's path. Touch it = hitch a ride (tow kind 'spaceRocket'): big
+    // forward/up boost, then release. chance 1 = every qualifying space run, for now (was 0.032, ~1 in 40).
     // ang: cruise pitch (rad), speed: cruise speed as a fraction of the dog's vx (min minSpeed), len/rad: body size (u).
-    spaceRocket: { chance: 0.032, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
+    spaceRocket: { chance: 1, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
                    ride: { t: 2.6, vx: 4700, vy: 1500, releaseVx: 300, releaseVy: 650 } },
     // boost lanes: around the cloud deck a line of gifts leads to a guaranteed rocket.
     // launch lane (only after a PERFECT jump) after launchKm if y >= launchMinY; then only while minY <= y <= maxY. gapKm: km between lanes (+growKm per lane);
     // climb: how fast (u/s at the dog's speed) the lane rises from its entry point, so you must flap along it to reach the prize.
     lane: { launchKm: 3, launchMinY: 1100, minY: 2700, maxY: 4800, minVy: -900, gapKm: [5, 7], growKm: 2.5, max: 3, n: 7, dx: 230, climb: 520, launchClimb: 560, riseMin: 30, riseMax: 95, magnetR: 150, rocketMagnetR: 220 },
-    // stomp-bounce chains: each consecutive stomp landing (no plain landing in between) adds
-    // `step` to the horizontal speed multiplier (cap `max`) and `vyStep` to the bounce height.
-    chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 },
     // spawn-rate multipliers. rocket: applied to every random rocket placement (+15% rockets per run).
     spawn: { rocket: 1.16 },
     // difficulty: perks (rockets, wings, sleighs, reindeer, trampolines, Chinooks, gift prizes) thin out with
@@ -110,7 +108,7 @@
     w.giftCombo = { n: 0, t: 0 };
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
-    w.srocket = null; w.ufoRoll = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
+    w.srocket = null; w.ufoZ = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
     w.dirtPiles = [];
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
@@ -700,7 +698,7 @@
     var SA = T.sat;
     p.vx *= SA.vxMul; p.vy = Math.min(p.vy, SA.knockVy);
     p.tumble = Math.max(p.tumble || 0, SA.tumble); p.spin = (Math.random() < 0.5 ? -1 : 1) * SA.spin;
-    p.boost = null; p.slip = null; p.stomping = false;
+    p.boost = null; p.slip = null;
     w.satCd = SA.cd;
     w.stats.satHits = (w.stats.satHits || 0) + 1;
     E.emit('sat', { phase: 'hit', kind: kind, x: p.x, y: p.y, obj: o });
@@ -754,16 +752,20 @@
     var flying = DL.Game.state === 'flight' && !p.doomed; // a dog falling off the roof after a missed jump can't grab anything
     generate(w);
 
-    // UFO: rare easter egg near ORBIT (seeded roll the first time the dog climbs above TUNE.ufo.minY)
-    if (flying && !w.flags.ufoUsed && !w.ufoSpawned && p.y > T.ufo.minY) {
-      if (w.ufoRoll == null) w.ufoRoll = cellRng(w, 912, 94).chance(T.ufo.chance);
-      if (!w.ufoRoll) w.ufoSpawned = true;
-      else if (!p.tow && !p.crashed && !spaceRocketBusy(w)) {
-        w.ufoSpawned = true;
-        // swoop in from just beyond the right screen edge (never pops into view)
-        var uv = viewRect(w, 0);
-        O.spawn(w, 'ufo', Math.max(uv ? uv.r + 330 : p.x + 2400, p.x + 1800), p.y + 700, { phase: 'approach', vx: p.vx * 0.6 });
-      }
+    // UFO: rare easter egg, rolled (seeded, TUNE.ufo.chance) every time the dog enters space; the helmet line
+    // (0.84 * SPACE_Y) re-arms it, so bobbing around SPACE_Y doesn't re-roll. A won roll waits for a free moment
+    // (no tow, no super-rocket or UFO already about) while the dog is still up there.
+    var uz = w.ufoZ || (w.ufoZ = { armed: true, n: 0, pending: false });
+    if (p.y < CFG.SPACE_Y * 0.84) { uz.armed = true; uz.pending = false; }
+    if (flying && uz.armed && p.y >= CFG.SPACE_Y) {
+      uz.armed = false;
+      uz.pending = cellRng(w, 912, 94 + uz.n++).chance(T.ufo.chance);
+    }
+    if (uz.pending && flying && !p.tow && !p.crashed && !spaceRocketBusy(w) && !easterBusy(w, 'ufo')) {
+      uz.pending = false;
+      // swoop in from just beyond the right screen edge (never pops into view)
+      var uv = viewRect(w, 0);
+      O.spawn(w, 'ufo', Math.max(uv ? uv.r + 330 : p.x + 2400, p.x + 1800), p.y + 700, { phase: 'approach', vx: p.vx * 0.6 });
     }
     spaceRocketDirector(w, p, flying);
     ghostDogDirector(w, p, flying);
@@ -781,7 +783,7 @@
     var hwX0 = 0, hwX1 = -1, hwLand = null;
     if (flying && !p.crashed && !p.tow) {
       if (p.onGround) { hwX0 = p.x - 40; hwX1 = p.x + p.vx * T.holeWarn.slideT; hwLand = null; }
-      else if (p.y < T.holeWarn.alt && (p.vy < 0 || p.stomping || p.meteor)) {
+      else if (p.y < T.holeWarn.alt && (p.vy < 0 || p.meteor)) {
         // same gravity as game.js stepFlight, ice block (x1.3) included, or a frozen dog lands short of the warned hole
         var gW = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
         var tl = (p.vy + Math.sqrt(Math.max(0, p.vy * p.vy + 2 * gW * Math.max(0, p.y)))) / Math.max(1, gW);
@@ -837,7 +839,7 @@
             var R = T.rocket;
             DL.Game.addBoost('rocket', R.t, R.ax, R.ay);   // stacks: a second rocket while one burns adds its thrust
             p.vy = Math.max(p.vy, R.minVy);
-            p.onGround = false; p.stomping = false;
+            p.onGround = false;
             if (p.frozen > 0) DL.Game.thaw(true);
             w.stats.boosts++;
             pickup(w, o, { kind: p.boost.kind, stack: p.boost.n });
@@ -862,7 +864,7 @@
             if (!o.used && flying && !p.meteor && !p.tow && touch(p, o, 30)) {
               o.used = true; o.phase = 'kick'; o.t = 0;
               p.vx += T.reindeer.airVx; p.vy = Math.max(p.vy, 0) + T.reindeer.airVy;
-              p.stomping = false;
+             
               if (p.frozen > 0) p.frozen = Math.max(0.01, p.frozen - 1.5);
               E.emit('kick', { x: p.x, y: p.y });
               pickup(w, o, { kind: 'flying' });
@@ -876,12 +878,11 @@
           }
           if (!o.used && flying && !p.meteor && !p.tow && p.x > o.x - 210 && p.x < o.x + 90 && p.y < 300) {
             o.used = true; o.phase = 'kick'; o.t = 0;
-            var stompK = p.stomping;
-            p.vx += T.reindeer.vx; p.vy = Math.max(p.vy, 0) + (stompK ? T.reindeer.stompVy : T.reindeer.vy);
-            p.onGround = false; p.stomping = false;
+            p.vx += T.reindeer.vx; p.vy = Math.max(p.vy, 0) + T.reindeer.vy;
+            p.onGround = false;
             if (p.frozen > 0) p.frozen = Math.max(0.01, p.frozen - 1.5);
             E.emit('kick', { x: p.x, y: p.y });
-            pickup(w, o, { kind: 'ground', super: stompK });
+            pickup(w, o, { kind: 'ground' });
           }
           break;
         case 'trampoline':
@@ -893,7 +894,6 @@
           if (flying && !p.meteor && !p.tow && cdx * cdx + cdy * cdy < 1) {
             inUpdraft = true;
             if (p.vy < T.chinook.maxVy) p.vy = Math.min(T.chinook.maxVy, p.vy + T.chinook.lift * (p.frozen > 0 ? 0.6 : 1) * dt);
-            if (p.stomping) p.stomping = false;
             p.fallT = 0;
             p.cold = Math.max(0, p.cold - dt * T.chinook.coldMelt);
             if (Math.random() < dt * 30) part('leaf', p.x + rnd(-120, 120), p.y - rnd(80, 200), rnd(-60, 60), rnd(500, 800), rnd(0.6, 1), rnd(6, 10), Math.random() < 0.5 ? '#ffb86b' : '#ffe08a', { drag: 1 });
@@ -925,7 +925,7 @@
             var ST = T.sleigh;
             o.used = true; o.phase = 'tow'; o.t = 0;
             p.tow = { kind: 'sleigh', t: ST.t, vx: ST.vx, vy: ST.vy, releaseVy: ST.releaseVy, releaseVx: ST.releaseVx, obj: o };
-            p.stomping = false; p.onGround = false;
+            p.onGround = false;
             if (p.frozen > 0) DL.Game.thaw(false);
             E.emit('tow', { kind: 'sleigh', phase: 'start', x: p.x, y: p.y });
             pickup(w, o);
@@ -1009,7 +1009,7 @@
               o.pile = { x: null, amt: 0, seed: o.seed || 1 };
               (w.dirtPiles || (w.dirtPiles = [])).push(o.pile);
               p.tow = { kind: 'heli', t: HR.t, vx: Math.max(p.vx, HR.vx), vy: 0, ty: p.y + HR.rise, releaseVy: HR.releaseVy, releaseVx: HR.releaseVx, obj: o };
-              p.stomping = false; p.onGround = false; p.fallT = 0;
+              p.onGround = false; p.fallT = 0;
               if (p.frozen > 0) DL.Game.thaw(false);
               E.emit('tow', { kind: 'heli', phase: 'start', x: p.x, y: p.y });
               E.emit('heliRide', { x: p.x, y: p.y, obj: o });
@@ -1035,7 +1035,7 @@
             o.used = true; o.phase = 'kick'; o.t = 0;
             p.vy = Math.max(p.vy, 0) + BR.kickVy; p.vx += BR.kickVx;
             p.launch = { t: BR.launch.t, ax: BR.launch.ax, ty: CFG.SPACE_Y + BR.launch.above };
-            p.onGround = false; p.stomping = false; p.fallT = 0;
+            p.onGround = false; p.fallT = 0;
             if (p.frozen > 0) DL.Game.thaw(false);
             for (var bk = 0; bk < 18; bk++) part('dust', o.x + rnd(-120, 120), rnd(5, 40), rnd(-200, 200), rnd(80, 300), rnd(0.7, 1.2), rnd(30, 60), '240,244,250', { drag: 1.4 });
             if (DL.FX) DL.FX.shake(0.5);
@@ -1059,7 +1059,7 @@
                 p.spirit = { t: GD.spirit.t, ax: GD.spirit.ax, ay: GD.spirit.ay };
                 DL.Game.addWings(GD.wings, 0);
                 p.stamina = CFG.STAMINA_MAX * dog.stamina;
-                p.stomping = false; p.fallT = 0;
+                p.fallT = 0;
                 if (p.frozen > 0) DL.Game.thaw(false);
                 E.emit('ghostDog', { phase: 'bless', x: p.x, y: p.y, obj: o });
               }
@@ -1097,7 +1097,7 @@
               var RR = SR.ride;
               o.phase = 'ride'; o.t = 0; o.used = true;
               p.tow = { kind: 'spaceRocket', t: RR.t, vx: Math.max(p.vx, RR.vx), vy: RR.vy, releaseVx: RR.releaseVx, releaseVy: RR.releaseVy, obj: o };
-              p.stomping = false; p.onGround = false; p.fallT = 0; p.boost = null; p.wings = 0;
+              p.onGround = false; p.fallT = 0; p.boost = null; p.wings = 0;
               if (p.frozen > 0) DL.Game.thaw(false);
               w.flags.spaceRocketUsed = true;
               o.grab = [o.x - p.x, o.y - p.y];
@@ -1197,12 +1197,7 @@
     while (w.genChunk * CHUNK < AHEAD) { genGround(w, w.genChunk); w.genChunk++; }
   });
 
-  // stomp chains + boost lanes: tell the player what they just earned
-  E.on('stompLand', function (e) {
-    var FX = DL.FX;
-    if (!FX || !e.chain || e.chain < 2) return;
-    FX.banner('STOMP CHAIN x' + e.chain, { color: '#74c0fc', stroke: '#0b2a4a', size: 44, sub: 'SPEED x' + e.mult.toFixed(2), dur: 1.3, slot: 'sub', style: 'pop' });
-  });
+  // boost lanes: tell the player what they just earned
   E.on('boostLane', function (e) {
     if (DL.FX && e.n === 1) DL.FX.banner('BOOST LANE AHEAD', { color: '#ffd43b', stroke: '#5c3b00', size: 40, sub: 'follow the gifts to the ' + e.kind, dur: 1.8, slot: 'sub', style: 'drop' });
   });
@@ -1309,7 +1304,7 @@
     if (layer === 'back') { drawDirtPiles(ctx, v, w); drawAttached(ctx, v, w); }
     else {
       drawParts(ctx, v);
-      if (v.state === 'flight') { ctx.save(); try { drawEdgeCues(ctx, v, w); drawChainBadge(ctx, v, w); } finally { ctx.restore(); } }
+      if (v.state === 'flight') { ctx.save(); try { drawEdgeCues(ctx, v, w); } finally { ctx.restore(); } }
     }
   };
 
@@ -2117,27 +2112,6 @@
       }
     }
   }
-  // stomp-chain speed badge riding behind the dog
-  var chainFx = { n: 0, t: 0 };
-  function drawChainBadge(ctx, v, w) {
-    var p = w.player;
-    if (p.chain !== chainFx.n) { chainFx.n = p.chain || 0; chainFx.t = v.t; }
-    if (!p.chain || p.chain < 2 || DL.Game.state !== 'flight' || p.crashed) return;
-    var age = v.t - chainFx.t, pop = (v.w < 600 ? 0.8 : 1) * (1 + Math.max(0, 0.45 - age) * 1.2);
-    var hsc = DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1;
-    // behind (left of) the dog, kept fully on screen and clear of the bottom HUD
-    var X = Math.max(14 + 54 * pop, v.sx(v.player.x) - 100 - 45 * hsc), Y = Math.min(v.h - 110, v.sy(v.player.y) + 10);
-    var mult = p.chainMult || 1;
-    ctx.save();
-    ctx.translate(X, Y); ctx.scale(pop, pop); ctx.rotate(-0.08);
-    ctx.fillStyle = 'rgba(11,42,74,0.82)'; rr(ctx, -52, -30, 104, 58, 14); ctx.fill();
-    ctx.strokeStyle = '#74c0fc'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#a5d8ff'; ctx.font = '800 12px system-ui, sans-serif'; ctx.fillText('STOMP CHAIN ' + p.chain, 0, -16);
-    ctx.fillStyle = '#ffffff'; ctx.font = '900 26px system-ui, sans-serif'; ctx.fillText('x' + mult.toFixed(2), 0, 9);
-    ctx.restore();
-  }
-
   /* ================================================================ per-type drawing */
   var DRAW_FRONT = {
     present: function (ctx, v, o) {

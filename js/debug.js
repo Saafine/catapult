@@ -14,7 +14,7 @@
  *   clearObjects(keepSpawning)   wipe world objects + disable procedural spawning (isolated tests)
  *   setPlayer({...})             assign arbitrary player fields (stamina, wings, cold...)
  *   setTimeScale(s)              simulation speed multiplier (1 = normal)
- *   autopilot(on)                sensible automatic gauge/jump/flap/stomp inputs
+ *   autopilot(on)                sensible automatic gauge/jump/flap inputs
  *   getSnapshot()                plain-object summary for assertions
  *   forceEnd(kind)               'landed' | 'splat' | 'kaboom'
  *   finishNow()                  skip the end-of-run delay -> results
@@ -149,12 +149,10 @@
     } else if (G.state === 'flight') {
       if (p.frozen > 0) { if (Math.random() < 0.1) Input.press('action'); return; }
       if (p.flapCd > 0 || p.tow || p.meteor) return;
-      // holes: follow the game's own hole-safe SPACE logic (p.holeRisk = the HUD "HOP!" cue). SPACE then
-      // cancels a stomp into a hole with a HOP, stomps only where the stomp lands safely, else flaps.
-      if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stomping || p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
+      // holes: follow the game's own hole check (p.holeRisk = the HUD "HOP!" cue): flap over it
+      if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }
-      if (p.inStompZone && !p.stomping && G.stompReady()) { Input.press('action'); return; } // stomps are free (no stamina), one per STOMP_COOLDOWN s
-      if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
+      if (p.vy < -300 && p.y > CFG.LOW_ZONE && p.y < 900 && p.stamina > 45) Input.press('action');
       else if (p.onGround && p.stamina > 30) Input.press('action');
     }
   }
@@ -172,8 +170,8 @@
       mode: p.mode, stamina: p.stamina, spaceT: p.spaceT || 0,
       flags: {
         meteor: p.meteor, heat: p.heat, frozen: p.frozen, cold: p.cold, wings: p.wings, stun: p.stun,
-        tow: p.tow ? p.tow.kind : null, boost: p.boost ? p.boost.kind : null, stomping: p.stomping,
-        onGround: p.onGround, inStompZone: p.inStompZone, inSpace: w.flags.inSpace, ufoUsed: w.flags.ufoUsed,
+        tow: p.tow ? p.tow.kind : null, boost: p.boost ? p.boost.kind : null, 
+        onGround: p.onGround, inSpace: w.flags.inSpace, ufoUsed: w.flags.ufoUsed,
         milestones: Object.keys(w.flags.milestones), signposts: Object.keys(w.flags.signposts)
       },
       gauge: { value: w.gauge.value, locked: w.gauge.locked, sweet: w.gauge.sweet },

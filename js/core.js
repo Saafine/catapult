@@ -17,6 +17,7 @@
     STEP: 1 / 120,               // fixed simulation step (s)
     MAX_STEPS_PER_FRAME: 64,
     UNITS_PER_M: 1.2,            // 1200 u == 1 displayed km
+    SPEED_DISPLAY_K: 0.06,       // u/s -> shown km/h: a cartoon speedometer (~100 km/h off the lip), not the distance scale
 
     GRAVITY: 900,                // u/s^2
     AIR_DRAG_LIN: 0.010,         // 1/s, horizontal linear drag
@@ -59,26 +60,8 @@
     FLAP_COOLDOWN: 0.16,
     STAMINA_REGEN: 2.0,          // stamina back per tick in flight (a visible tick every STAMINA_TICK_T s; was a smooth 1.0/s, ~11 s per flap)
     STAMINA_TICK_T: 1.0,         // s between regen ticks (HUD bar pulses on each tick: player.regenAt)
-    STOMP_ZONE: 300,             // altitude below which SPACE becomes STOMP when descending
-    STOMP_VY: -1700,
-    STOMP_COST: 0,               // dashing down is free (was 12) and works at zero stamina
-    STOMP_COOLDOWN: 5,           // s: one dash down per 5 s (explicit ↓ / right-click and the auto-stomp near the ground)
-    // Free stomps would make the stomp kick an endless energy source (~1050+ u/s up every bounce, and a chain
-    // keeps a speed floor), so a long burst of stomps tires the dog instead of costing stamina: p.stompTire
-    // +1 per stomp landing, recovers STOMP_TIRE_RECOVER per s. The first STOMP_FATIGUE_AFTER stomps of a burst
-    // are full power (HEAD's 12-stamina stomps allowed ~8 in a row); after that the kick fades over
-    // STOMP_FATIGUE_RAMP stomps into the plain bounce the dog would have made without dashing (never worse
-    // than not stomping, never a cliff), and the chain restarts. A tired bounce that would come down in / just
-    // short of a hole is a full-power stomp instead (hole safety). The dash itself always works.
-    // HUD/FX: p.stompTired (next stomp is tired), stompLand.tired (1 = full power .. 0 = plain bounce).
-    STOMP_FATIGUE_AFTER: 8,
-    STOMP_FATIGUE_RAMP: 2,
-    STOMP_TIRE_RECOVER: 0.03,    // sustained: one full-power stomp per ~33 s (HEAD: 12 stamina at 0.5/s = 24 s, shared with flaps)
+    LOW_ZONE: 300,               // altitude below which a falling dog gets hole checks (HUD "HOP!" = flap now)
     MIN_AIR_VX: 150,             // objects (arctic wind, storms) can't slow an airborne dog below this: never blown backwards
-    STOMP_BOUNCE_VY: 1050,
-    STOMP_BOUNCE_VX_MULT: 0.96,
-    STOMP_GRACE: 0.15,           // s after a stomp landing in which SPACE (not ↑/W) is swallowed, not a flap
-    HOP_VY: 560,                 // rescue hop when a flap cancels a stomp over / just before a hole
 
     // ground
     BOUNCE_REST: 0.52,
@@ -86,6 +69,7 @@
     SLIDE_MIN_VY: 240,           // below this bounce vy we start sliding
     SLIDE_DECEL: 420,
     STOP_SPEED: 70,
+    TRAMPOLINE_VY: 3050,         // min trampoline launch (u/s up), more on harder landings. 3050 = ~3x the old 1700's apex (~4500 u vs ~1500)
 
     // meteor (re-entry): only a dog coming back down from space can burn up
     METEOR_FALL_VY: 0,           // any fall (vy below this) counts as free fall
@@ -109,7 +93,7 @@
 
     // oxygen: the helmet's air tank (helmet on at SPACE_Y, off below 0.84 * SPACE_Y). Drains in space;
     // empty = the dog blacks out (no flaps / dashes) and drops until it is back in breathable air.
-    OXYGEN_TIME: 16,             // s of air in a full tank
+    OXYGEN_TIME: 48,             // s of air in a full tank (was 16)
     OXYGEN_REFILL: 0.5,          // tank fraction refilled per s once the helmet is off
     OXYGEN_LOW: 0.3,             // warning below this fraction
 
@@ -170,7 +154,8 @@
       return y / C.UNITS_PER_M;
     },
     fmtAlt: function (u) { var m = U.altM(u); return m >= 100000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : Math.round(m) + ' m'; },
-    fmtSpeed: function (uPerS) { return Math.round(U.toM(uPerS) * 3.6) + ' km/h'; },
+    // stylised speedometer (CFG.SPEED_DISPLAY_K), not the distance scale: see ui.js SPEED_K
+    fmtSpeed: function (uPerS) { return Math.round(Math.max(0, uPerS) * DL.CFG.SPEED_DISPLAY_K) + ' km/h'; },
     todayKey: function (d) {
       d = d || new Date();
       var m = d.getMonth() + 1, day = d.getDate();
@@ -220,10 +205,9 @@
   };
 
   /* ------------------------------------------------------------------ input */
-  // Logical buttons: 'action' (Space / ArrowUp / W / left click / tap), 'down' (ArrowDown / S /
-  // right click in flight), 'pause' (Esc / P), 'left'/'right' (menus), 'confirm' (Enter), 'mute' (M).
-  // ArrowUp / W also set the silent 'up' flag alongside 'action': in flight that press is a pure
-  // FLAP (never SPACE's auto-stomp near the ground).
+  // One-button game: 'action' (Space / ArrowUp / W / left click / tap) pushes, jumps and flaps.
+  // Menus also use 'down' (ArrowDown / S), 'left'/'right', 'confirm' (Enter), 'pause' (Esc / P), 'mute' (M).
+  // ArrowUp / W also set the silent 'up' flag alongside 'action' (menus: previous item).
   var KEYMAP = {
     Space: 'action', ArrowUp: 'action', KeyW: 'action',
     ArrowDown: 'down', KeyS: 'down',
@@ -256,32 +240,21 @@
   window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; });
   window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
   DL.bindPointer = function (el) {
-    // right mouse button = dash down / stomp (the ↓ key), only while flying and unpaused so it
-    // never steers menus; left button / touch / pen = action as before; middle button ignored
-    function rightDown() {
-      var G = DL.Game;
-      down.down = true;
-      if (G && G.state === 'flight' && !G.paused) Input.press('down');
-    }
+    // left button / touch / pen = action; right and middle mouse buttons do nothing
     el.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
-      if (e.pointerType === 'mouse' && e.button === 2) { rightDown(); return; }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       down.action = true;
       Input.pointerActive = true;
       Input.press('action');
     }, { passive: false });
-    // chorded buttons (right click while the left is held) arrive as pointermove, not pointerdown
-    el.addEventListener('pointermove', function (e) {
-      if (e.pointerType === 'mouse' && e.button === 2 && (e.buttons & 2)) rightDown();
-    });
     var up = function (e) {
-      if (e && e.pointerType === 'mouse' && e.button === 2) { down.down = false; return; }
+      if (e && e.pointerType === 'mouse' && e.button !== 0) return;
       down.action = false;
     };
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', function () { down.action = false; down.down = false; });
+    el.addEventListener('pointercancel', function () { down.action = false; });
     el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   };
   // no browser context menu anywhere on the game stage (the DOM HUD/menus sit over the canvas);

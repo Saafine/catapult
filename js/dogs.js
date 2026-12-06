@@ -4,7 +4,7 @@
  * rig for drawing them: outlined body, two-bone legs (doggy-paddle while
  * flapping), breed-specific heads/ears/tails/markings, ear & tongue that
  * stream in the wind, expressions, goggles, scarf, flowing cape, sled,
- * and every visual state: glide, flap, stomp, slide, sit, tumble, towed
+ * and every visual state: glide, flap, slide, sit, tumble, towed
  * (UFO / Santa's sleigh), angel wings + halo, cold shiver, frozen in an
  * ice block, zapped (skeleton flash), heating up, fireball, splat, crater,
  * astronaut bubble helmet high in space (pops on/off with hysteresis, emits
@@ -19,7 +19,7 @@
  *   DL.Dogs.drawPortrait(canvas, id, opts) -> dog into a DOM canvas (select screen / HUD)
  *   DL.Dogs.drawDog(ctx, dog, pose)   -> raw dog in local coords (faces +x, y down, ~110u long)
  *   DL.Dogs.shade(hex, amt)           -> lighten (amt>0) / darken (amt<0)
- * pose: { t, speed, mode:'fly'|'sled'|'stomp'|'slide'|'stopped'|'sit'|'curl'|'ufo'|'sleigh'|'tumble'|'splat',
+ * pose: { t, speed, mode:'fly'|'sled'|'slide'|'stopped'|'sit'|'curl'|'ufo'|'sleigh'|'tumble'|'splat',
  *         flap 0..1, wings, heat 0..1, dizzy, expr, tint:{c:[r,g,b],a}, skeleton, frazzle, goggles:'on'|'up' }
  * ===================================================================== */
 (function () {
@@ -29,7 +29,7 @@
 
   // stats: multipliers used by game.js physics (1 = baseline)
   //   ramp (push/ramp speed), jump (lip kick), flap (flap strength), flapCost, stamina (max),
-  //   bounce (restitution), drag, weight (gravity), stomp, freezeRes (cold resistance)
+  //   bounce (restitution), drag, weight (gravity), freezeRes (cold resistance)
   var list = [
     {
       id: 'maple', name: 'Maple', breed: 'Siberian Husky',
@@ -37,7 +37,7 @@
       look: { fur: '#5f6e84', fur2: '#3b4555', light: '#f4f6fa', eye: '#4fc3ff', len: 62, dep: 30, leg: 24, legW: 9, head: 20, snL: 17, snH: 9.5,
         ear: 'pointy', tail: 'curl', marks: 'husky' },
       cape: '#d7263d', scarf: '#1f9bb0',
-      stats: { ramp: 1, jump: 1, flap: 1, flapCost: 1, stamina: 1, bounce: 1, drag: 1, weight: 1, stomp: 1, freezeRes: 1.6 }
+      stats: { ramp: 1, jump: 1, flap: 1, flapCost: 1, stamina: 1, bounce: 1, drag: 1, weight: 1, freezeRes: 1.6 }
     },
     {
       id: 'biscuit', name: 'Biscuit', breed: 'Corgi',
@@ -45,7 +45,7 @@
       look: { fur: '#e58f35', fur2: '#c9721c', light: '#fff5e6', eye: '#3a2416', len: 64, dep: 31, leg: 13, legW: 9.5, head: 21, snL: 14, snH: 9,
         ear: 'big', tail: 'fluff', marks: 'corgi', fluff: true },
       cape: '#2a6fdb', scarf: '#e63946',
-      stats: { ramp: 0.98, jump: 1, flap: 0.97, flapCost: 1.05, stamina: 1, bounce: 1.16, drag: 1.04, weight: 0.97, stomp: 1.05, freezeRes: 1 }
+      stats: { ramp: 0.98, jump: 1, flap: 0.97, flapCost: 1.05, stamina: 1, bounce: 1.16, drag: 1.04, weight: 0.97, freezeRes: 1 }
     },
     {
       id: 'dash', name: 'Dash', breed: 'Dachshund',
@@ -53,15 +53,15 @@
       look: { fur: '#a4532a', fur2: '#7d3a1b', light: '#d99a63', eye: '#3a2416', len: 80, dep: 25, leg: 11, legW: 8, head: 18, snL: 22, snH: 8,
         ear: 'long', tail: 'thin', marks: 'dox' },
       cape: '#ffb703', scarf: '#6a4c93',
-      stats: { ramp: 1.08, jump: 1.02, flap: 0.98, flapCost: 1, stamina: 0.88, bounce: 0.95, drag: 0.82, weight: 1, stomp: 0.95, freezeRes: 0.8 }
+      stats: { ramp: 1.08, jump: 1.02, flap: 0.98, flapCost: 1, stamina: 0.88, bounce: 0.95, drag: 0.82, weight: 1, freezeRes: 0.8 }
     },
     {
       id: 'bruno', name: 'Bruno', breed: 'Saint Bernard',
-      blurb: 'Big lungs, bigger stomps. Carries cocoa.',
+      blurb: 'Big lungs, bigger heart. Carries cocoa.',
       look: { fur: '#fbf4e8', fur2: '#ad5527', light: '#fffaf2', eye: '#3a2416', len: 72, dep: 38, leg: 22, legW: 12, head: 25, snL: 15, snH: 12,
         ear: 'flop', tail: 'bushy', marks: 'saint', jowl: true, keg: true },
       cape: '#2b9348', scarf: '#d00000',
-      stats: { ramp: 1.04, jump: 0.97, flap: 0.95, flapCost: 1.1, stamina: 1.25, bounce: 0.94, drag: 1.06, weight: 1.07, stomp: 1.3, freezeRes: 1.3 }
+      stats: { ramp: 1.04, jump: 0.97, flap: 0.95, flapCost: 1.1, stamina: 1.25, bounce: 0.94, drag: 1.06, weight: 1.07, freezeRes: 1.3 }
     },
     {
       id: 'pixel', name: 'Pixel', breed: 'Pomeranian',
@@ -69,7 +69,7 @@
       look: { fur: '#f4a24c', fur2: '#df8730', light: '#ffe0b8', eye: '#2b1a0e', len: 46, dep: 34, leg: 11, legW: 8, head: 22, snL: 9, snH: 7,
         ear: 'tiny', tail: 'plume', marks: 'pom', fluff: true, mane: true },
       cape: '#c77dff', scarf: '#06d6a0',
-      stats: { ramp: 0.94, jump: 1.05, flap: 1.12, flapCost: 0.8, stamina: 1.05, bounce: 1.04, drag: 1.08, weight: 0.9, stomp: 0.85, freezeRes: 0.8 }
+      stats: { ramp: 0.94, jump: 1.05, flap: 1.12, flapCost: 0.8, stamina: 1.05, bounce: 1.04, drag: 1.08, weight: 0.9, freezeRes: 0.8 }
     }
   ];
 
@@ -80,8 +80,7 @@
       speed: clamp(Math.round((s.ramp * 1.2 + (2 - s.drag)) * 1.6 - 1.2), 1, 5),
       flight: clamp(Math.round((s.flap / s.flapCost) * 3.4 - 0.4), 1, 5),
       bounce: clamp(Math.round(s.bounce * 6 - 3), 1, 5),
-      stamina: clamp(Math.round(s.stamina * 6.5 - 3.3), 1, 5),
-      stomp: clamp(Math.round(s.stomp * 6 - 3), 1, 5)
+      stamina: clamp(Math.round(s.stamina * 6.5 - 3.3), 1, 5)
     };
     d.color = d.cape;
   });
@@ -943,7 +942,6 @@
     var fa, fk, ba, bk, fa2, fk2, ba2, bk2, ph = t * 21;
     switch (mode) {
       case 'sled': fa = 1.0; fk = -0.9; ba = 1.35; bk = -2.4; break;
-      case 'stomp': fa = 0.35; fk = -0.2; ba = -0.15; bk = 0.3; break;
       case 'slide': fa = 1.55; fk = 0.05; ba = -1.5; bk = -0.05; break;
       case 'sit': case 'stopped': fa = 0.05 + Math.sin(t * 3) * 0.03; fk = 0; ba = 1.25; bk = -2.5; break;
       case 'curl': fa = 2.2; fk = -2.6; ba = 1.6; bk = -2.4; break;
@@ -1202,8 +1200,6 @@
       angle = Math.sin(t * 2.2) * 0.2;
     } else if (p.tow && p.tow.kind === 'sleigh') {
       P.mode = 'sleigh'; P.expr = 'happy'; P.mouth = 'grin';
-    } else if (p.stomping) {
-      P.mode = 'stomp'; P.expr = 'squint'; P.mouth = 'grit'; P.brow = 1; P.earLift = -1.2;
     } else if (p.tumble > 0) {
       P.mode = 'tumble'; P.expr = 'dizzy'; P.mouth = 'o';
     } else {
@@ -1241,14 +1237,12 @@
     var shiver = cold > 0.4 && !frozen ? Math.sin(t * 60) * 1.5 * cold : 0;
     var sk = P.shiver && !frozen ? P.shiver * (0.65 + 0.35 * Math.sin(t * 3.1)) : 0;   // shivers come in waves
     var sjx = sk ? (Math.sin(t * 71) * 2.2 + Math.sin(t * 113) * 1.1) * sk : 0, sjy = sk ? Math.sin(t * 89) * 1.2 * sk : 0, sjr = sk ? Math.sin(t * 67) * 0.035 * sk : 0;
-    var stompRot = p.stomping ? 0.35 + Math.sin(t * 30) * 0.06 : 0;
     function xf(c) {
       c.scale(zk, zk);
       if (squash > 0.01) c.scale(1 + squash * 0.25, 1 - squash * 0.25);
       if (shiver) c.translate(shiver, 0);
       if (sk) { c.translate(sjx, sjy); c.rotate(sjr); }
       c.rotate(-angle);
-      if (stompRot) c.rotate(stompRot);
     }
     var SX = view.sx(x), SY = view.sy(y + lift);
     // contrast rim + glow over the cloud deck / in space (dark ink over bright clouds, pale glow against space)

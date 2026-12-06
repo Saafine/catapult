@@ -398,14 +398,6 @@
       bell(mtof(PENTA[(Math.random() * 6 | 0) + 3]), 0.6, 0.06, t + 0.03, { ratio: 2, index: 0.8, rev: 0.5 });
     },
     tired: function () { var t = ctx.currentTime; tone('square', 330, 290, 0.1, 0.07, t, { filter: 'lowpass', ff: 1500 }); tone('square', 260, 210, 0.16, 0.07, t + 0.12, { filter: 'lowpass', ff: 1200 }); },
-    stomp: function () { var t = ctx.currentTime; tone('sawtooth', 1200, 180, 0.28, 0.1, t, { filter: 'lowpass', ff: 2400 }); whoosh(0.3, 0.3, 2000, 400, t); },
-    stompLand: function () {
-      var t = ctx.currentTime;
-      tone('sine', 150, 34, 0.55, 0.95, t, { drive: true });
-      noise(0.5, 0.75, 'lowpass', 3200, 90, t, 0.7);
-      noise(0.16, 0.4, 'bandpass', 1600, 700, t, 1.5);
-      crackle(t + 0.02, 6, 0.25, 0.2);
-    },
     bounce: function (o) {
       var s = (o && o.strength) || 0.4, t = ctx.currentTime;
       tone('sine', 120 + s * 60, 48, 0.2 + s * 0.12, 0.3 + s * 0.45, t);
@@ -966,10 +958,7 @@
   on('missedJump', function () { A.play('missed'); });
   on('flap', function (e) { A.play(e.wings ? 'flapWings' : 'flap'); });
   on('flapFail', function () { A.play('tired'); });
-  on('stompCooldown', function () { A.play('tired'); });
-  on('stomp', function () { A.play('stomp'); });
-  on('stompLand', function () { A.play('stompLand'); });
-  on('bounce', function (e) { if (e.kind === 'ice') A.play('iceBounce', e); else if (e.kind !== 'stomp' && e.kind !== 'trampoline') A.play('bounce', e); });
+  on('bounce', function (e) { if (e.kind === 'ice') A.play('iceBounce', e); else if (e.kind !== 'trampoline') A.play('bounce', e); });
   on('trampoline', function () { A.play('boing'); });
   on('land', function () { A.play('land'); });
   on('stop', function () { A.play('stop'); });

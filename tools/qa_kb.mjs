@@ -51,7 +51,7 @@ async function oneRun(idx) {
       }
       const tl = p.vy < 0 ? p.y / -p.vy : 99, landX = p.x + p.vx * Math.min(tl, 3);
       const hole = w.objects.some((o) => o.type === 'hole' && o.x > p.x - 100 && Math.abs(o.x - landX) < o.w / 2 + 160);
-      return { risk: !!p.holeRisk, state: G.state, x: p.x, y: p.y, vx: p.vx, vy: p.vy, st: p.stamina, frozen: p.frozen, heat: p.heat, zone: p.inStompZone, ground: p.onGround, tow: !!p.tow, meteor: p.meteor, lane, hole, cost: C.FLAP_COST };
+      return { risk: !!p.holeRisk, state: G.state, x: p.x, y: p.y, vx: p.vx, vy: p.vy, st: p.stamina, frozen: p.frozen, heat: p.heat, zone: !p.onGround && p.y < DL.CFG.LOW_ZONE && p.vy < -250, ground: p.onGround, tow: !!p.tow, meteor: p.meteor, lane, hole, cost: C.FLAP_COST };
     }, POL);
     if (s.state !== 'flight') break;
     let key = null;

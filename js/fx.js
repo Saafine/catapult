@@ -1333,7 +1333,13 @@
     arr.length = 0;
     for (var i = 0; i < n; i++) arr.push({ x: R(0, S.w), y: R(0, S.h), d: near ? R(0.9, 1.4) : R(0.25, 0.6), s: near ? R(2.6, 5) : R(1, 2.2), ph: R(0, TAU), mx: 0, my: 0 });
   }
-  var snowCamDx = 0, snowCamDy = 0, snowK = 1, snowDt = 0;
+  // Flakes move by the real per-frame camera delta (parallax stays exact), but their look (dot vs streak, streak
+  // length, alpha) comes from a smoothed camera velocity in px/s, measured over a nominal 60 fps frame. It used to
+  // use the raw per-frame motion: every dropped frame (33 ms) doubled every streak for one frame and flakes
+  // snapped between a soft dot and a hard streak at a fixed threshold -> visible flicker, worse on slow machines.
+  var snowCamDx = 0, snowCamDy = 0, snowK = 1, snowDt = 0, snowTs = 1, snowVx = 0, snowVy = 0;
+  var SNOW_M = 110;                 // wrap margin (px): a flake wraps only once it and its streak are off screen
+  var STREAK_MAX = 90;              // px, longest streak
   function updateSnowFrame(v) {
     var areaK = clamp(v.w * v.h / (1280 * 720), 0.45, 1.6);
     var nf = Math.round(46 * areaK), nn = Math.round(14 * areaK);
@@ -1343,20 +1349,30 @@
     if (lastCam) { snowCamDx = (v.x - lastCam.x) * v.z; snowCamDy = (v.y - lastCam.y) * v.z; }
     if (!lastCam) lastCam = {};
     lastCam.x = v.x; lastCam.y = v.y;
-    if (Math.abs(snowCamDx) > v.w * 0.4 || Math.abs(snowCamDy) > v.h * 0.4) { snowCamDx = 0; snowCamDy = 0; }
+    var cut = Math.abs(snowCamDx) > v.w * 0.4 || Math.abs(snowCamDy) > v.h * 0.4; // camera cut / snap
+    if (cut) { snowCamDx = 0; snowCamDy = 0; }
     snowK = 1 - U.smoothstep(CFG.CLOUD_Y * 0.85, CFG.CLOUD_Y * 1.35, v.y);
-    snowDt = frameDt * FX.timeScale() * (DL.Game && DL.Game.cueSlow ? DL.Game.cueSlow : 1);
+    snowTs = FX.timeScale() * (DL.Game && DL.Game.cueSlow ? DL.Game.cueSlow : 1);
+    snowDt = frameDt * snowTs;
+    if (cut) { snowVx = 0; snowVy = 0; }
+    else if (frameDt > 0) {
+      var k = 1 - Math.exp(-frameDt / 0.12);
+      snowVx += (snowCamDx / frameDt - snowVx) * k; snowVy += (snowCamDy / frameDt - snowVy) * k;
+    }
     frameDt = 0;
   }
   function stepFlakes(arr, v) {
-    var W2 = v.w + 40, H2 = v.h + 40;
+    var W2 = v.w + SNOW_M * 2, H2 = v.h + SNOW_M * 2;
     for (var i = 0; i < arr.length; i++) {
       var f = arr[i];
-      f.mx = -snowCamDx * f.d + (Math.sin(realT * 1.1 + f.ph) * 22 - 18) * f.d * snowDt;
-      f.my = snowCamDy * f.d + 70 * f.d * snowDt;
-      f.x += f.mx; f.y += f.my;
-      f.x = ((f.x + 20) % W2 + W2) % W2 - 20;
-      f.y = ((f.y + 20) % H2 + H2) % H2 - 20;
+      var wob = (Math.sin(realT * 1.1 + f.ph) * 22 - 18) * f.d, fall = 70 * f.d;
+      f.x += -snowCamDx * f.d + wob * snowDt;
+      f.y += snowCamDy * f.d + fall * snowDt;
+      f.x = ((f.x + SNOW_M) % W2 + W2) % W2 - SNOW_M;
+      f.y = ((f.y + SNOW_M) % H2 + H2) % H2 - SNOW_M;
+      // smoothed screen velocity, as px per nominal 60 fps frame (drives the look only)
+      f.mx = (-snowVx * f.d + wob * snowTs) / 60;
+      f.my = (snowVy * f.d + fall * snowTs) / 60;
     }
   }
   function drawSnow(ctx, v, arr, which) {
@@ -1368,13 +1384,17 @@
     var baseA = which === 'far' ? 0.55 : 0.85;
     for (var i = 0; i < arr.length; i++) {
       var f = arr[i], m = Math.abs(f.mx) + Math.abs(f.my);
-      if (m > 3.5) {
-        ctx.globalAlpha = snowK * baseA * clamp(6 / m, 0.35, 1);
-        ctx.lineWidth = f.s * 0.9;
-        ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x - f.mx * 1.6, f.y - f.my * 1.6); ctx.stroke();
-      } else {
-        ctx.globalAlpha = snowK * baseA;
+      var ws = U.smoothstep(2.5, 5, m);          // dot -> streak crossfade (no hard switch)
+      if (ws < 0.999) {
+        ctx.globalAlpha = snowK * baseA * (1 - ws);
         ctx.drawImage(SPR.snow, f.x - f.s, f.y - f.s, f.s * 2, f.s * 2);
+      }
+      if (ws > 0.001) {
+        var lx = f.mx * 1.6, ly = f.my * 1.6, L = Math.hypot(lx, ly);
+        if (L > STREAK_MAX) { lx *= STREAK_MAX / L; ly *= STREAK_MAX / L; }
+        ctx.globalAlpha = snowK * baseA * ws * clamp(6 / m, 0.35, 1);
+        ctx.lineWidth = f.s * 0.9;
+        ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x - lx, f.y - ly); ctx.stroke();
       }
     }
     ctx.restore();
@@ -1430,7 +1450,6 @@
     if (p.boost) I += 0.55;
     if (p.tow) I += 0.6;
     if (p.meteor) I += 0.5;
-    if (p.stomping) I += 0.5;
     I = Math.min(1, I);
     if (I < 0.02) return;
     if (!speedSlots.length) for (var s = 0; s < 34; s++) speedSlots.push({ off: R(-1, 1), ph: R(0, 1), sp: R(0.9, 1.7), len: R(0.25, 0.6), w: R(1, 3) });
@@ -1657,31 +1676,8 @@
     var p = P();
     for (var i = 0; i < 4; i++) part('spr', e.x + R(-30, 30), e.y + 40, (p ? p.vx * 0.9 : 0) + R(-120, 120), (p ? p.vy * 0.5 : 0) + R(150, 320), 0.6, R(9, 13), 5, { spr: dotSpr('#74c0fc'), g: 900, drag: 1 });
   });
-  E.on('stomp', function (e) {
-    var p = P();
-    FX.burst('spark', e.x, e.y + 20, { n: 12, speed: 520, color: '#ffffff', vx: p ? p.vx * 0.5 : 0 });
-    FX.burst('ring', e.x, e.y, { size: 150, color: 'rgba(160,215,255,0.9)', flat: 1, lw: 9, life: 0.3, vx: p ? p.vx : 0 });
-    FX.kick(0, -6);
-  });
-  E.on('stompLand', function (e) {
-    if (e.tired != null && e.tired < 1) { // tired stomp (CFG.STOMP_FATIGUE_*): weaker kick, rest the dash a bit
-      FX.banner(e.tired > 0.5 ? 'TIRED STOMP' : 'TOO TIRED!', { color: '#ffa94d', stroke: '#4a2a0b', size: 50, dur: 1.1, style: 'pop', sub: 'rest your dash a bit' });
-      FX.shake(0.25 + 0.3 * e.tired); FX.kick(0, 10 + 10 * e.tired);
-      FX.burst('snow', e.x, 0, { n: 30, speed: 700 });
-      FX.burst('ring', e.x, 4, { size: 240 + 200 * e.tired, color: 'rgba(255,200,140,0.85)', lw: 12 });
-      return;
-    }
-    FX.hitstop(0.075);
-    FX.banner('STOMP!', { color: '#74c0fc', stroke: '#0b2a4a', size: 66, dur: 1.1, style: 'slam' });
-    FX.shake(0.6); FX.kick(0, 22);
-    FX.burst('snow', e.x, 0, { n: 60, speed: 1200 });
-    FX.burst('ring', e.x, 4, { size: 460, color: 'rgba(255,255,255,0.95)', lw: 18 });
-    FX.burst('ring', e.x, 4, { size: 280, color: 'rgba(116,192,252,0.9)', lw: 12, life: 0.45 });
-    FX.burst('ice', e.x, 10, { n: 10, speed: 700 });
-    FX.burst('stars', e.x, 80, { n: 8, speed: 500, color: '#bfe3ff' });
-  });
   E.on('bounce', function (e) {
-    if (e.kind === 'stomp' || e.kind === 'trampoline') return;
+    if (e.kind === 'trampoline') return;
     var s = e.strength || 0;
     FX.burst('snow', e.x, 0, { n: Math.round(10 + s * 34), speed: 300 + s * 800, vx: e.vx });
     if (s > 0.25) FX.burst('ring', e.x, 4, { size: 180 + s * 260, color: 'rgba(255,255,255,0.85)', lw: 10 });

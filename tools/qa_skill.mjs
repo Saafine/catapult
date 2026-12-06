@@ -53,13 +53,13 @@ const out = await page.evaluate(({ n, policies, tune }) => {
       if (p.heat > 0.3 && p.stamina > 11) return 'action';
       let lane = null;
       for (const o of w.objects) if (o.lane && !o.used && (o.type === 'present' || o.type === 'rocket') && o.x - p.x > 150 && o.x - p.x < 3200 && (!lane || o.x < lane.x)) lane = o;
-      if (lane && !p.inStompZone) {
+      if (lane && !(!p.onGround && p.y < CFG.LOW_ZONE && p.vy < -250)) {
         const tt = Math.min(0.35, (lane.x - p.x) / Math.max(300, p.vx));
         return p.y + p.vy * tt < lane.y - 30 && p.stamina > 12 && p.vy < 450 ? 'action' : null;
       }
       const tl = p.vy < 0 ? p.y / -p.vy : 99, landX = p.x + p.vx * Math.min(tl, 3);
       const hole = w.objects.some((o) => o.type === 'hole' && o.x > p.x - 100 && Math.abs(o.x - landX) < o.w / 2 + 160);
-      if (p.inStompZone) return hole || p.stamina < CFG.STOMP_COST ? null : 'down';
+      if ((!p.onGround && p.y < CFG.LOW_ZONE && p.vy < -250)) return null;
       if (hole && p.vy < 0 && p.y < 900 && p.stamina > CFG.FLAP_COST) return 'action';
       if (p.vy < -450 && p.stamina > 30) return 'action';
       if (p.onGround && p.stamina > 30) return 'action';
@@ -82,20 +82,19 @@ const out = await page.evaluate(({ n, policies, tune }) => {
       // look before you stomp: flap over a hole under the landing point
       const tl = p.vy < 0 ? p.y / -p.vy : 99, landX = p.x + p.vx * Math.min(tl, 3);
       const hole = (w.objects || []).find((o) => o.type === 'hole' && o.x > p.x - 100 && Math.abs(o.x - landX) < o.w / 2 + 160);
-      if (hole && p.vy < 0 && p.y < 900) return !p.inStompZone && p.stamina > CFG.FLAP_COST && p.flapCd <= 0 ? 'action' : null; // SPACE in the stomp zone would stomp
+      if (hole && p.vy < 0 && p.y < 900) return !(!p.onGround && p.y < CFG.LOW_ZONE && p.vy < -250) && p.stamina > CFG.FLAP_COST && p.flapCd <= 0 ? 'action' : null; // SPACE in the stomp zone would stomp
       const t = target(w, p);
-      if (t && !p.inStompZone && (p.stamina > 26 || t.type === 'rocket')) {
+      if (t && !(!p.onGround && p.y < CFG.LOW_ZONE && p.vy < -250) && (p.stamina > 26 || t.type === 'rocket')) {
         // altitude-hold toward the target: flap when we'll sink below it shortly
         const time = Math.min(0.35, (t.x - p.x) / Math.max(300, p.vx));
         if (p.y + p.vy * time < t.y - 30 && p.stamina > 12 && p.vy < 450) return 'action';
         return null;
       }
-      if (p.inStompZone && p.stamina > CFG.STOMP_COST) return 'down';
-      if (p.onGround && p.stamina > 30) return 'action';
+            if (p.onGround && p.stamina > 30) return 'action';
       return null; // no low flaps: ride the stomp chain instead
     }
-    if (p.inStompZone && p.stamina > 20) return pol === 'pro' ? 'down' : 'action';
-    if (p.vy < -300 && p.y > CFG.STOMP_ZONE && p.y < 900 && p.stamina > 45) return 'action';
+    if ((!p.onGround && p.y < CFG.LOW_ZONE && p.vy < -250) && p.stamina > 20) return 'action';
+    if (p.vy < -300 && p.y > CFG.LOW_ZONE && p.y < 900 && p.stamina > 45) return 'action';
     if (p.onGround && p.stamina > 30) return 'action';
     return null;
   }

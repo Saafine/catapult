@@ -12,7 +12,7 @@
  *   DL.UI.drawHUD(ctx, view, world, game)
  *   DL.UI.drawKeyCap(ctx, x, y, label, scale, pressed)
  *   DL.UI.drawIcon(ctx, name, x, y, size)      procedural HUD icons
- *   DL.UI.fmtSpeed(uPerS)                      display speed (km/h, same scale as distance)
+ *   DL.UI.fmtSpeed(uPerS)                      display speed (stylised km/h, not the distance scale)
  *   DL.UI.isTouch()                            true when the last input was touch
  * ===================================================================== */
 (function () {
@@ -20,9 +20,10 @@
   var DL = window.DL, U = DL.U, CFG = DL.CFG, E = DL.events;
   var UI = (DL.UI = {});
   var FONT = 'ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  // u/s -> displayed km/h on the same scale as the distance counter (1200 u = 1 km). It used to be a
-  // stylised 0.075, which showed ~150 km/h while the distance counter climbed 1.7 km every second.
-  var SPEED_K = 3.6 / CFG.UNITS_PER_M;
+  // u/s -> displayed km/h: a stylised "cartoon speedometer", NOT the distance scale (1200 u = 1 km would read
+  // ~5000 km/h at takeoff). ~100 km/h off the lip on a GOOD jump (~1700 u/s), ~140 PERFECT, ~200 typical top
+  // speed, ~360 at WARP 9. Distance, signposts and physics are unchanged, so speed x time != distance on purpose.
+  var SPEED_K = CFG.SPEED_DISPLAY_K;
 
   var root, layer, overlay, chrome, G;
   var shownT = 0, current = 'none', selIndex = 0, lastResult = null, scoresFrom = 'title', uiT = 0, hudBest = 0;
@@ -35,21 +36,25 @@
   var lastPointerType = 'mouse';
   var hud = { toasts: [], timerMax: {}, tutFlapUntil: -1, gaugeTrail: [], lockFlash: 0, beatFlash: 0, beatShown: false };
 
-  // Input hints follow the device: the mouse (left click / right click) is the main way to play, so whenever a
-  // mouse is present the prompts show mouse buttons; touch devices show TAP; SPACE / arrow keys are only shown
-  // on a device with no mouse and no touch screen (or when a keyboard is used on one without a mouse).
-  var inputMode = 'mouse', hasMouse = true;
+  // Input hints follow what the player actually uses: before any input they recommend SPACE (TAP on a touch-only
+  // device); after that, the last way the player pressed the one button decides: a keyboard key -> SPACE hints, a
+  // left mouse click -> CLICK hints, a tap -> TAP hints. So the hints match how the run was started. Mouse moves,
+  // right/middle clicks and non-play keys (M mute, Esc / P pause, - / = volume) don't switch it.
+  var inputMode = 'keys';
+  var PLAY_KEYS = { Space: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, Enter: 1, NumpadEnter: 1 };
   function mq(q) { try { return !!(window.matchMedia && window.matchMedia(q).matches); } catch (e) { return false; } }
   function setMode(m) { inputMode = m; touchMode = m === 'touch'; }
-  hasMouse = mq('(any-pointer: fine)') || mq('(hover: hover)');
-  setMode(hasMouse ? 'mouse' : mq('(any-pointer: coarse)') ? 'touch' : 'keys');
+  setMode(!mq('(any-pointer: fine)') && mq('(any-pointer: coarse)') ? 'touch' : 'keys');
   window.addEventListener('pointerdown', function (e) {
     lastPointerType = e.pointerType || 'mouse';
     if (e.pointerType === 'touch' || e.pointerType === 'pen') setMode('touch');
-    else { hasMouse = true; setMode('mouse'); }
+    else if (e.button === 0) setMode('mouse');
   }, true);
-  window.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' && !hasMouse) { hasMouse = true; setMode('mouse'); } }, true);
-  window.addEventListener('keydown', function () { if (!hasMouse) setMode('keys'); }, true);
+  window.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing the pilot name
+    if (PLAY_KEYS[e.code]) setMode('keys');
+  }, true);
   UI.isTouch = function () { return touchMode; };
   /** 'mouse' | 'touch' | 'keys': which controls the on-screen hints show. */
   UI.inputMode = function () { return inputMode; };
@@ -276,13 +281,13 @@
     return s;
   }
   function keyHint(label) { return touchMode ? '<span class="kbd tap">TAP</span>' : inputMode === 'mouse' ? mouseHint('left') : '<span class="kbd">' + label + '</span>'; }
-  // a little mouse with the left or right button lit + CLICK / RIGHT-CLICK
-  function mouseHint(side) {
-    var l = side === 'left', on = '#ffc300', off = '#ffffff';
+  // a little mouse with the left button lit + CLICK
+  function mouseHint() {
+    var l = true, on = '#ffc300', off = '#ffffff';
     return '<span class="kbd mouse"><svg viewBox="0 0 14 20" width="10" height="14" aria-hidden="true">' +
       '<path d="M7 1 H5 A4 4 0 0 0 1 5 V8 H7 Z" fill="' + (l ? on : off) + '"/><path d="M7 1 H9 A4 4 0 0 1 13 5 V8 H7 Z" fill="' + (l ? off : on) + '"/>' +
       '<rect x="1" y="1" width="12" height="18" rx="6" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
-      '<path d="M1 8 H13 M7 1 V8" stroke="currentColor" stroke-width="1.4"/></svg>' + (l ? 'CLICK' : 'RIGHT-CLICK') + '</span>';
+      '<path d="M1 8 H13 M7 1 V8" stroke="currentColor" stroke-width="1.4"/></svg>' + 'CLICK</span>';
   }
 
   function buildTitle() {
@@ -302,7 +307,7 @@
     s.appendChild(hero);
 
     var how = el('div', 'howto');
-    [['1', 'PUSH', keyHint('SPACE') + ' in the gold zone'], ['2', 'JUMP', keyHint('SPACE') + ' at the ramp lip'], ['3', 'FLY', touchMode ? keyHint('TAP') + ' flap &middot; tap low to stomp' : inputMode === 'mouse' ? mouseHint('left') + ' flap &middot; ' + mouseHint('right') + ' stomp' : '<span class="kbd">SPACE</span> <span class="kbd">&uarr;</span> flap &middot; <span class="kbd">&darr;</span> stomp']].forEach(function (h) {
+    [['1', 'PUSH', keyHint('SPACE') + ' in the gold zone'], ['2', 'JUMP', keyHint('SPACE') + ' at the ramp lip'], ['3', 'FLY', keyHint('SPACE') + ' to flap']].forEach(function (h) {
       how.appendChild(el('div', 'step', '<b class="num">' + h[0] + '</b><div><div class="st">' + h[1] + '</div><div class="sd">' + h[2] + '</div></div>'));
     });
     s.appendChild(how);
@@ -334,7 +339,7 @@
   }
 
   /* ------------------------------------------------------------ select */
-  var STAT_NAMES = { speed: 'Speed', flight: 'Flight', bounce: 'Bounce', stamina: 'Stamina', stomp: 'Stomp' };
+  var STAT_NAMES = { speed: 'Speed', flight: 'Flight', bounce: 'Bounce', stamina: 'Stamina' };
   function buildSelect() {
     var s = el('div', 'screen select');
     var head = el('div', 'sel-head');
@@ -357,7 +362,7 @@
       c.appendChild(el('div', 'breed', esc(d.breed)));
       c.appendChild(el('div', 'dblurb', esc(d.blurb)));
       var st = el('div', 'stats');
-      ['speed', 'flight', 'bounce', 'stamina', 'stomp'].forEach(function (k) {
+      ['speed', 'flight', 'bounce', 'stamina'].forEach(function (k) {
         var r = d.ratings[k] || 1, bar = '';
         for (var j = 0; j < 5; j++) bar += '<i class="' + (j < r ? 'on' : '') + '"></i>';
         st.appendChild(el('div', 'stat', '<span class="sl">' + STAT_NAMES[k] + '</span><span class="bar">' + bar + '</span>'));
@@ -518,7 +523,7 @@
     var jq = (r.jumpQuality || 'none'), jt = r.jumpTier || jq;
     var jpct = jq === 'good' && r.jumpAcc != null ? ' <small>' + Math.round(r.jumpAcc * 100) + '%</small>' : '';
     cell(SVG.ski, 'Jump', '<em class="jq ' + jq + ' ' + jt + '">' + jt.toUpperCase() + '</em>' + jpct + (r.sweet ? ' <em class="jq sweet">+SWEET</em>' : ''));
-    cell(SVG.bounce, 'Bounces', (r.bounces || 0) + (r.stomps ? ' <small>(' + r.stomps + ' stomp' + (r.stomps === 1 ? '' : 's') + ')</small>' : ''));
+    cell(SVG.bounce, 'Bounces', (r.bounces || 0) + '');
     card.appendChild(g);
 
     var ms = el('div', 'milestones');
@@ -662,9 +667,9 @@
     card.appendChild(col);
     pauseMenu = setMenu(items, focusIdx || 0);
     var ctl = el('div', 'controls');
-    ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> flap / jump / push</div><div>Tap while falling low: stomp</div>'
-      : inputMode === 'mouse' ? '<div>' + mouseHint('left') + ' push &middot; jump &middot; flap</div><div>' + mouseHint('right') + ' stomp</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>'
-      : '<div><span class="kbd">SPACE</span> push &middot; jump</div><div>Flap: <span class="kbd">SPACE</span> / <span class="kbd">&uarr;</span></div><div>Stomp: <span class="kbd">&darr;</span> &middot; <span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
+    ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> push &middot; jump &middot; flap</div>'
+      : inputMode === 'mouse' ? '<div>' + mouseHint() + ' push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>'
+      : '<div><span class="kbd">SPACE</span> push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
     card.appendChild(ctl);
     s.appendChild(card);
     s.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
@@ -807,8 +812,7 @@
     ctx.restore();
     return w;
   }
-  // primary action prompt: a clicking mouse (computer), TAP target (touch), SPACE key cap (keyboard only).
-  // side 'right' = the right mouse button (stomp). Returns its width.
+  // primary action prompt: SPACE key cap (keyboard), a clicking mouse (left click), TAP target (touch). Returns its width.
   function actionCap(ctx, x, y, scale, t, pressed, side) {
     if (touchMode) return drawTap(ctx, x, y, scale, t, pressed);
     if (inputMode === 'mouse') return drawMouse(ctx, x, y, scale, t, pressed, side);
@@ -1419,37 +1423,8 @@
       ctx.fillStyle = 'rgba(10,22,50,0.55)';
       for (var tt = ck; tt < 1 - ck * 0.3; tt += ck) ctx.fillRect(bx + bw * tt - 1, by + 3, 2, bh - 6);
     }
-    if (G.state === 'flight' && G.stompCharge) drawDash(ctx, x + bw + 28 * S + 12 * S, y, panelH, S, t, p);
     return y;
   }
-  // dash-down badge right of the stamina panel: one dash per CFG.STOMP_COOLDOWN s. A pie fills while it
-  // recharges (seconds left in the middle); ready = bright arrow + pulse; a denied dash flashes it red.
-  function drawDash(ctx, x, y, h, S, t, p) {
-    var ch = G.stompCharge(), ready = ch >= 1, r = h / 2, cx = x + r, cy = y + r;
-    var deny = performance.now() - (hud.dashDenyAt || -1e9) < 450;
-    panel(ctx, x, y, h, h, r, deny ? 'rgba(140,20,30,0.85)' : null);
-    ctx.save();
-    if (!ready) {
-      ctx.fillStyle = 'rgba(116,192,252,0.35)';
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r - 5 * S, -Math.PI / 2, -Math.PI / 2 + ch * Math.PI * 2); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#74c0fc'; ctx.lineWidth = 3 * S;
-      ctx.beginPath(); ctx.arc(cx, cy, r - 4 * S, -Math.PI / 2, -Math.PI / 2 + ch * Math.PI * 2); ctx.stroke();
-      plain(ctx, Math.ceil(((p.stompReadyAt || 0) - p.t) - 1e-6) + '', cx, cy + 1 * S, 17 * S, '#cfe3ff', 'center', 900);
-    } else {
-      var pu = 0.5 + 0.5 * Math.sin(t * 5);
-      ctx.strokeStyle = 'rgba(116,192,252,' + (0.6 + 0.4 * pu) + ')'; ctx.lineWidth = 3 * S;
-      ctx.beginPath(); ctx.arc(cx, cy, r - 4 * S, 0, Math.PI * 2); ctx.stroke();
-      // down arrow
-      ctx.fillStyle = '#ffffff';
-      var a = 9 * S, ay = cy + 2 * S + pu * 1.5 * S;
-      ctx.fillRect(cx - 3 * S, ay - 13 * S, 6 * S, 10 * S);
-      ctx.beginPath(); ctx.moveTo(cx - a, ay - 4 * S); ctx.lineTo(cx + a, ay - 4 * S); ctx.lineTo(cx, ay + 8 * S); ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-    plain(ctx, 'DASH', cx, y - 8 * S, 10 * S, ready ? '#a5d8ff' : '#8aa0c0', 'center', 900);
-  }
-  DL.events.on('stompCooldown', function () { hud.dashDenyAt = performance.now(); });
-
   // tow kinds -> HUD timer icon / colours / labels (ufo, heli, sleigh, and the rare space rocket ride)
   function towInfo(kind) {
     if (kind === 'ufo') return { ic: 'ufo', col: '#8ce99a', light: '#8ce99a', short: 'UFO', long: 'UFO TOW' };
@@ -1572,8 +1547,7 @@
       text(ctx, 'OVERHEATING \u2014 FLAP!', px + shake, hy, 22 * S, '#ff922b', 'center', 900);
       bar(ctx, px - 90 * S, hy + 20 * S, 180 * S, 10 * S, p.heat, p.heat > 0.7 ? '#ff4d4d' : '#ff922b', 'rgba(10,22,50,0.7)');
     }
-    if (p.holeRisk && (p.stomping || p.stamina >= CFG.FLAP_COST)) prompt('HOP!', '#ffa8a8', next(56 * S), 32); // hole below: SPACE hops (↓ still stomps)
-    else if (p.inStompZone && p.stamina >= CFG.STOMP_COST && !p.stomping && G.stompReady()) prompt(p.stompTired ? 'STOMP (TIRED)' : 'STOMP!', p.stompTired ? '#ffa94d' : '#74c0fc', next(56 * S), 32, false, inputMode === 'mouse' ? 'right' : null); // p.stompTired: game.js fatigue
+    if (p.holeRisk && p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) prompt('HOP!', '#ffa8a8', next(56 * S), 32); // hole below: flap over it
     if (p.tow) {
       var tI = towInfo(p.tow.kind), tLbl = tI.long + ' ' + Math.max(0, p.tow.t).toFixed(1) + 's';
       var tPos = p.tow.kind === 'spaceRocket' && p.tow.obj ? rocketLabelPos(ctx, v, p.tow.obj, tLbl, px, Math.min(cy, maxY), S) : null;
@@ -1589,7 +1563,7 @@
       var bx = v.w / 2, by = v.h - (L.narrow ? 140 : 96) * S + Math.sin(t * 6) * 4 * S;
       actionCap(ctx, bx - tot2 / 2 + cw2 / 2, by, sc2, t, Math.sin(t * 8) > 0);
       text(ctx, lbl2, bx - tot2 / 2 + cw2 + 14 * S, by + 3 * S, 30 * S, '#fff', 'left', 900);
-      text(ctx, touchMode ? 'tap to flap · uses stamina' : inputMode === 'mouse' ? 'click to flap  ·  right-click to stomp  ·  flaps use stamina' : 'flap: SPACE / ↑  ·  stomp: ↓', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
+      text(ctx, touchMode ? 'tap anywhere to flap  ·  flaps use stamina' : inputMode === 'mouse' ? 'click to flap  ·  flaps use stamina' : 'SPACE to flap  ·  flaps use stamina', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
       ctx.restore();
     }
   }

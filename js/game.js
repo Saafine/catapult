@@ -69,10 +69,10 @@
     return {
       x: a.x, y: a.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, px: a.x, py: a.y, angle: a.angle, pangle: a.angle,
       mode: 'sled',        // sled | fly | slide | splat | crater | stopped
-      onGround: false, stamina: CFG.STAMINA_MAX, flapCd: 0, flapT: 99, stomping: false,
+      onGround: false, stamina: CFG.STAMINA_MAX, flapCd: 0, flapT: 99,
       fallT: 0, heat: 0, meteor: false, meteorFlaps: 0, fromOrbit: false,
       cold: 0, frozen: 0, wings: 0, stun: 0, boost: null, tow: null, updraft: 0,
-      tumble: 0, spin: 0, squash: 0, inStompZone: false, crashed: false, t: 0, stompTire: 0, stompTired: false,
+      tumble: 0, spin: 0, squash: 0, crashed: false, t: 0,
       spaceT: 0,           // continuous s at/above SPACE_Y (held in the hysteresis band, 0 below 0.84*SPACE_Y)
       wingsN: 0,           // stacked angel wings (each one adds CFG/TUNE wings push while p.wings > 0)
       helmet: false,       // astronaut helmet on (on at SPACE_Y, off below 0.84*SPACE_Y; same band as dogs.js)
@@ -95,7 +95,7 @@
       cam: { x: -700, y: 700, zoom: 0.8, px: -700, py: 700, pzoom: 0.8 },
       gauge: { t: 0, value: 0, locked: false, lockT: 0, sweet: false, power: 0 },
       ramp: { phase: 'idle', s: 0, v: 0, pushT: 0, cue: false, cueT: 0, jumped: false, ttl: 99, quality: null },
-      stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, stomps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
+      stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
       flags: { milestones: {}, signposts: {}, ufoUsed: false, inSpace: false, meteorWarned: false },
       result: null, endTimer: 0,
       debugJump: null, autopilot: false
@@ -323,19 +323,16 @@
     if (p.blackout) { E.emit('flapFail', { x: p.x, y: p.y, blackout: true }); p.flapCd = 0.35; return; }
     var cost = p.wings > 0 ? 0 : CFG.FLAP_COST * dog.flapCost;
     var vy = Math.max(p.vy, 0) * 0.35 + CFG.FLAP_VY * dog.flap * (p.wings > 0 ? 1.15 : 1);
-    // already rising faster than a flap would (e.g. SPACE a frame after a stomp bounce): no flap, no cost
-    // (it used to cut a 1500 u/s stomp bounce to ~1150 and burn a flap of stamina)
+    // already rising faster than a flap would (e.g. right after a trampoline bounce): no flap, no cost
     if (vy <= p.vy) return;
     if (p.stamina < cost) { E.emit('flapFail', { x: p.x, y: p.y }); p.flapCd = 0.25; return; }
     p.stamina -= cost;
     p.vy = vy;
-    p.chain = 0; p.chainMult = 1; // a stomp chain is stomp bounces back to back: flapping between them breaks it
     p.vx += CFG.FLAP_VX;
     p.flapCd = CFG.FLAP_COOLDOWN;
     p.flapT = 0;
     p.fallT = 0;
     p.onGround = false;
-    p.stomping = false;
     w.stats.flaps++;
     E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: p.wings > 0 });
   }
@@ -365,60 +362,28 @@
     }
   }
 
-  /** dash down available? (one per CFG.STOMP_COOLDOWN s) */
-  function stompReady(p) { return !(p.t < (p.stompReadyAt || 0)); }
-  G.stompReady = function () { var w = G.world; return !!w && stompReady(w.player); };
-  /** 0..1 dash cooldown progress (1 = ready) for the HUD */
-  G.stompCharge = function () { var w = G.world; if (!w) return 1; var p = w.player; return U.clamp(1 - ((p.stompReadyAt || 0) - p.t) / CFG.STOMP_COOLDOWN, 0, 1); };
-
-  function stomp() {
-    var w = G.world, p = w.player;
-    if (p.stomping || p.stun > 0 || p.tumble > 0 || p.doomed || p.blackout) return false;
-    if (!stompReady(p)) { E.emit('stompCooldown', { x: p.x, y: p.y, left: p.stompReadyAt - p.t }); return false; }
-    p.stompReadyAt = p.t + (CFG.STOMP_COOLDOWN || 0);
-    // dashing down is free (CFG.STOMP_COST = 0): it works even at zero stamina
-    var sc = CFG.STOMP_COST || 0;
-    if (sc > 0 && p.stamina < sc) { E.emit('flapFail', { x: p.x, y: p.y }); return false; }
-    p.stamina -= sc;
-    p.stomping = true;
-    p.stompVy0 = p.vy; p.stompVy1 = Math.min(p.vy, CFG.STOMP_VY); // fall speed without / with the dash (tired bounce)
-    p.vy = p.stompVy1;
-    w.stats.stomps++;
-    E.emit('stomp', { x: p.x, y: p.y });
-    return true;
-  }
-  G.stomp = stomp;
-
   // ---- hole safety (SPLAT fix). Predicted touchdown x falling from p.y with vertical speed vy.
   function touchdownX(p, vy, g) {
     var t = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * Math.max(0, p.y)))) / Math.max(1, g);
     return p.x + p.vx * t;
   }
-  /** Hole checks for the landing path. A STOMP that touches down on solid ground, even just short of
-   *  a hole, is allowed: its big bounce (>= ~1000 u/s up) carries the dog over or gives the player a
-   *  whole bounce to react (HOP! cue on the way down). So the stomp check only flags a hole the stomp
-   *  itself would land in (measured: also blocking stomps whose bounce *might* come down in a hole
-   *  raised autopilot SPLATs 9% -> 24%, flaps are much weaker than stomp bounces). The plain fall
-   *  (normal bounce / slide) is checked more cautiously: touching down just before a hole slides you in.
-   *  Returns { stomp: hole|null, fall: hole|null }. */
+  /** Hole check for the landing path: the hole the fall (bounce / slide) would come down in, or touch down
+   *  just short of (touching down just before a hole slides you in), else null. */
   function holeCheck(w, p) {
-    var out = { stomp: null, fall: null };
     var list = w.objects;
-    if (!list || !list.length || p.onGround) return out;
+    if (!list || !list.length || p.onGround) return null;
     var dog = w.dog.stats;
     var g = CFG.GRAVITY * gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
-    var xs = touchdownX(p, Math.min(p.vy, CFG.STOMP_VY), g), xb = touchdownX(p, p.vy, g);
+    var xb = touchdownX(p, p.vy, g);
     var before = 70 + 0.1 * Math.max(0, p.vx), after = 40;
     for (var i = 0; i < list.length; i++) {
       var o = list[i];
       if (o.type !== 'hole') continue;
       var h0 = o.x - o.w / 2, h1 = o.x + o.w / 2;
       if (h1 + after < p.x) continue;
-      var over = p.x > h0 - 20 && p.x < h1;
-      if (!out.stomp && (over || (xs > h0 - 12 && xs < h1 + after))) out.stomp = o;
-      if (!out.fall && (over || (xb > h0 - before && xb < h1 + after))) out.fall = o;
+      if ((p.x > h0 - 20 && p.x < h1) || (xb > h0 - before && xb < h1 + after)) return o;
     }
-    return out;
+    return null;
   }
   /** Sliding on the ground: the hole the slide reaches within ~0.7 s, else null. */
   function holeAheadOnGround(w, p) {
@@ -429,24 +394,8 @@
     }
     return null;
   }
-  /** The hole a stomp (or the current fall) would come down in, else null (debug/tests). */
-  function holeInPath(w, p) { var h = holeCheck(w, p); return h.stomp || h.fall; }
-  G.holeInPath = function () { var w = G.world; return w && w.player ? holeInPath(w, w.player) : null; };
-
-  /** A flap during a stomp over (or just before) a hole: cancel the stomp with a small hop. Always
-   *  works (it's a rescue): costs up to half a flap of stamina, whatever is left. */
-  function stompRescue(hole) {
-    var w = G.world, p = w.player, dog = w.dog.stats;
-    p.stomping = false;
-    p.stamina -= Math.min(p.stamina, CFG.FLAP_COST * 0.5 * dog.flapCost);
-    p.vy = CFG.HOP_VY * dog.flap;
-    p.vx = Math.max(p.vx + CFG.FLAP_VX, 260);   // enough carry to clear the hole
-    p.flapCd = CFG.FLAP_COOLDOWN; p.flapT = 0; p.fallT = 0;
-    w.stats.flaps++;
-    E.emit('stompCancel', { x: p.x, y: p.y, hole: hole });
-    E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: p.wings > 0, hop: true });
-  }
-  G.stompRescue = function () { var w = G.world; if (w && w.player.stomping) stompRescue(holeInPath(w, w.player)); };
+  /** The hole the current fall would come down in, else null (debug/tests). */
+  G.holeInPath = function () { var w = G.world; return w && w.player ? holeCheck(w, w.player) : null; };
 
   function crash(kind, cause) {
     var w = G.world, p = w.player;
@@ -456,7 +405,7 @@
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
     // heat is only recomputed in stepFlight: clear it, or the heat vignette / HUD heat bar stay on through end + results
-    p.meteor = false; p.heat = 0; p.fallT = 0; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
+    p.meteor = false; p.heat = 0; p.fallT = 0; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
     p.wings = 0; p.wingsN = 0; p.blackout = false;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
     E.emit('crash', { kind: kind, cause: cause || null, x: p.x, y: 0, vx: vx, vy: vy });
@@ -473,7 +422,7 @@
       dist: Math.max(0, p.x),
       dogId: w.dogId, dogName: w.dog.name,
       maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
-      presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps, stomps: w.stats.stomps,
+      presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps,
       jumpQuality: w.stats.jumpQuality, jumpAcc: w.stats.jumpAcc, jumpTier: w.stats.jumpTier, sweet: w.stats.sweet, runTime: w.runTime,
       milestones: Object.keys(w.flags.milestones)
     };
@@ -508,39 +457,24 @@
     p.wings = Math.max(0, p.wings - dt);
     if (p.wings <= 0) p.wingsN = 0;
     p.squash = Math.max(0, p.squash - dt * 4);
-    p.stompTire = Math.max(0, (p.stompTire || 0) - (CFG.STOMP_TIRE_RECOVER || 0) * dt);
-    p.stompTired = p.stompTire + 1 > (CFG.STOMP_FATIGUE_AFTER || 1e9); // the next stomp lands tired (HUD cue)
     if (p.tumble > 0) { p.tumble -= dt; if (!p.doomed) p.spin *= Math.exp(-1.2 * dt); }
     if (p.frozen > 0) { p.frozen -= dt; if (p.frozen <= 0) thaw(true); }
-    else if (p.frozen < 0) p.frozen = 0; // never leave a negative freeze behind (it disabled the stomp zone + hole checks)
+    else if (p.frozen < 0) p.frozen = 0; // never leave a negative freeze behind (it disabled the hole checks)
 
-    // ---- input
-    // action = SPACE / ↑ / W / left click / tap; 'up' marks ↑/W (pure flap, never auto-stomp);
-    // down = ↓ / S / right click (explicit stomp, allowed anywhere, holes included)
-    var act = Input.consume('action'), dn = Input.consume('down'), upKey = Input.consume('up');
-    p.inStompZone = !p.onGround && p.y < CFG.STOMP_ZONE && p.vy < -250 && !p.meteor && !p.frozen && !p.tow;
-    // hole check whenever the dog is coming down low (also slow, low bounces that aren't in the stomp zone)
-    var low = p.inStompZone || p.stomping || (!p.onGround && p.y < CFG.STOMP_ZONE && p.vy < 0 && !p.frozen);
-    var hc = low && !p.meteor && !p.tow ? holeCheck(w, p) : null;
-    // p.holeRisk (HUD "HOP!", autopilot): SPACE here should hop/flap rather than stomp, or the fall needs help
-    var hole = hc ? (p.stomping ? hc.stomp : (hc.fall || (p.inStompZone ? hc.stomp : null))) : null;
+    // ---- input: one button. action = SPACE / ↑ / W / left click / tap = flap (mash it to break out of an ice
+    // block, flap a meteor out). There is no dash down / stomp.
+    var act = Input.consume('action'); Input.consume('up'); Input.consume('down');
+    // hole check whenever the dog is coming down low: p.holeRisk (HUD "HOP!", autopilot) = flap now
+    var low = !p.onGround && p.y < CFG.LOW_ZONE && p.vy < 0 && !p.frozen;
+    var hole = low && !p.meteor && !p.tow ? holeCheck(w, p) : null;
     // sliding along the ground toward a hole: SPACE hops (flap) out of it
     if (p.onGround && !p.meteor && !p.tow && p.vx > 40) hole = holeAheadOnGround(w, p);
     p.holeRisk = !!hole;
     if (p.meteor) {
-      if (act || upKey) meteorFlap();
-    } else if (!p.tow) {
-      if (p.frozen > 0) {
-        if (act || dn) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); if (p.frozen <= 0) thaw(true); } // mashed free: shatter
-      } else if (dn && !p.onGround) {
-        stomp();
-      } else if (act && !upKey && p.t - (p.stompLandAt || -9) < CFG.STOMP_GRACE) {
-        // SPACE mashed for a stomp that just landed: swallowed (it used to flap right off the stomp bounce)
-      } else if (act) {
-        if (p.stomping && hole) stompRescue(hole);                 // flap cancels a stomp heading into a hole
-        else if (p.inStompZone && !upKey && !(hc && hc.stomp) && stompReady(p)) stomp(); // SPACE near the ground = stomp (if the dash is ready), unless it would land in a hole
-        else flap();
-      }
+      if (act) meteorFlap();
+    } else if (!p.tow && act) {
+      if (p.frozen > 0) { p.frozen -= 0.18; E.emit('iceStruggle', { x: p.x, y: p.y }); if (p.frozen <= 0) thaw(true); } // mashed free: shatter
+      else flap();
     }
 
     // ---- forces
@@ -596,7 +530,7 @@
       var drag = (CFG.AIR_DRAG_LIN + CFG.AIR_DRAG_QUAD * sp) * dog.drag * air;
       p.vx -= p.vx * drag * dt;
       if (p.vy > 0) p.vy -= p.vy * drag * dt;
-      else if (!p.stomping) p.vy += p.vy * p.vy * CFG.VERT_DRAG_QUAD * air * dt;
+      else p.vy += p.vy * p.vy * CFG.VERT_DRAG_QUAD * air * dt;
     }
 
     // world objects (pickups, hazards, zones). May modify p.* directly.
@@ -626,7 +560,7 @@
     }
     if (p.fallT < 0.2) w.flags.meteorWarned = false;
     if (!p.meteor && p.fallT > CFG.METEOR_TIME && p.y > CFG.METEOR_MIN_ALT) {
-      p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.wingsN = 0; p.stomping = false;
+      p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.wingsN = 0;
       if (p.blackout) { p.blackout = false; E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); } // the heat wakes it up
       E.emit('meteor', { x: p.x, y: p.y, vx: p.vx, vy: p.vy });
     }
@@ -725,7 +659,7 @@
   };
 
   /** Helmet air tank: drains while the helmet is on (space), refills once it's off. Empty = blackout:
-   *  the dog can't flap or dash and just drops until it's back in breathable air (or a meteor wakes it). */
+   *  the dog can't flap and just drops until it's back in breathable air (or a meteor wakes it). */
   function stepOxygen(w, p, dt) {
     if (!p.helmet && p.y >= CFG.SPACE_Y) p.helmet = true;
     else if (p.helmet && p.y < CFG.SPACE_Y * 0.84) p.helmet = false;
@@ -734,7 +668,7 @@
       p.oxygen = Math.max(0, p.oxygen - dt / CFG.OXYGEN_TIME);
       if (was >= CFG.OXYGEN_LOW && p.oxygen < CFG.OXYGEN_LOW && p.oxygen > 0) E.emit('oxygen', { phase: 'low', x: p.x, y: p.y });
       if (p.oxygen <= 0 && !p.blackout && !p.meteor) {
-        p.blackout = true; p.stomping = false;
+        p.blackout = true;
         E.emit('oxygen', { phase: 'out', x: p.x, y: p.y });
       }
     } else {
@@ -753,62 +687,30 @@
     var impact = Math.max(0, -p.vy);
     p.y = 0;
     if (hit && hit.type === 'trampoline') {
-      p.vy = Math.max(1700, impact * 1.08) * dog.bounce;
+      // CFG.TRAMPOLINE_VY: the minimum launch (u/s up); a hard landing bounces back harder (same ratio as the
+      // old 1700 min / 1.08x impact)
+      p.vy = Math.max(CFG.TRAMPOLINE_VY, impact * 1.08 * CFG.TRAMPOLINE_VY / 1700) * dog.bounce;
       p.vx = Math.max(p.vx * 1.05, 600);
-      p.onGround = false; p.stomping = false; p.squash = 1;
+      p.onGround = false; p.squash = 1;
       if (p.frozen > 0) thaw(true);
       w.stats.bounces++;
       E.emit('trampoline', { x: p.x, y: 0, vy: p.vy, obj: hit.obj });
       E.emit('bounce', { x: p.x, y: 0, vx: p.vx, vy: impact, strength: 1, kind: 'trampoline' });
       return;
     }
-    var kind = 'normal', tired = 1;
-    var SC = DL.Objects && DL.Objects.TUNE && DL.Objects.TUNE.chain;
-    if (p.stomping) {
-      kind = 'stomp';
-      // stomps are free, so a long burst of them tires the dog: p.stompTire +1 per stomp landing (recovers
-      // in stepFlight). The first CFG.STOMP_FATIGUE_AFTER of a burst are full power; after that the stomp
-      // kick fades over CFG.STOMP_FATIGUE_RAMP stomps into the plain bounce it would have made without the
-      // dash (never worse than not stomping, no cliff), breaking the chain. tired = remaining stomp power 1..0 (stompLand, FX/HUD).
-      p.stompTire = (p.stompTire || 0) + 1;
-      tired = 1 - U.clamp((p.stompTire - (CFG.STOMP_FATIGUE_AFTER || 1e9)) / (CFG.STOMP_FATIGUE_RAMP || 1), 0, 1);
-      // fully tired = as if the dog hadn't dashed: a plain bounce of the impact it would have had without
-      // the dash's extra speed (v^2 = v0^2 + 2gh), so a tired dash is never a free energy source
-      var v0 = p.stompVy0 != null ? p.stompVy0 : -impact, v1 = p.stompVy1 != null ? p.stompVy1 : -impact;
-      var impact0 = Math.sqrt(Math.max(0, v0 * v0 + impact * impact - v1 * v1));
-      var plainVy = impact0 * CFG.BOUNCE_REST * dog.bounce, plainVx = p.vx * CFG.BOUNCE_FRICTION;
-      var kickVy = CFG.STOMP_BOUNCE_VY * dog.stomp + 0.1 * p.vx, kickVx = p.vx * CFG.STOMP_BOUNCE_VX_MULT;
-      // hole safety: a tired bounce that would come down in / just short of a hole (or slide into one)
-      // is a full-power stomp instead, whose big bounce carries over like any stomp
-      if (tired < 1 && tiredStompHole(w, p, dog, U.lerp(plainVy, kickVy, tired), U.lerp(plainVx, kickVx, tired))) tired = 1;
-      // stomp chains: consecutive stomp landings build a speed multiplier (Objects.TUNE.chain),
-      // relative to the speed the chain started with (bounded: no runaway compounding)
-      var ch = p.chain = tired < 1 ? 0 : (p.chain || 0) + 1;
-      var cm = SC && ch ? 1 + Math.min(SC.max, (ch - 1) * SC.step) : 1;
-      if (ch === 1) p.chainVx = p.vx;
-      p.chainMult = cm;
-      if (ch > (w.stats.chain || 0)) w.stats.chain = ch;
-      if (tired < 1) { p.vy = U.lerp(plainVy, kickVy, tired); p.vx = U.lerp(plainVx, kickVx, tired); }
-      else {
-        p.vy = kickVy * (SC ? 1 + Math.min(SC.vyMax, (ch - 1) * SC.vyStep) : 1);
-        p.vx = Math.max(kickVx, (p.chainVx || p.vx) * CFG.STOMP_BOUNCE_VX_MULT * cm);
-      }
-      p.stomping = false; p.stompLandAt = p.t;
-      E.emit('stompLand', { x: p.x, y: 0, vy: p.vy, impact: impact, chain: ch, mult: cm, tired: tired });
-    } else if (p.frozen > 0) {
-      p.chain = 0; p.chainMult = 1;
+    var kind = 'normal';
+    if (p.frozen > 0) {
       kind = 'ice';
       p.vy = impact * 0.38;
       p.vx *= 0.93;
       p.frozen -= 1.0;
       if (p.frozen <= 0) thaw(true);
     } else {
-      p.chain = 0; p.chainMult = 1;
       p.vy = impact * CFG.BOUNCE_REST * dog.bounce;
       p.vx *= CFG.BOUNCE_FRICTION;
     }
     p.squash = U.clamp(impact / 1400, 0.2, 1);
-    if (p.vy < CFG.SLIDE_MIN_VY && (kind !== 'stomp' || tired < 1)) { // a tired stomp can land into a slide too
+    if (p.vy < CFG.SLIDE_MIN_VY) {
       p.vy = 0;
       if (!p.onGround) { p.onGround = true; E.emit('land', { x: p.x, y: 0, vx: p.vx }); }
     } else {
@@ -816,25 +718,6 @@
     }
     w.stats.bounces++;
     E.emit('bounce', { x: p.x, y: 0, vx: p.vx, vy: impact, strength: U.clamp(impact / 1600, 0, 1), kind: kind });
-  }
-
-  /** Hole safety for a tired stomp bounce (vy, vx just after the bounce): the hole it would come down in
-   *  or just short of (bounce landing window, drag-shortened), or slide into when too low to fly, else null.
-   *  The full-power stomp is then used instead (its big bounce carries over, like any stomp). */
-  function tiredStompHole(w, p, dog, vy, vx) {
-    vx = Math.max(0, vx);
-    var lo, hi;
-    if (vy < CFG.SLIDE_MIN_VY) { lo = p.x - 20; hi = p.x + vx * vx / (2 * CFG.SLIDE_DECEL) + 60; }
-    else {
-      var d = vx * 2 * vy / (CFG.GRAVITY * dog.weight);
-      lo = p.x + d * 0.6 - 150 - 0.1 * vx; hi = p.x + d * 1.05 + 60;
-    }
-    var list = w.objects || [];
-    for (var i = 0; i < list.length; i++) {
-      var o = list[i];
-      if (o.type === 'hole' && o.x + o.w / 2 > lo && o.x - o.w / 2 < hi) return o;
-    }
-    return null;
   }
 
   function thaw(shatter) {
@@ -848,7 +731,7 @@
   G.freeze = function (dur) {
     var p = G.world.player;
     if (p.frozen > 0 || p.meteor) return;
-    p.frozen = dur || 3.2; p.cold = 1; p.stomping = false;
+    p.frozen = dur || 3.2; p.cold = 1;
     E.emit('freeze', { x: p.x, y: p.y });
   };
 

@@ -65,7 +65,6 @@ for (let run = 0; run < RUNS; run++) {
     const f = s.flags; let press = null;
     if (f.frozen > 0) press = 'Space';
     else if (f.heat > 0.2 && s.stamina > 11) press = 'Space';
-    else if (f.inStompZone && s.stamina > 20) press = 'ArrowDown';
     else if (s.vy < -300 && s.y > 300 && s.y < 1400 && s.stamina > 40) press = 'Space';
     else if (f.onGround && s.stamina > 30) press = 'Space';
     if (press) await page.keyboard.press(press);
