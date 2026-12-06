@@ -28,7 +28,7 @@
   'use strict';
   var DL = window.DL, U = DL.U, CFG = DL.CFG;
   var Sc = (DL.Scenery = {});
-  var TAU = Math.PI * 2, KM = 1200;
+  var TAU = Math.PI * 2, KM = U.fromKm(1);
   var ss = U.smoothstep, lerp = U.lerp, clamp = U.clamp;
 
   /* ================================================================ helpers */
@@ -383,7 +383,7 @@
     C.earth = c;
   }
   function drawEarth(ctx, v, sp, alt) {
-    var e = ss(0.25, 0.85, sp), orbit = ss(CFG.SPACE_Y, CFG.SPACE_Y * 1.9, alt);
+    var e = ss(0.25, 0.85, sp), orbit = ss(CFG.SPACE_Y, CFG.ORBIT_Y, alt);   // the full Earth view lands with the ORBIT milestone
     var R = v.w * lerp(3.4, 1.25, orbit) + v.h * 0.5;
     var capTop = v.h * lerp(1.04, 0.74, e) - v.h * 0.1 * orbit;
     var cx = v.w * 0.5, cy = capTop + R;

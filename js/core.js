@@ -87,16 +87,16 @@
     SLIDE_DECEL: 420,
     STOP_SPEED: 70,
 
-    // meteor
-    METEOR_FALL_VY: -1050,       // falling faster than this accumulates free-fall time
-    METEOR_TIME: 2.3,            // s of uninterrupted free fall -> fireball
-    METEOR_WARN_TIME: 1.1,
+    // meteor (re-entry): only a dog coming back down from space can burn up
+    METEOR_FALL_VY: 0,           // any fall (vy below this) counts as free fall
+    METEOR_TIME: 5,              // s of uninterrupted free fall (no flap / boost / tow) after space -> fireball
+    METEOR_WARN_TIME: 3,
     METEOR_MIN_ALT: 900,
     METEOR_FLAPS: 3,             // flaps (each a normal flap's stamina) that put a meteor out
     METEOR_FLAP_BRAKE: 0.45,     // each meteor flap keeps this share of the fall speed
 
     // altitude
-    SPACE_Y: 9600,               // 8 km "space" (stylised)
+    SPACE_Y: 9600,               // "space": shown as 100 km on the stylised altimeter (U.altM)
     MILESTONES: [
       { id: 'highflyer', label: 'HIGH FLYER', y: 1200 },
       { id: 'clouds', label: 'ABOVE THE CLOUDS', y: 3600 },
@@ -104,10 +104,18 @@
       { id: 'orbit', label: 'ORBIT', y: 16800 }
     ],
     CLOUD_Y: 3000,               // cloud deck altitude for scenery
+    // altimeter display: [world u, shown metres] knots (U.altM): true scale to 3 km, then SPACE = 100 km, ORBIT = 400 km
+    ALT_DISPLAY: [[3600, 3000], [9600, 100000], [16800, 400000]],
+
+    // oxygen: the helmet's air tank (helmet on at SPACE_Y, off below 0.84 * SPACE_Y). Drains in space;
+    // empty = the dog blacks out (no flaps / dashes) and drops until it is back in breathable air.
+    OXYGEN_TIME: 16,             // s of air in a full tank
+    OXYGEN_REFILL: 0.5,          // tank fraction refilled per s once the helmet is off
+    OXYGEN_LOW: 0.3,             // warning below this fraction
 
     // results timing
     END_DELAY: 1.7,              // real seconds between run end and results card
-    MAX_RUN_TIME: 240,
+    // (no run time limit: a flight lasts until the dog crashes or slides to a stop)
 
     // signposts: straight-line km (as the dog flies) from the Falkbuilt plant, 4100 106 Ave SE, Calgary
     // (~50.960 N, 113.960 W), great-circle to each town centre
@@ -128,6 +136,9 @@
     ]
   };
 
+  // ORBIT milestone altitude (u), for code that keys off it (UFO, Earth view, altimeter)
+  DL.CFG.ORBIT_Y = DL.CFG.MILESTONES.filter(function (m) { return m.id === 'orbit'; })[0].y;
+
   /* ------------------------------------------------------------------ utils */
   var U = (DL.U = {
     clamp: function (v, a, b) { return v < a ? a : v > b ? b : v; },
@@ -146,7 +157,19 @@
     toM: function (u) { return u / DL.CFG.UNITS_PER_M; },
     fromKm: function (km) { return km * 1000 * DL.CFG.UNITS_PER_M; },
     fmtKm: function (u) { var km = U.toKm(Math.max(0, u)); return (km < 100 ? km.toFixed(2) : km.toFixed(1)) + ' km'; },
-    fmtAlt: function (u) { var m = U.toM(Math.max(0, u)); return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m'; },
+    // Displayed altitude (m). The world is squashed vertically, so the altimeter is stylised: true scale up to
+    // the cloud milestone (3 km), then geometric so SPACE_Y reads 100 km (Karman line) and ORBIT 400 km (ISS
+    // height), carrying on at the orbit rate above that. Gameplay always uses raw u.
+    altM: function (u) {
+      var C = DL.CFG, A = C.ALT_DISPLAY, y = Math.max(0, u);
+      if (y <= A[0][0]) return y / C.UNITS_PER_M;
+      for (var i = 1; i < A.length; i++) {
+        var a = A[i - 1], b = A[i];
+        if (y <= b[0] || i === A.length - 1) return a[1] * Math.pow(b[1] / a[1], (y - a[0]) / (b[0] - a[0]));
+      }
+      return y / C.UNITS_PER_M;
+    },
+    fmtAlt: function (u) { var m = U.altM(u); return m >= 100000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : Math.round(m) + ' m'; },
     fmtSpeed: function (uPerS) { return Math.round(U.toM(uPerS) * 3.6) + ' km/h'; },
     todayKey: function (d) {
       d = d || new Date();

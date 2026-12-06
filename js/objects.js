@@ -39,7 +39,9 @@
   var T = (O.TUNE = {
     present: { stamina: 4, goldStamina: 18, goldCount: 5, vx: 10, fallDamp: 0.96, magnetR: 130, comboWindow: 1.4, comboBonus: 1 },
     rocket: { t: 1.2, ax: 1500, ay: 3000, minVy: 250 },
-    wings: { t: 7 },
+    // angel wings: low gravity + free flaps for t s, an instant forward kick and a steady forward push (ax);
+    // pairs stack (DL.Game.addWings): two pairs push twice as hard
+    wings: { t: 7, ax: 240, kick: 300 },
     reindeer: { vx: 650, vy: 1250, stompVy: 1550, airVx: 520, airVy: 950 },
     // compact updraft pocket (storm-cloud sized): strong lift while inside, capped so it kicks you up, not to orbit
     chinook: { lift: 5200, maxVy: 2300, coldMelt: 2.5 },
@@ -49,7 +51,7 @@
     truck: { chance: 0.22, km: [3, 60], maxY: 1900, vx: 400 },
     // rare Alberta grizzly (in a Stampede hat) on the snow: land on it and it kicks you toward space
     bear: { chance: 0.22, km: [8, 70], maxY: 1700, kickVy: 2200, kickVx: 350, launch: { t: 9, ax: 200, above: 2200 } },   // launch aims the climb at SPACE_Y + above
-    ghostDog: { chance: 0.15, minY: 4300, maxY: 9000, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
+    ghostDog: { chance: 0.15, minY: 4300, maxY: CFG.SPACE_Y - 600, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
     // satellites to dodge in space (chance per space cell). Hitting one = CLANK: vx *= vxMul, vy capped at
@@ -61,7 +63,7 @@
     wind: { push: 260, coldRate: 1.2, freeze: 3.2 },
     // UFO: a rare easter egg near ORBIT. Once per run, the first time the dog climbs above minY (just under the
     // ORBIT milestone), a seeded roll with `chance` decides whether a saucer swoops in from off-screen ahead.
-    ufo: { t: 4.5, vx: 4200, minY: 15600, chance: 0.055 },
+    ufo: { t: 4.5, vx: 4200, minY: CFG.ORBIT_Y - 1200, chance: 0.055 },
     // very rare stainless super-rocket cruising through space ('MARS EXPRESS'). Once per run, after minSpaceT s in
     // space (and a calm moment: ~75% of space runs qualify), a seeded roll with `chance` sends one in from off-screen
     // ahead (edge cue first; ~1 in 40 space runs), placed across the dog's
@@ -69,7 +71,7 @@
     // ang: cruise pitch (rad), speed: cruise speed as a fraction of the dog's vx (min minSpeed), len/rad: body size (u).
     spaceRocket: { chance: 0.032, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
                    ride: { t: 2.6, vx: 4700, vy: 1500, releaseVx: 300, releaseVy: 650 } },
-    // boost lanes: above the cloud deck a line of gifts leads to a guaranteed rocket.
+    // boost lanes: around the cloud deck a line of gifts leads to a guaranteed rocket.
     // launch lane (only after a PERFECT jump) after launchKm if y >= launchMinY; then only while minY <= y <= maxY. gapKm: km between lanes (+growKm per lane);
     // climb: how fast (u/s at the dog's speed) the lane rises from its entry point, so you must flap along it to reach the prize.
     lane: { launchKm: 3, launchMinY: 1100, minY: 2700, maxY: 4800, minVy: -900, gapKm: [5, 7], growKm: 2.5, max: 3, n: 7, dx: 230, climb: 520, launchClimb: 560, riseMin: 30, riseMax: 95, magnetR: 150, rocketMagnetR: 220 },
@@ -78,6 +80,10 @@
     chain: { step: 0.08, max: 0.40, vyStep: 0.10, vyMax: 0.50 },
     // spawn-rate multipliers. rocket: applied to every random rocket placement (+15% rockets per run).
     spawn: { rocket: 1.16 },
+    // difficulty: perks (rockets, wings, sleighs, reindeer, trampolines, Chinooks, gift prizes) thin out with
+    // distance. Spawn chance x max(min, 1 / (1 + km / halfKm)): 100 % at the start, 50 % at halfKm, floor min.
+    // Plain gift lines thin out more gently (x scale^giftExp).
+    difficulty: { halfKm: 80, min: 0.3, giftExp: 0.5 },
     // Falkbuilt heavy-lift helicopter hauling a bucket of dirt (rare: `chance` per run, appears between km[0]..km[1]
     // once the dog is below maxY; gives up past deadlineKm). Touching any part of it (body, skids or the bucket) = a
     // chopper ride (tow up and forward, released with a kick); the crew tips the bucket and the dirt lands on the snow.
@@ -87,6 +93,13 @@
     holeWarn: { alt: 470, slideT: 1.3 }
   });
   function RM() { return (T.spawn && T.spawn.rocket) || 1; }
+  /** Perk spawn-chance multiplier at km (1 at the start, falling with distance: TUNE.difficulty). */
+  function perkScale(km) {
+    var D = T.difficulty;
+    if (!D) return 1;
+    return Math.max(D.min, 1 / (1 + Math.max(0, km) / D.halfKm));
+  }
+  O.perkScale = perkScale;
 
   O.reset = function (w) {
     w.objects = [];
@@ -269,8 +282,9 @@
         O.spawn(w, 'hole', gx + 420, 0, { w: r.range(170, 240) });
       }
     }
-    if (r.chance(0.24)) { var tx = r.range(x0, x1); if (c.freeGround(tx, 210)) O.spawn(w, 'trampoline', tx, 0); }
-    if (r.chance(0.30)) {
+    var PK = perkScale(km), GK = Math.pow(PK, T.difficulty ? T.difficulty.giftExp : 1);
+    if (r.chance(0.24 * PK)) { var tx = r.range(x0, x1); if (c.freeGround(tx, 210)) O.spawn(w, 'trampoline', tx, 0); }
+    if (r.chance(0.30 * PK)) {
       var rx = r.range(x0, x1);
       if (c.freeGround(rx, 130)) {
         O.spawn(w, 'reindeer', rx, 0);
@@ -278,7 +292,7 @@
       }
       if (r.chance(0.25) && c.freeGround(rx + 330, 130)) O.spawn(w, 'reindeer', rx + 330, 0, { seed: 3 });
     }
-    if (km > 4 && r.chance(0.16)) {
+    if (km > 4 && r.chance(0.16 * PK)) {
       // a pocket of warm Chinook air floating low in the sky; gifts ride up out of its top
       var chn = c.place('chinook', 520, 1700, 380);
       if (chn && r.chance(0.6)) c.gifts('rise', chn.x + 330, chn.y + 330, 0.2, 4);
@@ -286,15 +300,15 @@
 
     // ---- low sky
     var arcs = r.int(1, 2);
-    for (var k = 0; k < arcs; k++) c.randomGifts(r.next() < 0.65 ? 200 : 1200, r.next() < 0.65 ? 1300 : 2100, 0.06);
+    for (var k = 0; k < arcs; k++) { var ya = r.next() < 0.65 ? 200 : 1200, yb = r.next() < 0.65 ? 1300 : 2100; if (k === 0 || r.chance(GK)) c.randomGifts(ya, yb, 0.06); }
     // (the r.chance() calls that used to pick a firework variant are kept: same seed -> same world, same rocket count)
-    if (r.chance(0.30 * RM())) { r.chance(0.4); c.place('rocket', 300, 2200, 120); }
-    if (r.chance(0.08)) c.place('wings', 500, 2200, 120);
-    if (r.chance(0.07)) c.place('sleigh', 1400, 2300, 260);
-    if (km > 2 && r.chance(0.06)) c.place('reindeer', 700, 2000, 200, { variant: 'flying', vx: 260 });
+    if (r.chance(0.30 * RM() * PK)) { r.chance(0.4); c.place('rocket', 300, 2200, 120); }
+    if (r.chance(0.08 * PK)) c.place('wings', 500, 2200, 120);
+    if (r.chance(0.07 * PK)) c.place('sleigh', 1400, 2300, 260);
+    if (km > 2 && r.chance(0.06 * PK)) c.place('reindeer', 700, 2000, 200, { variant: 'flying', vx: 260 });
     if (km > 3 && r.chance(0.18)) c.place('storm', 1300, 2300, 330);
     if (km > 6 && r.chance(0.10)) c.place('wind', 1000, 2200, 700);
-    if (r.chance(0.07)) {
+    if (r.chance(0.07 * PK)) {
       // ring of gifts around a prize
       var ringX = r.range(x0 + 300, x1 - 300), ringY = r.range(700, 1900);
       if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); var prize = r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings'; r.chance(0.5); O.spawn(w, prize, ringX, ringY); }
@@ -307,22 +321,23 @@
     var y0 = b * BAND, y1 = y0 + BAND;
     var c = new Cell(w, r, x0, x1, true);
     var lo = y0 + 150, hi = y1 - 150;
+    var PK = perkScale(km), GK = Math.pow(PK, T.difficulty ? T.difficulty.giftExp : 1);
     if (y0 >= CFG.SPACE_Y) {
       // space: sparse, golden gifts, a rare rocket
-      if (r.chance(0.4)) c.randomGifts(lo, hi, 0.35);
-      if (r.chance(0.06 * RM())) c.place('rocket', lo, hi, 120);
+      if (r.chance(0.4 * GK)) c.randomGifts(lo, hi, 0.35);
+      if (r.chance(0.06 * RM() * PK)) c.place('rocket', lo, hi, 120);
       // space traffic to dodge (placed last: keeps the gifts/rockets of older seeds where they were)
       var SA = T.sat;
       if (r.chance(SA.chance)) c.place('satellite', lo, hi, 300, { vx: r.range(-260, 160), ang: r.range(0, TAU), spin: r.range(-0.5, 0.5), v: r.int(0, 1) });
       return;
     }
     var low = b === 1;
-    var arcs = r.chance(low ? 0.75 : 0.5) ? 1 : 0;
+    var arcs = r.chance((low ? 0.75 : 0.5) * GK) ? 1 : 0;
     for (var k = 0; k < arcs; k++) c.randomGifts(lo, hi, low ? 0.12 : 0.2);
-    if (r.chance((low ? 0.18 : 0.10) * RM())) { r.chance(0.45); c.place('rocket', lo, hi, 120); }
-    if (r.chance(low ? 0.07 : 0.05)) c.place('wings', lo, hi, 120);
-    if (r.chance(low ? 0.12 : 0.06)) c.place('sleigh', lo, hi, 260);
-    if (low && r.chance(0.05)) c.place('reindeer', lo, hi, 200, { variant: 'flying', vx: 260 });
+    if (r.chance((low ? 0.18 : 0.10) * RM() * PK)) { r.chance(0.45); c.place('rocket', lo, hi, 120); }
+    if (r.chance((low ? 0.07 : 0.05) * PK)) c.place('wings', lo, hi, 120);
+    if (r.chance((low ? 0.12 : 0.06) * PK)) c.place('sleigh', lo, hi, 260);
+    if (low && r.chance(0.05 * PK)) c.place('reindeer', lo, hi, 200, { variant: 'flying', vx: 260 });
     if (km > 3 && r.chance(low ? 0.38 : 0.36)) c.place('storm', lo, hi, 330);
     if (km > 3 && r.chance(0.12)) c.place('storm', lo, hi, 330);
     if (km > 6 && r.chance(low ? 0.2 : 0.26)) c.place('wind', lo, hi, 700);
@@ -820,20 +835,21 @@
             o.used = true;
             if (o.lane && w.lanes) w.lanes.hit++;
             var R = T.rocket;
-            p.boost = { kind: 'rocket', t: R.t, ax: R.ax, ay: R.ay };
+            DL.Game.addBoost('rocket', R.t, R.ax, R.ay);   // stacks: a second rocket while one burns adds its thrust
             p.vy = Math.max(p.vy, R.minVy);
             p.onGround = false; p.stomping = false;
             if (p.frozen > 0) DL.Game.thaw(true);
             w.stats.boosts++;
-            pickup(w, o, { kind: p.boost.kind });
+            pickup(w, o, { kind: p.boost.kind, stack: p.boost.n });
             list.splice(i, 1);
           }
           break;
         case 'wings':
           if (!o.used && flying && !p.meteor && touch(p, o, 55)) {
-            o.used = true; p.wings = T.wings.t;
+            o.used = true;
+            var wn = DL.Game.addWings(T.wings.t, T.wings.kick);
             if (p.frozen > 0) DL.Game.thaw(false);
-            pickup(w, o);
+            pickup(w, o, { stack: wn });
             for (var wf = 0; wf < 16; wf++) part('feather', o.x, o.y, rnd(-300, 300), rnd(-100, 400), rnd(1, 1.8), rnd(12, 18), '#ffffff', { g: 120, drag: 2.5 });
             list.splice(i, 1);
           }
@@ -1041,7 +1057,7 @@
               if (gd2 < GD.r * GD.r) {
                 o.phase = 'bless'; o.t = 0; o.used = true;
                 p.spirit = { t: GD.spirit.t, ax: GD.spirit.ax, ay: GD.spirit.ay };
-                p.wings = Math.max(p.wings || 0, GD.wings);
+                DL.Game.addWings(GD.wings, 0);
                 p.stamina = CFG.STAMINA_MAX * dog.stamina;
                 p.stomping = false; p.fallT = 0;
                 if (p.frozen > 0) DL.Game.thaw(false);

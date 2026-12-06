@@ -33,7 +33,7 @@
  *   'falkedUp' {reason} -> Falker mishap sub banner, rotating FX.MISHAP_LINES (FX emits it after crash/zap/freeze/
  *                                   missedJump if nobody did; a missed jump shows FALK OFF THE ROOF! instead)
  *   'spaceRocket' {phase:'spot'|'ride'|'release'} -> SUPER ROCKET AHEAD! cue / NEXT STOP: MARS! banner + rumble
- *   'shiver' {} -> small BRRR! popup by the dog (long stint in space)
+ *   'oxygen' {phase:'low'|'out'|'wake'} -> LOW OXYGEN! popup / OUT OF AIR! banner / GASP! AIR! popup
  *   World popups avoid DL.UI.hudZones() (HUD keep-out rects) and the banners.
  * ===================================================================== */
 (function () {
@@ -1652,6 +1652,7 @@
     else if (p) FX.burst('spark', e.x - 30, e.y - 20, { n: 3, speed: 260, color: 'rgba(255,255,255,0.85)', vx: vx, vy: vy - 300 });
   });
   E.on('flapFail', function (e) {
+    if (e.blackout) { FX.popup('NO AIR!', e.x, e.y + 60, { color: '#ff8787', size: 26, key: 'o2', follow: { dx: 130, dy: 110 } }); return; }
     FX.popup('TIRED!', e.x, e.y + 60, { color: '#ff8787', size: 26 });
     var p = P();
     for (var i = 0; i < 4; i++) part('spr', e.x + R(-30, 30), e.y + 40, (p ? p.vx * 0.9 : 0) + R(-120, 120), (p ? p.vy * 0.5 : 0) + R(150, 320), 0.6, R(9, 13), 5, { spr: dotSpr('#74c0fc'), g: 900, drag: 1 });
@@ -1709,7 +1710,7 @@
         FX.kick(0, -3);
         break;
       case 'rocket':
-        FX.banner('ROCKET BOOST!', { color: '#ff922b', stroke: '#4a1a05', size: 62, dur: 1.2, style: 'slam' });
+        FX.banner(e.stack > 1 ? 'ROCKET BOOST x' + e.stack + '!' : 'ROCKET BOOST!', { color: '#ff922b', stroke: '#4a1a05', size: 62, dur: 1.2, style: 'slam', sub: e.stack > 1 ? 'boosts stack!' : undefined });
         FX.burst('spark', e.x, e.y, { n: 34, speed: 950, color: '#ffd166' });
         FX.burst('spark', e.x, e.y, { n: 18, speed: 700, color: '#ffffff', vx: pvx, vy: pvy });
         FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(255,170,80,0.95)', flat: 1, lw: 12, add: true, life: 0.45, vx: pvx, vy: pvy });
@@ -1717,7 +1718,7 @@
         FX.flash('#ffd8a8', 0.3); FX.shake(0.42); FX.kick(-16, 0); FX.hitstop(0.05);
         break;
       case 'wings':
-        FX.banner('ANGEL WINGS!', { color: '#fff3bf', stroke: '#5c4a12', size: 60, sub: 'low gravity', rays: true, rayColor: '#fff3bf', dur: 1.4 });
+        FX.banner(e.stack > 1 ? 'ANGEL WINGS x' + e.stack + '!' : 'ANGEL WINGS!', { color: '#fff3bf', stroke: '#5c4a12', size: 60, sub: e.stack > 1 ? 'even faster!' : 'speed boost + low gravity', rays: true, rayColor: '#fff3bf', dur: 1.4 });
         FX.burst('feathers', e.x, e.y, { n: 18, speed: 520, vx: pvx * 0.6 });
         FX.burst('sparkle', e.x, e.y, { n: 30, speed: 600, color: '#fff3bf' });
         FX.burst('ring', e.x, e.y, { size: 320, color: 'rgba(255,243,191,0.95)', flat: 1, lw: 12, add: true });
@@ -2011,12 +2012,19 @@
     if (!p || DL.Game.state !== 'flight' || p.crashed || srk.t > 20) { srk.ride = false; return; }
     if (trauma < 0.26) trauma = Math.min(0.26, trauma + dt * 2.6);
   }
-  // a long stint in space: the dog shivers (dogs.js) -> small BRRR! by the dog
-  E.on('shiver', function () {
+  // helmet air tank (game.js stepOxygen): low warning, blackout, waking up in breathable air.
+  // Popups follow the dog (space speeds would leave a world-anchored popup far behind).
+  E.on('oxygen', function (e) {
     var p = P(); if (!p || p.crashed) return;
-    // follows the dog (space speeds would leave a world-anchored popup far behind): up-right of the helmet
-    FX.popup('BRRR!', p.x, p.y, { color: '#a5d8ff', size: 26, dur: 1.4, key: 'brrr', follow: { dx: 130, dy: 100 } });
-    FX.burst('flakes', p.x, p.y + 20, { n: 6, speed: 220, vx: p.vx * 0.9, vy: p.vy * 0.9 });
+    if (e.phase === 'low') {
+      FX.popup('LOW OXYGEN!', p.x, p.y, { color: '#ff8787', size: 28, dur: 1.6, key: 'o2', follow: { dx: 130, dy: 110 } });
+      FX.flash('#ff8787', 0.12);
+    } else if (e.phase === 'out') {
+      FX.banner('OUT OF AIR!', { color: '#ff8787', stroke: '#3b0a0a', size: 66, sub: 'blacked out: falling back to Earth', style: 'slam', dur: 1.8 });
+      FX.flash('#1a0f3d', 0.45); FX.shake(0.2);
+    } else if (e.phase === 'wake') {
+      FX.popup('GASP! AIR!', p.x, p.y, { color: '#96f2d7', size: 28, dur: 1.3, key: 'o2', follow: { dx: 130, dy: 110 } });
+    }
   });
   E.on('mute', function (e) { FX.toast(e.muted ? 'SOUND OFF  (M)' : 'SOUND ON  (M)'); });
   E.on('volume', function (e) { FX.toast('VOLUME ' + Math.round((e.volume || 0) * 100) + '%'); });

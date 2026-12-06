@@ -12,7 +12,7 @@
  *   DL.UI.drawHUD(ctx, view, world, game)
  *   DL.UI.drawKeyCap(ctx, x, y, label, scale, pressed)
  *   DL.UI.drawIcon(ctx, name, x, y, size)      procedural HUD icons
- *   DL.UI.fmtSpeed(uPerS)                      display speed (stylised km/h)
+ *   DL.UI.fmtSpeed(uPerS)                      display speed (km/h, same scale as distance)
  *   DL.UI.isTouch()                            true when the last input was touch
  * ===================================================================== */
 (function () {
@@ -20,7 +20,9 @@
   var DL = window.DL, U = DL.U, CFG = DL.CFG, E = DL.events;
   var UI = (DL.UI = {});
   var FONT = 'ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  var SPEED_K = 0.075; // u/s -> displayed km/h (stylised: the map scale is compressed)
+  // u/s -> displayed km/h on the same scale as the distance counter (1200 u = 1 km). It used to be a
+  // stylised 0.075, which showed ~150 km/h while the distance counter climbed 1.7 km every second.
+  var SPEED_K = 3.6 / CFG.UNITS_PER_M;
 
   var root, layer, overlay, chrome, G;
   var shownT = 0, current = 'none', selIndex = 0, lastResult = null, scoresFrom = 'title', uiT = 0, hudBest = 0;
@@ -909,6 +911,13 @@
         ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-8, -5, 3.5, Math.PI * 0.5, Math.PI * 1.5); ctx.stroke(); ctx.beginPath(); ctx.arc(8, -5, 3.5, -Math.PI * 0.5, Math.PI * 0.5); ctx.stroke();
         ctx.fillStyle = '#e0a800'; ctx.fillRect(-1.5, 4, 3, 4); rr(ctx, -6, 8, 12, 3.5, 1); ctx.fill();
         break;
+      case 'o2':
+        // oxygen tank: a teal cylinder with a valve and an "O2" stripe
+        ctx.fillStyle = '#63e6be'; rr(ctx, -6, -6, 12, 17, 5); ctx.fill();
+        ctx.fillStyle = '#adb5bd'; ctx.fillRect(-2, -10, 4, 4); ctx.fillRect(-5, -11, 10, 2.2);
+        ctx.fillStyle = '#0b3d33'; ctx.fillRect(-6, 0, 12, 4);
+        ctx.fillStyle = '#e6fcf5'; ctx.beginPath(); ctx.arc(-2.5, -2, 1.6, 0, Math.PI * 2); ctx.fill();
+        break;
       case 'target':
         ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 2.4;
         ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.stroke();
@@ -1456,9 +1465,13 @@
       if (isFrac) mx = 1; else if (!mx || val > mx) mx = hud.timerMax[id] = val;
       items.push({ id: id, ic: ic, k: U.clamp(val / mx, 0, 1), col: col, label: label, val: isFrac ? null : val });
     }
-    if (p.boost) add('boost', 'rocket', p.boost.t, '#ff922b', 'ROCKET');
+    if (p.boost) add('boost', 'rocket', p.boost.t, '#ff922b', p.boost.n > 1 ? 'ROCKET x' + p.boost.n : 'ROCKET');
     else add('boost', 'rocket', 0);
-    add('wings', 'wings', p.wings, '#fff3bf', 'WINGS');
+    add('wings', 'wings', p.wings, '#fff3bf', p.wingsN > 1 ? 'WINGS x' + p.wingsN : 'WINGS');
+    // helmet air tank: shown while the helmet is on (and while it refills after a blackout)
+    var o2 = p.oxygen != null ? p.oxygen : 1, o2show = p.helmet || o2 < 0.999;
+    add('oxygen', 'o2', o2show ? Math.max(0.001, o2) : 0, p.blackout ? '#ff6b6b' : o2 < CFG.OXYGEN_LOW ? (Math.sin(t * 12) > 0 ? '#ff8787' : '#ffd8a8') : '#63e6be',
+        p.blackout ? 'NO AIR' : 'O2', true);
     add('spirit', 'wings', p.spirit ? p.spirit.t : 0, '#e7f0ff', 'ANGEL BOOST');
     add('launch', 'alt', p.launch ? p.launch.t : 0, '#d9a066', 'BEAR KICK');
     if (p.tow) { var ti = towInfo(p.tow.kind); add('tow', ti.ic, p.tow.t, ti.col, ti.short); }

@@ -1009,7 +1009,7 @@
   });
   on('runStart', function () { srocketRide = false; });
   on('state', function (e) { if (e && e.to !== 'flight') srocketRide = false; });
-  on('shiver', function () { A.play('shiver'); });
+  on('oxygen', function (e) { if (e.phase === 'low') A.play('meteorWarn'); else if (e.phase === 'out') A.play('sputter'); else if (e.phase === 'wake') A.play('helmetOff'); });
   on('truck', function (e) { if (e && e.phase === 'honk') A.play('truckHorn'); });
   on('sat', function (e) { if (e && e.phase === 'hit') A.play('satClank'); else if (e && e.phase === 'near') A.play('nearMiss'); });
   on('bearKick', function () { A.play('bearKick'); A.play('fanfareBig'); });

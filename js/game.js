@@ -73,7 +73,11 @@
       fallT: 0, heat: 0, meteor: false, meteorFlaps: 0, fromOrbit: false,
       cold: 0, frozen: 0, wings: 0, stun: 0, boost: null, tow: null, updraft: 0,
       tumble: 0, spin: 0, squash: 0, inStompZone: false, crashed: false, t: 0, stompTire: 0, stompTired: false,
-      spaceT: 0            // continuous s at/above SPACE_Y (held in the hysteresis band, 0 below 0.84*SPACE_Y)
+      spaceT: 0,           // continuous s at/above SPACE_Y (held in the hysteresis band, 0 below 0.84*SPACE_Y)
+      wingsN: 0,           // stacked angel wings (each one adds CFG/TUNE wings push while p.wings > 0)
+      helmet: false,       // astronaut helmet on (on at SPACE_Y, off below 0.84*SPACE_Y; same band as dogs.js)
+      oxygen: 1,           // helmet air tank 0..1 (drains in space, see CFG.OXYGEN_*)
+      blackout: false      // out of air: no flaps / dashes until back below the helmet line
     };
   }
 
@@ -199,8 +203,6 @@
     return a;
   }
 
-  var ORBIT_Y = (CFG.MILESTONES.filter(function (m) { return m.id === 'orbit'; })[0] || { y: 16800 }).y;
-
   function stepRamp(dt) {
     var w = G.world, r = w.ramp, p = w.player, L = Ramp.length;
     var a = Ramp.at(r.s);
@@ -318,6 +320,7 @@
   function flap() {
     var w = G.world, p = w.player, dog = w.dog.stats;
     if (p.flapCd > 0 || p.stun > 0 || p.tumble > 0 || p.doomed) return;
+    if (p.blackout) { E.emit('flapFail', { x: p.x, y: p.y, blackout: true }); p.flapCd = 0.35; return; }
     var cost = p.wings > 0 ? 0 : CFG.FLAP_COST * dog.flapCost;
     var vy = Math.max(p.vy, 0) * 0.35 + CFG.FLAP_VY * dog.flap * (p.wings > 0 ? 1.15 : 1);
     // already rising faster than a flap would (e.g. SPACE a frame after a stomp bounce): no flap, no cost
@@ -370,7 +373,7 @@
 
   function stomp() {
     var w = G.world, p = w.player;
-    if (p.stomping || p.stun > 0 || p.tumble > 0 || p.doomed) return false;
+    if (p.stomping || p.stun > 0 || p.tumble > 0 || p.doomed || p.blackout) return false;
     if (!stompReady(p)) { E.emit('stompCooldown', { x: p.x, y: p.y, left: p.stompReadyAt - p.t }); return false; }
     p.stompReadyAt = p.t + (CFG.STOMP_COOLDOWN || 0);
     // dashing down is free (CFG.STOMP_COST = 0): it works even at zero stamina
@@ -454,6 +457,7 @@
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
     // heat is only recomputed in stepFlight: clear it, or the heat vignette / HUD heat bar stay on through end + results
     p.meteor = false; p.heat = 0; p.fallT = 0; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
+    p.wings = 0; p.wingsN = 0; p.blackout = false;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
     E.emit('crash', { kind: kind, cause: cause || null, x: p.x, y: 0, vx: vx, vy: vy });
     endRun(kind);
@@ -502,6 +506,7 @@
     p.flapCd -= dt; p.flapT += dt;
     p.stun = Math.max(0, p.stun - dt);
     p.wings = Math.max(0, p.wings - dt);
+    if (p.wings <= 0) p.wingsN = 0;
     p.squash = Math.max(0, p.squash - dt * 4);
     p.stompTire = Math.max(0, (p.stompTire || 0) - (CFG.STOMP_TIRE_RECOVER || 0) * dt);
     p.stompTired = p.stompTire + 1 > (CFG.STOMP_FATIGUE_AFTER || 1e9); // the next stomp lands tired (HUD cue)
@@ -580,10 +585,11 @@
         p.slip.t -= dt;
         if (p.slip.t <= 0 || p.crashed || p.onGround) p.slip = null;
       }
-      if (p.boost) {
-        p.vx += p.boost.ax * dt; p.vy += p.boost.ay * dt;
-        p.boost.t -= dt; p.fallT = 0;
-        if (p.boost.t <= 0) { E.emit('boostEnd', { kind: p.boost.kind }); p.boost = null; }
+      if (p.boost) stepBoost(p, dt);
+      if (p.wings > 0 && p.wingsN > 0) {
+        // angel wings: a steady forward glide push on top of the low gravity, one share per stacked pair
+        var WT = DL.Objects && DL.Objects.TUNE && DL.Objects.TUNE.wings;
+        p.vx += (WT && WT.ax || 0) * p.wingsN * dt;
       }
       var air = 1 - 0.7 * U.smoothstep(CFG.SPACE_Y * 0.7, CFG.SPACE_Y, p.y);
       var sp = Math.hypot(p.vx, p.vy);
@@ -606,11 +612,12 @@
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    // ---- meteor check: only a dog diving back down from ORBIT can burn up (p.fromOrbit: set on reaching the
-    // ORBIT altitude, cleared on touching the ground)
-    if (p.y >= ORBIT_Y) p.fromOrbit = true;
+    // ---- meteor check (re-entry): only a dog falling back down from space can burn up (p.fromOrbit: set on
+    // reaching SPACE_Y, cleared on touching the ground). CFG.METEOR_TIME s of free fall (no flap, boost, tow,
+    // angel push or bear kick) and it's a fireball.
+    if (p.y >= CFG.SPACE_Y) p.fromOrbit = true;
     else if (p.y <= 1 && !p.meteor) p.fromOrbit = false;
-    if (!p.meteor && !p.tow && !p.boost && p.fromOrbit && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
+    if (!p.meteor && !p.tow && !p.boost && !p.spirit && !p.launch && p.fromOrbit && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
     else if (!p.meteor) p.fallT = Math.max(0, p.fallT - dt * 3);
     p.heat = p.meteor ? 1 : U.clamp((p.fallT - CFG.METEOR_WARN_TIME) / (CFG.METEOR_TIME - CFG.METEOR_WARN_TIME), 0, 1);
     if (!p.meteor && p.fallT > CFG.METEOR_WARN_TIME && !w.flags.meteorWarned) {
@@ -619,7 +626,8 @@
     }
     if (p.fallT < 0.2) w.flags.meteorWarned = false;
     if (!p.meteor && p.fallT > CFG.METEOR_TIME && p.y > CFG.METEOR_MIN_ALT) {
-      p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.stomping = false;
+      p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.wingsN = 0; p.stomping = false;
+      if (p.blackout) { p.blackout = false; E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); } // the heat wakes it up
       E.emit('meteor', { x: p.x, y: p.y, vx: p.vx, vy: p.vy });
     }
 
@@ -667,8 +675,9 @@
       }
     }
     var inSpace = p.y >= CFG.SPACE_Y;
-    if (inSpace) p.spaceT += dt; else if (p.y < CFG.SPACE_Y * 0.84) p.spaceT = 0; // shiver timer (dogs.js)
+    if (inSpace) p.spaceT += dt; else if (p.y < CFG.SPACE_Y * 0.84) p.spaceT = 0;
     if (inSpace !== w.flags.inSpace) { w.flags.inSpace = inSpace; E.emit('space', { entered: inSpace, x: p.x, y: p.y }); }
+    stepOxygen(w, p, dt);
     for (var j = 0; j < CFG.SIGNPOSTS.length; j++) {
       var sp2 = CFG.SIGNPOSTS[j];
       if (!w.flags.signposts[sp2.name] && p.x >= U.fromKm(sp2.km)) {
@@ -676,7 +685,62 @@
         E.emit('signpost', { name: sp2.name, km: sp2.km, x: p.x });
       }
     }
-    if (w.runTime > CFG.MAX_RUN_TIME) endRun('timeout');
+  }
+
+  /** Rocket boosts stack: every rocket grabbed while one is burning adds its own thrust for its own burn time
+   *  (p.boost.parts). p.boost.{t, ax, ay, n} are kept as the totals (t = longest burn left) for FX / HUD. */
+  function stepBoost(p, dt) {
+    var b = p.boost, parts = b.parts || (b.parts = [{ t: b.t, ax: b.ax, ay: b.ay }]);
+    var ax = 0, ay = 0, t = 0;
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var q = parts[i];
+      ax += q.ax; ay += q.ay;
+      q.t -= dt;
+      if (q.t <= 0) parts.splice(i, 1); else if (q.t > t) t = q.t;
+    }
+    p.vx += ax * dt; p.vy += ay * dt; p.fallT = 0;
+    b.ax = ax; b.ay = ay; b.t = t; b.n = parts.length;
+    if (!parts.length) { E.emit('boostEnd', { kind: b.kind }); p.boost = null; }
+  }
+  /** Add a rocket-style boost (objects.js pickups). Stacks on top of a burning one. */
+  G.addBoost = function (kind, t, ax, ay) {
+    var p = G.world.player, b = p.boost;
+    if (b && b.kind === kind) {
+      if (!b.parts) b.parts = [{ t: b.t, ax: b.ax, ay: b.ay }];
+      b.parts.push({ t: t, ax: ax, ay: ay });
+      b.ax += ax; b.ay += ay; b.t = Math.max(b.t, t); b.n = b.parts.length;
+    } else {
+      p.boost = b = { kind: kind, t: t, ax: ax, ay: ay, n: 1, parts: [{ t: t, ax: ax, ay: ay }] };
+    }
+    return b;
+  };
+  /** Add a pair of angel wings: low gravity + free flaps for the wings time, and a forward push that
+   *  stacks (2 pairs push twice as hard). kick: instant extra forward speed. */
+  G.addWings = function (t, kick) {
+    var p = G.world.player;
+    p.wings = Math.max(p.wings || 0, t);
+    p.wingsN = (p.wingsN || 0) + 1;
+    if (kick) p.vx += kick;
+    return p.wingsN;
+  };
+
+  /** Helmet air tank: drains while the helmet is on (space), refills once it's off. Empty = blackout:
+   *  the dog can't flap or dash and just drops until it's back in breathable air (or a meteor wakes it). */
+  function stepOxygen(w, p, dt) {
+    if (!p.helmet && p.y >= CFG.SPACE_Y) p.helmet = true;
+    else if (p.helmet && p.y < CFG.SPACE_Y * 0.84) p.helmet = false;
+    if (p.helmet) {
+      var was = p.oxygen;
+      p.oxygen = Math.max(0, p.oxygen - dt / CFG.OXYGEN_TIME);
+      if (was >= CFG.OXYGEN_LOW && p.oxygen < CFG.OXYGEN_LOW && p.oxygen > 0) E.emit('oxygen', { phase: 'low', x: p.x, y: p.y });
+      if (p.oxygen <= 0 && !p.blackout && !p.meteor) {
+        p.blackout = true; p.stomping = false;
+        E.emit('oxygen', { phase: 'out', x: p.x, y: p.y });
+      }
+    } else {
+      if (p.blackout) { p.blackout = false; E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); }
+      p.oxygen = Math.min(1, p.oxygen + CFG.OXYGEN_REFILL * dt);
+    }
   }
 
   function groundContact(dt) {

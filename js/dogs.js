@@ -127,18 +127,7 @@
   var HELMET_ON_Y = DL.CFG.SPACE_Y, HELMET_OFF_Y = DL.CFG.SPACE_Y * 0.84, HELMET_POP = 0.42, HELMET_LIFT = 0.5;
   var helm = { on: false, onAt: -99, offAt: -99, spT: 0, shv: 0, told: false };
   function resetHelmet() { helm.on = false; helm.onAt = helm.offAt = -99; helm.spT = 0; helm.shv = 0; helm.told = false; }
-  // Space shiver: after SHIVER_AT s in space (player.spaceT, kept by game.js; own fallback timer otherwise)
-  // the dog shivers inside the helmet, growing over SHIVER_RAMP s; eases out once it heads back down.
-  var SHIVER_AT = 6, SHIVER_RAMP = 12;
-  function shiverUpdate(dt, p) {
-    helm.spT = helm.on ? helm.spT + dt : 0;
-    var spT = typeof p.spaceT === 'number' ? p.spaceT : helm.spT;
-    var warm = p.meteor || (p.heat || 0) > 0.3 || p.crashed;   // a fireball is toasty
-    var target = spT > SHIVER_AT && helm.on && !warm ? 0.35 + 0.65 * clamp((spT - SHIVER_AT) / SHIVER_RAMP, 0, 1) : 0;
-    helm.shv += clamp(target - helm.shv, -dt * 0.9, dt * 1.4);
-    if (spT > SHIVER_AT && helm.on && !warm && !helm.told) { helm.told = true; DL.events.emit('shiver', { x: p.x, y: p.y }); }
-    if (spT <= 0 && !helm.on) helm.told = false;     // a new space stint may shiver (and announce) again
-  }
+  // (the dog no longer shivers in space: helm.shv stays 0; the helmet's air tank is player.oxygen, game.js)
   function helmetUpdate(dt, w) {
     var st = DL.Game.state, p = w && w.player;
     if (!p || (st !== 'flight' && st !== 'end')) { if (helm.on || helm.offAt > -99) resetHelmet(); return; }
@@ -149,7 +138,6 @@
       helm.on = false; helm.offAt = w.time;
       DL.events.emit('helmetOff', { x: p.x, y: p.y });
     }
-    shiverUpdate(dt, p);
   }
   // -> null | { k: 0..1 put-on progress, off: 0..1 lift-off progress }
   function helmetPose(t) {
@@ -1231,14 +1219,13 @@
       P.tint = { c: [150, 205, 255], a: 0.18 + cold * 0.4 };
       if (!frozen && cold > 0.4) { P.mouth = 'grit'; P.expr = 'wide'; }
     }
-    // space shiver (long stint in space, helmet on): teeth chatter, ears pinned back, worried brow, frosty tint
-    var shv = hp && !p.meteor ? helm.shv : 0;
-    if (shv > 0.01) {
-      P.shiver = shv; P.earBack = clamp(shv * 1.6, 0, 1); P.chatK = 0.5 + 0.5 * shv;
-      if (P.mouth !== 'o' || shv > 0.5) P.mouth = 'chatter';
-      P.brow = Math.min(P.brow, -0.7 * clamp(shv * 2, 0, 1));
-      if (P.expr === 'open' || P.expr === 'happy') P.expr = shv > 0.6 && Math.sin(t * 2.3) > 0.55 ? 'squeeze' : 'open';
-      if (!P.tint) P.tint = { c: [150, 205, 255], a: 0.08 + shv * 0.2 };
+    // helmet air running low: worried brow; out of air: blacked out (eyes squeezed shut, limp, bluish)
+    if (hp && !p.meteor && p.blackout) {
+      P.expr = 'squeeze'; P.mouth = 'o'; P.brow = -0.8; P.flap = 0; P.earBack = 0.6;
+      if (!P.tint) P.tint = { c: [120, 150, 230], a: 0.3 };
+    } else if (hp && !p.meteor && p.oxygen != null && p.oxygen < DL.CFG.OXYGEN_LOW) {
+      P.brow = Math.min(P.brow, -0.7);
+      if (P.expr === 'happy') P.expr = 'open';
     }
     if (frozen) { P.t = frozenAt; P.expr = 'wide'; P.mouth = 'o'; P.flap = 0; P.blink = false; }
     if (P.dirt > 0.02 && !P.tint) P.tint = { c: [112, 80, 48], a: 0.2 * P.dirt };

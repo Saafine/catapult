@@ -312,10 +312,10 @@ const SCENARIOS = {
 
   async meteor(page) {
     await page.evaluate(() => {
-      DL.debug.teleport({ x: 90000, y: 9000, vx: 1000, vy: -1300 });
-      DL.debug.setPlayer({ stamina: 0, fromOrbit: true }); // meteors only happen diving back from ORBIT
+      DL.debug.teleport({ x: 90000, y: 16000, vx: 1000, vy: -300 });
+      DL.debug.setPlayer({ stamina: 0, fromOrbit: true }); // meteors only happen falling back from space (5 s of free fall)
     });
-    await waitFor(page, () => DL.Game.world.player.meteor, 10000);
+    await waitFor(page, () => DL.Game.world.player.meteor, 15000);
     await sleep(250);
     await snap(page, 'meteor');
     await waitState(page, 'end', 15000);
@@ -327,7 +327,7 @@ const SCENARIOS = {
     const m = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, C = DL.CFG;
       D.startRun({ dog: 'maple', seed: 3, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
-      D.teleport({ x: 90000, y: 9000, vx: 1000, vy: -1300 }); D.clearObjects();
+      D.teleport({ x: 90000, y: 16000, vx: 1000, vy: -300 }); D.clearObjects();
       const cost = C.FLAP_COST * G.world.dog.stats.flapCost;
       D.setPlayer({ stamina: cost * C.METEOR_FLAPS + 0.5, fromOrbit: true });
       D.fastForward(10, () => G.world.player.meteor);
@@ -337,15 +337,15 @@ const SCENARIOS = {
       const p = G.world.player;
       return { was, meteor: p.meteor, out: outs.length, vy: Math.round(p.vy), state: G.state, y: Math.round(p.y) };
     });
-    // a long free fall that never reached ORBIT never becomes a meteor
+    // a long free fall that never reached space never becomes a meteor
     const noOrbit = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game;
       D.startRun({ dog: 'maple', seed: 3, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
-      D.teleport({ x: 90000, y: 14000, vx: 1000, vy: -1300 }); D.clearObjects(); D.setPlayer({ stamina: 0, fromOrbit: false });
+      D.teleport({ x: 90000, y: DL.CFG.SPACE_Y - 200, vx: 1000, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 0, fromOrbit: false });
       let met = false; D.fastForward(20, () => { met = met || G.world.player.meteor; return G.state !== 'flight'; });
       return { met, heat: G.world.player.heat, ending: G.world.result && G.world.result.ending };
     });
-    check(!noOrbit.met && noOrbit.ending !== 'kaboom', 'no meteor from a fall that never reached ORBIT (' + JSON.stringify(noOrbit) + ')');
+    check(!noOrbit.met && noOrbit.ending !== 'kaboom', 'no meteor from a fall that never reached space (' + JSON.stringify(noOrbit) + ')');
     check(m.was && !m.meteor && m.out === 1 && m.vy > 0 && m.state === 'flight', METEOR_FLAPS_MSG + JSON.stringify(m));
   },
 
@@ -982,7 +982,7 @@ const SCENARIOS = {
   },
 
   async srhooks(page) {
-    // hooks for the rare space super-rocket + the space shiver (objects/dogs emit them; here they are emitted directly)
+    // hooks for the rare space super-rocket + the oxygen popups (objects/game emit them; here they are emitted directly)
     await page.evaluate(() => {
       DL.debug.teleport({ x: 80000, y: DL.CFG.SPACE_Y + 1500, vx: 1500, vy: 0 }); DL.debug.clearObjects();
       window.__hold = setInterval(() => DL.debug.setPlayer({ y: DL.CFG.SPACE_Y + 1500, vy: 120, fallT: 0, heat: 0, stamina: 100 }), 30); // cruise in space (no meteor)
@@ -1007,19 +1007,19 @@ const SCENARIOS = {
     await sleep(200);
     check(!(await page.evaluate(() => DL.FX.spaceRocketRide())), 'ride rumble ends on release');
     await sleep(1600);
-    await page.evaluate(() => DL.events.emit('shiver', {}));
+    await page.evaluate(() => DL.events.emit('oxygen', { phase: 'low' }));
     await sleep(350);
     const pops = await page.evaluate(() => DL.FX.layoutInfo().popups.map((p) => p.text));
-    check(pops.includes('BRRR!'), 'BRRR! popup on shiver (' + pops.join(',') + ')');
-    await snap(page, 'shiver-brrr');
-    // BRRR! follows the dog even at high space speed (no popup left far behind)
+    check(pops.includes('LOW OXYGEN!'), 'LOW OXYGEN! popup (' + pops.join(',') + ')');
+    await snap(page, 'oxygen-low');
+    // the oxygen popup follows the dog even at high space speed (no popup left far behind)
     await page.evaluate(() => DL.debug.setPlayer({ vx: 4500 }));
-    await page.evaluate(() => DL.events.emit('shiver', {}));
+    await page.evaluate(() => DL.events.emit('oxygen', { phase: 'low' }));
     await sleep(900);
-    const bd = await page.evaluate(() => { const v = DL.Game.view, b = DL.FX.layoutInfo().popups.find((p) => p.text === 'BRRR!'); if (!b) return null; return Math.round(Math.hypot((b.x0 + b.x1) / 2 - v.sx(v.player.x), (b.y0 + b.y1) / 2 - v.sy(v.player.y))); });
-    check(bd != null && bd < 220, 'BRRR! stays by the dog at 4500 vx (' + bd + ' px)');
+    const bd = await page.evaluate(() => { const v = DL.Game.view, b = DL.FX.layoutInfo().popups.find((p) => p.text === 'LOW OXYGEN!'); if (!b) return null; return Math.round(Math.hypot((b.x0 + b.x1) / 2 - v.sx(v.player.x), (b.y0 + b.y1) / 2 - v.sy(v.player.y))); });
+    check(bd != null && bd < 260, 'LOW OXYGEN! stays by the dog at 4500 vx (' + bd + ' px)');
     await page.evaluate(() => clearInterval(window.__hold));
-    const lv = await page.evaluate(() => DL.Audio._measure(['spaceRocketSpot', 'spaceRocketRide', 'shiver', 'rocket'], 2.5));
+    const lv = await page.evaluate(() => DL.Audio._measure(['spaceRocketSpot', 'spaceRocketRide', 'meteorWarn', 'rocket'], 2.5));
     console.log('   audio levels:', lv.map((x) => x.name + ' peak ' + x.peak + ' rms ' + x.rms).join(' | '));
     check(lv.length === 4 && lv.every((x) => x.peak > 0.02 && x.peak < 1.0), 'new SFX render audibly without clipping');
   },
@@ -1065,30 +1065,35 @@ const SCENARIOS = {
     await snap(page, 'helmet');
   },
 
-  async shiver(page) {
-    // U10: after ~6 s in space the helmeted dog shivers (emits 'shiver' once per space stint), fades out when descending
-    const r = await page.evaluate(() => new Promise((res) => {
-      const ev = []; DL.events.on('shiver', () => ev.push(DL.Game.world.time));
-      DL.debug.startRun({ dog: 'pixel' }); DL.debug.clearObjects();
-      DL.debug.teleport({ x: 60000, y: 11000, vx: 1200, vy: 300 }); DL.debug.setPlayer({ spaceT: 5.5 });
-      setTimeout(() => {
-        DL.debug.teleport({ x: 61000, y: 11000, vx: 1200, vy: 300 });
-        setTimeout(() => {
-          const a = DL.Dogs.helmet().shiver, n1 = ev.length;
-          DL.debug.teleport({ x: 62000, y: 7000, vx: 1200, vy: 0 });
-          setTimeout(() => {
-            const b = DL.Dogs.helmet().shiver;
-            DL.debug.teleport({ x: 63000, y: 11000, vx: 1200, vy: 300 }); DL.debug.setPlayer({ spaceT: 7 });
-            setTimeout(() => res({ a, b, n1, n2: ev.length, c: DL.Dogs.helmet().shiver }), 900);
-          }, 1500);
-        }, 900);
-      }, 900);
-    }));
-    console.log('   shiver:', JSON.stringify(r));
-    check(r.n1 === 1 && r.a > 0.3, 'shivering after 6 s in space, one shiver event (' + r.n1 + ', ' + r.a.toFixed(2) + ')');
-    check(r.b < 0.05, 'shiver fades out below space (' + r.b.toFixed(2) + ')');
-    check(r.n2 === 2 && r.c > 0.3, 'new space stint shivers + announces again (' + r.n2 + ')');
-    await snap(page, 'shiver');
+  async oxygen(page) {
+    // space: no shivering any more; the helmet's air tank drains (CFG.OXYGEN_TIME s), empty = blackout
+    // (no flaps), waking up again back below the helmet line (0.84 * SPACE_Y)
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG, ev = [];
+      D.startRun({ dog: 'pixel', seed: 5, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
+      D.clearObjects(); G.world.noSpawn = true;
+      DL.events.on('oxygen', (e) => ev.push(e.phase));
+      D.teleport({ x: 60000, y: C.SPACE_Y + 2000, vx: 1200, vy: 0 });
+      let shv = 0, tOut = null; const t0 = G.world.runTime, p = G.world.player;
+      D.fastForward(C.OXYGEN_TIME + 2, () => {
+        shv = Math.max(shv, DL.Dogs.helmet().shiver);
+        if (p.blackout) { if (tOut == null) tOut = G.world.runTime - t0; return true; }
+        p.y = Math.max(p.y, C.SPACE_Y + 2000); p.vy = Math.max(p.vy, 0); p.fallT = 0; return false;
+      });
+      let flaps = 0; DL.events.on('flap', () => flaps++);
+      D.setPlayer({ flapCd: 0, stamina: 100 }); DL.Input.press('action'); G.step(C.STEP);
+      const flapsOut = flaps;
+      D.fastForward(20, () => !p.blackout || G.state !== 'flight');
+      const wakeY = p.y;
+      D.setPlayer({ flapCd: 0, stamina: 100 }); DL.Input.press('action'); G.step(C.STEP);
+      return { ev, shv, tOut, flapsOut, flapsAfter: flaps - flapsOut, wakeY: Math.round(wakeY), state: G.state };
+    });
+    console.log('   oxygen:', JSON.stringify(r));
+    check(r.shv === 0, 'no space shivering');
+    check(r.tOut != null && Math.abs(r.tOut - 16) < 0.5 && r.ev[0] === 'low' && r.ev[1] === 'out', 'air runs out after OXYGEN_TIME in space, LOW warning first (' + r.tOut + ')');
+    check(r.flapsOut === 0, 'no flapping while blacked out');
+    check(r.ev[2] === 'wake' && r.flapsAfter === 1 && r.state === 'flight', 'wakes up back in breathable air and can flap again');
+    await snap(page, 'oxygen');
   },
 
   async crew(page) {
@@ -1245,7 +1250,7 @@ const SCENARIOS = {
     console.log('   jump quality:', s.ramp.quality, 'sweet:', s.gauge.sweet);
     let shot = false;
     const t0 = Date.now();
-    while (Date.now() - t0 < 250000) { // runs can last up to CFG.MAX_RUN_TIME (240 s)
+    while (Date.now() - t0 < 300000) { // no run time limit any more: give up after 300 s real
       s = await snapshot(page);
       if (s.state !== 'flight') break;
       const f = s.flags;
@@ -1278,7 +1283,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'shiver', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'stomp', 'dash', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
