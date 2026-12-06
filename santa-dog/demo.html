@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santa dog — homepage demo</title>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4f6fa; color: #1d2a4d; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: #0f1932; color: #fff; }
+  header b { font-size: 17px; }
+  main { max-width: 980px; margin: 28px auto; padding: 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+  .card { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .bar { height: 10px; border-radius: 5px; background: #e3e8f2; margin: 8px 0; }
+  .test { margin-bottom: 22px; padding: 14px 18px; background: #fff8d6; border: 1px solid #f0d870; border-radius: 10px; }
+  .test button { font: inherit; padding: 6px 12px; margin-right: 6px; border-radius: 6px; border: 1px solid #b9a43a; background: #fff; cursor: pointer; }
+  code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header><b>Back Office</b><span style="opacity:.7">Dashboard</span></header>
+<main>
+  <div class="test">
+    <b>Santa dog test panel</b> (not part of the embed).
+    Chance per page load: <code id="chance"></code> · after 3 clicks goes to <code id="href"></code><br>
+    <button onclick="SantaDog.show()">Show it now</button>
+    <button onclick="location.reload()">Reload (roll the dice)</button>
+    <button onclick="location.search='?santadog'">Reload with ?santadog (always shows)</button>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Orders today</h3><div class="bar" style="width:70%"></div><div class="bar" style="width:45%"></div></div>
+    <div class="card"><h3>Open tickets</h3><div class="bar" style="width:55%"></div><div class="bar" style="width:80%"></div></div>
+    <div class="card"><h3>Shipments</h3><div class="bar" style="width:35%"></div><div class="bar" style="width:62%"></div></div>
+    <div class="card"><h3>Projects</h3><div class="bar" style="width:88%"></div><div class="bar" style="width:40%"></div></div>
+  </div>
+</main>
+
+<!-- ↓ This one line is all the homepage needs. -->
+<script src="santa-dog.js" defer data-href="../index.html" data-chance="0.1" data-side="right"></script>
+
+<script>
+  addEventListener('DOMContentLoaded', function () {
+    document.getElementById('chance').textContent = SantaDog.config.chance * 100 + '%';
+    document.getElementById('href').textContent = SantaDog.config.href;
+  });
+</script>
+</body>
+</html>
