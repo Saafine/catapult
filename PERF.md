@@ -81,7 +81,7 @@ see *where* to optimize, and use the plain run to see *how much* it helped.
 | clouds | 15.5 | 20.6 | 1.4 | 14.1 |
 | space | 23.0 | 33.0 | 2.4 | 20.6 |
 | mountains | 15.3 | 17.9 | 1.1 | 14.2 |
-| results | 16.5 | 17.5 | 1.3 | 15.2 |
+| results | 16.7 | 20.7 | 1.5 | 15.2 |
 
 Raster is about 90% of the frame. By layer (`--breakdown`), the sky (about 4.7 ms, 11.7 ms in space)
 and the background (about 4.4 ms) are the biggest costs in every scene. They are the first places to look.
