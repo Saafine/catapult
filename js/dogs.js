@@ -1310,7 +1310,8 @@
     cc.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')'; cc.fillRect(0, 0, n, n);
     cc.globalCompositeOperation = 'source-over';
     ctx.save();
-    var X = SX - R, Y = SY - R, W = 2 * R;
+    // whole device pixels and a 1:1 size keep the stamps on the fast copy path
+    var X = Math.round((SX - R) * dpr) / dpr, Y = Math.round((SY - R) * dpr) / dpr, W = n / dpr;
     // soft glow (one blurred stamp)
     ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',' + (lerp(0.55, 0.9, sp) * need).toFixed(3) + ')';
     ctx.shadowBlur = lerp(10, 18, sp) * dpr;
@@ -1322,7 +1323,7 @@
     var o = Math.max(1.5, Math.min(2.6, 2.4 * zk / 0.6));
     for (var i = 0; i < 8; i++) {
       var a = i * Math.PI / 4;
-      ctx.drawImage(c, 0, 0, n, n, X + Math.cos(a) * o, Y + Math.sin(a) * o, W, W);
+      ctx.drawImage(c, 0, 0, n, n, X + Math.round(Math.cos(a) * o * dpr) / dpr, Y + Math.round(Math.sin(a) * o * dpr) / dpr, W, W);
     }
     ctx.restore();
   }

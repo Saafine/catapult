@@ -9,6 +9,9 @@
 //          --warmup N (20)  --scenes title,city,...  --size 1280x720  --dpr 1  --cpu 4 (CDP CPU throttle)
 //          --breakdown (per-layer ms; adds a little overhead)  --no-flush (JS time only)  --headed (real window/GPU)
 //          --inject-ms X (busy-wait X ms per frame on side B: checks the bench can detect a slowdown)
+//          --sites (cost of every canvas draw call by source line: finds what to optimize; slow)
+//          --profile (Chrome CPU profile of the measured frames: top functions by self time)
+//          --shots DIR (screenshot of each scene's last frame, per side: DIR/A, DIR/B; for visual diffs)
 //          --out file.json
 //
 // How it works (see PERF.md):
@@ -39,6 +42,7 @@ const SCENES = {
   launch:    'gauge -> ramp ride -> perfect jump -> first seconds of flight',
   city:      'low autopilot flight over the city',
   clouds:    'cloud layer, ~40 km',
+  stratosphere: 'upper atmosphere at ~7 km (aurora, cloud sea, Earth fading in)',
   space:     'space at ~11 km altitude (stars, satellites)',
   mountains: 'mountains at 125 km (dense scenery, wildlife)',
   results:   'results screen after a landing',
@@ -54,6 +58,9 @@ const cfg = {
   breakdown: flag('breakdown'),
   flush: !flag('no-flush'),
   injectMs: +opt('inject-ms', 0),
+  sites: flag('sites'),
+  profile: flag('profile'),
+  shots: opt('shots', ''),
 };
 for (const s of cfg.scenes) if (!SCENES[s]) { console.error('unknown scene', s, '- known:', Object.keys(SCENES).join(', ')); process.exit(2); }
 
@@ -73,7 +80,7 @@ const INIT = `(() => {
 })();`;
 
 async function pageSetup(page) {
-  await page.evaluate(({ breakdown, flush }) => {
+  await page.evaluate(({ breakdown, flush, sites }) => {
     const B = window.__bench;
     B.T = {};
     if (breakdown) {
@@ -96,6 +103,27 @@ async function pageSetup(page) {
       wrap(FX, 'draw', 'fx'); wrap(FX, 'drawScreen', 'fxScreen'); wrap(UI, 'drawHUD', 'hud');
       wrap(O, 'update', 'simObjects'); wrap(FX, 'update', 'simFx'); // (DL.Loop holds step privately)
     }
+    if (sites) {
+      // every draw call on the main canvas: flush what is queued (untimed), run it, flush again (timed)
+      // and charge the time to the calling source line
+      B.S = {};
+      const P = CanvasRenderingContext2D.prototype;
+      for (const m of ['fill', 'fillRect', 'stroke', 'strokeRect', 'drawImage', 'fillText', 'strokeText', 'clearRect', 'putImageData']) {
+        const f = P[m];
+        P[m] = function () {
+          if (this !== DL.screen.ctx) return f.apply(this, arguments);
+          this.getImageData(0, 0, 1, 1);
+          const t = B.realNow(), r = f.apply(this, arguments);
+          this.getImageData(0, 0, 1, 1);
+          const d = B.realNow() - t;
+          const st = new Error().stack.split('\n');
+          const fr = (i) => (st[i] || '').trim().replace(/^at /, '').replace(/\(?file:\/\/\/.*\/(js\/[^:]+:\d+):\d+\)?/, '$1');
+          const k = m + ' ' + fr(2) + '  <- ' + fr(3);
+          B.S[k] = (B.S[k] || 0) + d;
+          return r;
+        };
+      }
+    }
     B.frame = (flush) => {
       const ctx = DL.screen.ctx, t0 = B.realNow();
       if (B.inject) { const e = t0 + B.inject; while (B.realNow() < e); }
@@ -110,10 +138,11 @@ async function pageSetup(page) {
       const js = new Float64Array(n), ras = new Float64Array(n), mc = new MessageChannel();
       let i = 0;
       for (const k in B.T) B.T[k] = 0;
+      if (B.S) B.S = {};
       mc.port1.onmessage = () => {
         const r = B.frame(flush); js[i] = r[0]; ras[i] = r[1];
         if (++i < n) mc.port2.postMessage(0);
-        else { mc.port1.close(); res({ js: Array.from(js), raster: Array.from(ras), parts: Object.assign({}, B.T) }); }
+        else { mc.port1.close(); res({ js: Array.from(js), raster: Array.from(ras), parts: Object.assign({}, B.T), sites: B.S ? Object.assign({}, B.S) : null }); }
       };
       mc.port2.postMessage(0);
     });
@@ -126,6 +155,7 @@ async function pageSetup(page) {
         case 'launch': D.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect' }); break;
         case 'city': D.skipTo('flight', { dog: 'maple', t: 0.3 }); D.autopilot(true); D.setPlayer({ stamina: 99 }); break;
         case 'clouds': fly({ x: 40000, y: 3200, vx: 1500, vy: 300 }); break;
+        case 'stratosphere': fly({ x: 60000, y: 7000, vx: 1500, vy: 600 }); break;
         case 'space': fly({ x: 80000, y: 11000, vx: 1500, vy: 200 }); break;
         case 'mountains': fly({ x: 150000, y: 600, vx: 1500, vy: 200 }); break;
         case 'results': D.skipTo('title'); D.skipTo('results', { dog: 'maple', t: 3 }); break;
@@ -136,9 +166,10 @@ async function pageSetup(page) {
       const w = DL.Game.world, p = w.player;
       return DL.Game.state + ' x' + Math.round(p.x / 10) + ' y' + Math.round(p.y / 10) + ' obj' + (w.objects || []).length;
     };
-  }, { breakdown: cfg.breakdown, flush: cfg.flush });
+  }, { breakdown: cfg.breakdown, flush: cfg.flush, sites: cfg.sites });
 }
 
+const shotTaken = {};
 async function runOnce(browser, dir, side) {
   const ctx = await browser.newContext({ viewport: { width: cfg.size[0], height: cfg.size[1] }, deviceScaleFactor: cfg.dpr });
   const page = await ctx.newPage();
@@ -155,9 +186,35 @@ async function runOnce(browser, dir, side) {
   for (const scene of cfg.scenes) {
     await page.evaluate((s) => window.__bench.setup(s), scene);
     await page.evaluate(([n, f]) => window.__bench.run(n, f), [cfg.warmup, cfg.flush]);
+    let cdp = null;
+    if (cfg.profile) { cdp = await ctx.newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 100 }); await cdp.send('Profiler.start'); }
     const r = await page.evaluate(([n, f]) => window.__bench.run(n, f), [cfg.frames, cfg.flush]);
+    if (cdp) {
+      const { profile } = await cdp.send('Profiler.stop');
+      const self = {}, dt = {};
+      profile.timeDeltas.forEach((d, i) => { dt[profile.samples[i]] = (dt[profile.samples[i]] || 0) + d; });
+      const parent = {}, byId = {};
+      for (const nd of profile.nodes) { byId[nd.id] = nd; for (const c of nd.children || []) parent[c] = nd.id; }
+      const name = (cf) => (cf.functionName || '(anon)') + (cf.url ? ' ' + cf.url.replace(/^.*\/(js\/)/, '$1') + ':' + (cf.lineNumber + 1) : '');
+      for (const nd of profile.nodes) {
+        const cf = nd.callFrame, par = byId[parent[nd.id]];
+        // native canvas calls (no url) are labelled with their JS caller
+        const k = name(cf) + (!cf.url && par && par.callFrame.url ? '  <- ' + name(par.callFrame) : '');
+        self[k] = (self[k] || 0) + (dt[nd.id] || 0);
+      }
+      r.profile = Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, us]) => [k, us / 1000 / cfg.frames]);
+    }
     r.fingerprint = await page.evaluate(() => window.__bench.fingerprint());
     out[scene] = summarize(r);
+    if (cfg.shots && !shotTaken[side + scene]) {
+      shotTaken[side + scene] = true;
+      const d = path.join(cfg.shots, side); fs.mkdirSync(d, { recursive: true });
+      await page.screenshot({ path: path.join(d, scene + '.png') });
+    }
+    if (r.profile) {
+      console.log(`  profile ${scene}: ms per frame, self time`);
+      for (const [k, ms] of r.profile) console.log(`    ${ms.toFixed(3).padStart(7)}  ${k}`);
+    }
   }
   out._errors = errs.slice(0, 5);
   await ctx.close();
@@ -176,6 +233,7 @@ function summarize(r) {
     mean: mean(tot), p50: q(tot, 0.5), p95: q(tot, 0.95), p99: q(tot, 0.99), max: Math.max(...tot),
     js: mean(r.js), raster: mean(r.raster), over16: tot.filter((v) => v > 1000 / 60).length / n,
     parts, fingerprint: r.fingerprint,
+    sites: r.sites ? Object.fromEntries(Object.entries(r.sites).map(([k, v]) => [k, v / n])) : undefined,
   };
 }
 // t critical values (two-sided 95%) by degrees of freedom
@@ -198,12 +256,12 @@ const f2 = (x) => x.toFixed(2).padStart(6);
 const sgn = (x) => (x >= 0 ? '+' : '') + x.toFixed(1) + '%';
 function reportSingle(res) {
   console.log(`\nms per frame (median of ${res.runs.length} runs; 16.7 ms = 60 fps budget)`);
-  console.log('scene       total    p95    p99    js  raster  >16.7ms  run-to-run');
+  console.log('scene          total    p95    p99    js  raster  >16.7ms  run-to-run');
   const means = [];
   for (const s of res.config.scenes) {
     const g = (k) => med(res.runs.map((r) => r[s][k]));
     means.push(g('mean'));
-    console.log(`${s.padEnd(10)} ${f2(g('mean'))} ${f2(g('p95'))} ${f2(g('p99'))} ${f2(g('js'))} ${f2(g('raster'))}   ${(g('over16') * 100).toFixed(1).padStart(5)}%   ±${cv(res.runs.map((r) => r[s].mean)).toFixed(1)}%`);
+    console.log(`${s.padEnd(13)} ${f2(g('mean'))} ${f2(g('p95'))} ${f2(g('p99'))} ${f2(g('js'))} ${f2(g('raster'))}   ${(g('over16') * 100).toFixed(1).padStart(5)}%   ±${cv(res.runs.map((r) => r[s].mean)).toFixed(1)}%`);
   }
   console.log(`${'OVERALL'.padEnd(10)} ${f2(Math.exp(mean(means.map(Math.log))))}  (geometric mean of scene totals)`);
   if (res.config.breakdown) {
@@ -213,6 +271,15 @@ function reportSingle(res) {
       console.log(' ', s.padEnd(10), keys.map((k) => `${k} ${med(res.runs.map((r) => r[s].parts[k] || 0)).toFixed(2)}`).join('  '));
     }
   }
+  if (res.config.sites) {
+    console.log('\ncostliest draw calls, ms per frame incl. raster (first run; flushing around every call inflates totals):');
+    for (const s of res.config.scenes) {
+      const e = Object.entries(res.runs[0][s].sites).sort((a, b) => b[1] - a[1]);
+      const tot = e.reduce((a, x) => a + x[1], 0);
+      console.log(`  ${s} (sum ${tot.toFixed(2)} ms)`);
+      for (const [k, v] of e.slice(0, +opt('top', 14))) console.log(`    ${v.toFixed(2).padStart(6)}  ${k}`);
+    }
+  }
   console.log('\nscene end states:', res.config.scenes.map((s) => s + ': ' + res.runs[0][s].fingerprint).join(' | '));
   const errs = res.runs.flatMap((r) => r._errors || []);
   if (errs.length) console.log('\npage errors:', [...new Set(errs)]);
@@ -220,7 +287,7 @@ function reportSingle(res) {
 function reportCompare(A, B, labelA, labelB) {
   const n = Math.min(A.runs.length, B.runs.length);
   console.log(`\nA = ${labelA}\nB = ${labelB}\n${n} paired runs. Change = B vs A; negative = faster. 95% confidence interval in brackets.`);
-  console.log('scene        A ms    B ms   mean change                p95 change                verdict');
+  console.log('scene           A ms    B ms   mean change                p95 change                verdict');
   const all = [];
   for (const s of A.config.scenes) {
     if (!B.config.scenes.includes(s)) continue;
@@ -230,7 +297,7 @@ function reportCompare(A, B, labelA, labelB) {
     all.push(a.map((x, i) => Math.log(b[i] / x)));
     const ci = (d) => `${sgn(d.pct).padStart(7)} [${sgn(d.lo)}, ${sgn(d.hi)}]`.padEnd(26);
     const verdict = !(d.hi < 0 || d.lo > 0) ? 'no clear change' : (d.pct < 0 ? 'FASTER' : 'SLOWER');
-    console.log(`${s.padEnd(10)} ${f2(med(a))}  ${f2(med(b))}   ${ci(d)} ${ci(d95)} ${verdict}`);
+    console.log(`${s.padEnd(13)} ${f2(med(a))}  ${f2(med(b))}   ${ci(d)} ${ci(d95)} ${verdict}`);
     const fa = A.runs[0][s].fingerprint, fb = B.runs[0][s].fingerprint;
     if (fa !== fb) console.log(`           ! workload differs (A: ${fa} | B: ${fb}): gameplay changed, compare with care`);
   }
@@ -238,7 +305,7 @@ function reportCompare(A, B, labelA, labelB) {
   const per = Array.from({ length: n }, (_, i) => mean(all.map((sc) => sc[i])));
   const m = mean(per), sd = n > 1 ? Math.sqrt(sum(per.map((x) => (x - m) ** 2)) / (n - 1)) : 0, h = t95(n - 1) * sd / Math.sqrt(n);
   const pc = (x) => (Math.exp(x) - 1) * 100;
-  console.log(`${'OVERALL'.padEnd(10)}                  ${sgn(pc(m)).padStart(7)} [${sgn(pc(m - h))}, ${sgn(pc(m + h))}]  (geometric mean over scenes)`);
+  console.log(`${'OVERALL'.padEnd(13)}                  ${sgn(pc(m)).padStart(7)} [${sgn(pc(m - h))}, ${sgn(pc(m + h))}]  (geometric mean over scenes)`);
 }
 
 /* ------------------------------------------------------------------ build sources */

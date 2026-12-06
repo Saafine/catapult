@@ -14,21 +14,31 @@ node tools/bench.mjs --base <ref> --head <ref>   # any two commits / branches
 
 Typical workflow for an optimization:
 
-1. `npm run bench -- --breakdown` to find where the time goes.
+1. Find where the time goes:
+   * `--breakdown`: cost per draw layer (sky, background, objects, dog, HUD, ...).
+   * `--sites`: cost of every individual canvas draw call, by source line and caller. This is the
+     most useful one. Add `--frames 120 --runs 1 --scenes city` for speed.
+   * `--profile`: Chrome CPU profile of the measured frames (top functions by self time).
 2. Make the change; don't commit yet.
-3. `npm run bench:compare` and read the **mean change** column and the verdict.
-4. Commit and quote the overall number in the commit message, e.g. `space -21% [-23%, -19%]`.
+3. Check it still looks the same: `node tools/bench.mjs --base HEAD --runs 1 --shots /some/dir`
+   saves the last frame of every scene for A and B (same frame, so they can be diffed pixel by pixel).
+4. `npm run bench:compare` and read the **mean change** column and the verdict.
+5. Commit and quote the overall number in the commit message, e.g. `space -21% [-23%, -19%]`.
 
 ## What is measured
 
-The bench replays 7 fixed scenes: title, launch (ramp and jump), city, clouds, space,
-mountains, and results. Each scene runs 20 warm-up frames, then 240 measured frames.
+The bench replays 8 fixed scenes: title, launch (ramp and jump), city, clouds, stratosphere
+(~7 km: aurora, cloud sea, Earth fading in), space, mountains, and results. Each scene runs 20 warm-up frames, then 240 measured frames.
 
 | number | meaning |
 |---|---|
 | **total** | ms to produce one frame: `js + raster`. The headline number. 16.7 ms = the 60 fps budget. |
 | js | the game's JavaScript: simulation step plus canvas draw commands |
 | raster | turning those draw commands into pixels |
+
+The js/raster split is only indicative. Chrome sometimes finishes a frame's queued drawing at
+the first canvas call of the next frame instead of at the readback. That moves time from
+"raster" into "js" without changing the total. Always compare **total**.
 | p95 / p99 | slow frames (stutter); 95% / 99% of frames are faster than this |
 | >16.7ms | share of frames over the 60 fps budget, on this machine |
 | run-to-run | how much the scene's mean varied between runs (noise) |
@@ -85,6 +95,48 @@ see *where* to optimize, and use the plain run to see *how much* it helped.
 
 Raster is about 90% of the frame. By layer (`--breakdown`), the sky (about 4.7 ms, 11.7 ms in space)
 and the background (about 4.4 ms) are the biggest costs in every scene. They are the first places to look.
+
+### After the first optimization round (A = 475b5d5, B = this change, 5 pairs)
+
+| scene | before ms | after ms | change [95% CI] | p95 change |
+|---|---|---|---|---|
+| title | 14.8 | 8.2 | −43% [−47, −39] | −41% |
+| launch | 16.9 | 10.6 | −35% [−39, −31] | −24% |
+| city | 15.3 | 9.2 | −39% [−41, −38] | −27% |
+| clouds | 15.1 | 8.7 | −42% [−45, −39] | −23% |
+| stratosphere | 22.7 | 15.7 | −30% [−32, −28] | −15% |
+| space | 22.9 | 16.2 | −30% [−30, −29] | −20% |
+| mountains | 15.1 | 8.9 | −42% [−44, −40] | −23% |
+| results | 16.8 | 10.5 | −38% [−39, −37] | −25% |
+| **overall** | | | **−37.6% [−39.1, −36.0]** | |
+
+At 2× pixel density (`--dpr 2`), the same change measured −41% overall. Screenshot diffs of
+every scene against the old build: mean difference under 1 colour level. The only larger
+differences are stars snapped to whole pixels and the title/results page animations, which run
+on a real clock.
+
+## What is cheap and what is slow (software canvas, measured)
+
+Full-screen operations, 1280×720:
+
+| operation | ms |
+|---|---|
+| solid fillRect (opaque / transparent) | 0.03 / 0.10 |
+| image copied 1:1 at whole pixels | 0.07 |
+| 1-pixel-wide column stretched across the screen | 0.05 |
+| linear gradient fillRect | 1.0 (horizontal: 1.4) |
+| radial gradient fillRect | 1.3 |
+| any image scaled up (bilinear) | 1.3 |
+| anything drawn while the view is rotated (screen shake) | about 1.4 |
+| 'lighter' blending instead of normal | about 4× normal |
+
+Per sprite (about 70 px): 1:1 at whole pixels 2 µs, scaled 15 µs, rotated 35 µs.
+
+So vertical gradients are drawn as stretched columns (`vgrad` in scenery.js), big static glows
+are cached as screen-sized images (`cachedImage`), and screen-wide smooth layers skip the
+shake rotation (`unrotated`). Caches that would rebuild every frame (anything tied to the
+camera zoom, which changes in 20–35% of flight frames) are not worth it. They also cost texture
+uploads on GPU canvases.
 
 ## Caveats
 

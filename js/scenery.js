@@ -102,13 +102,83 @@
   }
   function haze(a) { return rgb(SKY.hor, a); }
 
+  /* ---- fast fills (see PERF.md). In Chrome's software canvas a full-screen gradient costs ~1 ms
+   * and a scaled image ~1.3 ms, but a 1-pixel-wide column stretched sideways costs ~0.05 ms and
+   * an image copied 1:1 ~0.08 ms. So: vertical gradients become a stretched column, and big glows
+   * are cached as screen-sized images and redrawn only when they change. */
+  // A pool of column canvases, one per vgrad call within a frame: redrawing a canvas the screen has
+  // just drawn from would force the screen's queued drawing to rasterize early (copy-on-write).
+  var COLS = [], colN = 0, colFrame = -1;
+  // fill [x0,x1] x [top,bot] with a vertical gradient whose stop 0 is at y=g0 and stop 1 at y=g1
+  function vgrad(ctx, v, top, bot, g0, g1, stops, x0, x1) {
+    var dpr = v.dpr || 1;
+    top = Math.floor(Math.max(top, -2) * dpr) / dpr; bot = Math.min(bot, v.h + 2);
+    var n = Math.ceil((bot - top) * dpr);
+    if (n < 1) return;
+    if (colFrame !== v.t) { colFrame = v.t; colN = 0; }
+    var CO = COLS[colN] || (COLS[colN] = { c: null, x: null });
+    colN++;
+    if (!CO.c || CO.c.height < n) { CO.c = document.createElement('canvas'); CO.c.width = 1; CO.c.height = Math.ceil((v.h + 8) * dpr); CO.x = CO.c.getContext('2d'); }
+    var COL = CO.c, COLX = CO.x;
+    COLX.clearRect(0, 0, 1, n);
+    var g = COLX.createLinearGradient(0, (g0 - top) * dpr, 0, (g1 - top) * dpr);
+    for (var i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+    COLX.fillStyle = g; COLX.fillRect(0, 0, 1, n);
+    x0 = x0 == null ? 0 : x0; x1 = x1 == null ? v.w : x1;
+    if (v.shakeA) {
+      // screen shake rotates the view, which loses the fast stretched-copy path: plain gradient instead
+      var gg = ctx.createLinearGradient(0, g0, 0, g1);
+      for (i = 0; i < stops.length; i += 2) gg.addColorStop(stops[i], stops[i + 1]);
+      ctx.fillStyle = gg; ctx.fillRect(x0, top, x1 - x0, bot - top);
+      return;
+    }
+    ctx.drawImage(COL, 0, 0, 1, n, x0, top, x1 - x0, n / dpr);
+  }
+  // fill a path with a vertical gradient: clip + stretched column (~2x cheaper than a gradient fill)
+  function fillPathVGrad(ctx, v, path, top, bot, g0, g1, stops) {
+    ctx.save(); ctx.clip(path);
+    vgrad(ctx, v, top, bot, g0, g1, stops);
+    ctx.restore();
+  }
+  // run fn with the screen-shake rotation removed (for screen-wide smooth layers: sky, glow,
+  // vignette; a <2 degree tilt is invisible on them and the unrotated copy stays on the fast path)
+  function unrotated(ctx, v, fn) {
+    if (!v.shakeA) return fn();
+    var dpr = v.dpr || 1, sa = v.shakeA;
+    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); v.shakeA = 0;
+    try { fn(); } finally { v.shakeA = sa; ctx.restore(); }
+  }
+  Sc._vgrad = vgrad;
+  // screen-sized cached image, rebuilt (by draw(x, w, h)) only when key or screen size changes
+  var IMG = {};
+  function cachedImage(name, v, extraH, key, draw) {
+    var dpr = v.dpr || 1, W = Math.ceil(v.w * dpr), H = Math.ceil((v.h + extraH) * dpr), c = IMG[name];
+    if (!c || c.W !== W || c.H !== H) {
+      var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      c = IMG[name] = { c: cv, x: cv.getContext('2d'), W: W, H: H, key: null };
+    }
+    if (c.key !== key) {
+      c.x.setTransform(1, 0, 0, 1, 0, 0); c.x.clearRect(0, 0, W, H);
+      c.x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw(c.x, v.w, v.h + extraH);
+      c.key = key;
+    }
+    return c;
+  }
+  // draw a cached image 1:1 at device-pixel-aligned y (keeps the fast copy path)
+  function blitCached(ctx, v, c, y) {
+    var dpr = v.dpr || 1;
+    ctx.drawImage(c.c, 0, Math.round((y || 0) * dpr) / dpr, c.W / dpr, c.H / dpr);
+  }
+
   Sc.drawSky = function (ctx, v) {
     if (!ready) Sc.init();
     var alt = Math.max(0, v.y), sp = Sc.spaceFactor(alt), pal = skyAt(alt);
     SKY.top = pal[1]; SKY.mid = pal[2]; SKY.hor = pal[3]; SKY.sp = sp;
-    var g = ctx.createLinearGradient(0, 0, 0, v.h);
-    g.addColorStop(0, rgb(pal[1])); g.addColorStop(0.5, rgb(pal[2])); g.addColorStop(0.82, rgb(pal[3])); g.addColorStop(1, rgb(pal[3]));
-    ctx.fillStyle = g; ctx.fillRect(0, 0, v.w, v.h);
+    unrotated(ctx, v, function () {
+      vgrad(ctx, v, 0, v.h, 0, v.h, [0, rgb(pal[1]), 0.5, rgb(pal[2]), 0.82, rgb(pal[3]), 1, rgb(pal[3])]);
+      drawSunGlow(ctx, v, sp, alt);
+    });
 
     // starfield + Milky Way
     var sa = ss(0.12, 0.8, sp);
@@ -131,23 +201,37 @@
     if (sp > 0.25) drawEarth(ctx, v, sp, alt);
   };
 
-  function drawSun(ctx, v, sp, alt) {
+  function sunPos(v, alt) {
     var k = Math.min(v.w, v.h) / 720;
-    var sx = v.w * 0.8, sy = v.h * (0.3 - 0.08 * ss(0, CFG.SPACE_Y, alt));
-    var R = Math.max(v.w, v.h) * lerp(0.55, 0.3, sp);
-    var g = ctx.createRadialGradient(sx, sy, 0, sx, sy, R);
-    if (sp < 0.6) {
-      g.addColorStop(0, 'rgba(255,246,220,' + (0.75 - sp * 0.4) + ')');
-      g.addColorStop(0.08, 'rgba(255,222,160,' + (0.45 - sp * 0.2) + ')');
-      g.addColorStop(0.35, 'rgba(255,196,140,' + (0.16 * (1 - sp)) + ')');
-      g.addColorStop(1, 'rgba(255,190,140,0)');
-    } else {
-      g.addColorStop(0, 'rgba(255,255,255,0.9)');
-      g.addColorStop(0.05, 'rgba(255,250,235,0.35)');
-      g.addColorStop(0.25, 'rgba(200,220,255,0.06)');
-      g.addColorStop(1, 'rgba(200,220,255,0)');
-    }
-    ctx.fillStyle = g; ctx.fillRect(sx - R, sy - R, R * 2, R * 2);
+    return { k: k, x: v.w * 0.8, y: v.h * (0.3 - 0.08 * ss(0, CFG.SPACE_Y, alt)) };
+  }
+  // the glow image is drawn for the lowest sun position with spare height below; the sun only rises
+  // (by up to 0.08 h) with altitude, so shifting the image up keeps the screen covered
+  function drawSunGlow(ctx, v, sp, alt) {
+    // sp is quantized (25 steps): the glow is soft, and rebuilding it costs ~1 ms (+ a texture upload on GPU)
+    var P = sunPos(v, alt), m = v.h * 0.1, sy0 = v.h * 0.3;
+    sp = Math.round(sp * 25) / 25;
+    var c = cachedImage('sunGlow', v, m, sp, function (x, w, h) {
+      var sx = w * 0.8, sy = sy0;
+      var R = Math.max(w, v.h) * lerp(0.55, 0.3, sp);
+      var g = x.createRadialGradient(sx, sy, 0, sx, sy, R);
+      if (sp < 0.6) {
+        g.addColorStop(0, 'rgba(255,246,220,' + (0.75 - sp * 0.4) + ')');
+        g.addColorStop(0.08, 'rgba(255,222,160,' + (0.45 - sp * 0.2) + ')');
+        g.addColorStop(0.35, 'rgba(255,196,140,' + (0.16 * (1 - sp)) + ')');
+        g.addColorStop(1, 'rgba(255,190,140,0)');
+      } else {
+        g.addColorStop(0, 'rgba(255,255,255,0.9)');
+        g.addColorStop(0.05, 'rgba(255,250,235,0.35)');
+        g.addColorStop(0.25, 'rgba(200,220,255,0.06)');
+        g.addColorStop(1, 'rgba(200,220,255,0)');
+      }
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+    });
+    blitCached(ctx, v, c, P.y - sy0);
+  }
+  function drawSun(ctx, v, sp, alt) {
+    var P = sunPos(v, alt), k = P.k, sx = P.x, sy = P.y;
     ctx.fillStyle = sp < 0.6 ? '#fff6dc' : '#ffffff';
     ctx.beginPath(); ctx.arc(sx, sy, 20 * k * lerp(1, 0.7, sp), 0, TAU); ctx.fill();
     if (sp > 0.45) {
@@ -200,7 +284,7 @@
   }
   function drawStars(ctx, v, a) {
     var T = C.stars.canvas, W = 1024;
-    var ox = -((v.x * 0.0025) % W + W) % W, oy = ((v.y * 0.01 - 200) % W + W) % W - W;
+    var ox = Math.round(-((v.x * 0.0025) % W + W) % W), oy = Math.round(((v.y * 0.01 - 200) % W + W) % W - W); // whole px: fast copy
     ctx.globalAlpha = a;
     for (var y = oy; y < v.h; y += W) for (var x = ox; x < v.w; x += W) ctx.drawImage(T, x, y);
     // twinkling bright stars
@@ -222,25 +306,23 @@
     var t = v.t, baseY = v.h * 0.46;
     for (var k = 0; k < 3; k++) {
       var hgt = v.h * (0.32 + k * 0.06), off = k * 1.7, step = v.w / 40;
-      var g = ctx.createLinearGradient(0, baseY - hgt, 0, baseY + 30);
-      g.addColorStop(0, 'rgba(180,90,255,0)');
-      g.addColorStop(0.45, 'rgba(110,120,255,' + (0.10 * a) + ')');
-      g.addColorStop(0.85, 'rgba(70,255,170,' + (0.34 * a) + ')');
-      g.addColorStop(1, 'rgba(70,255,170,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
+      var stops = [0, 'rgba(180,90,255,0)', 0.45, 'rgba(110,120,255,' + (0.10 * a) + ')', 0.85, 'rgba(70,255,170,' + (0.34 * a) + ')', 1, 'rgba(70,255,170,0)'];
+      var ap = new Path2D(), y0 = v.h, y1 = 0;
       var px0 = -v.x * 0.003 * (k + 1);
       for (var i = 0; i <= 40; i++) {
         var x = i * step, ph = (x + px0) * 0.006 + off;
         var yb = baseY + Math.sin(ph + t * 0.35) * 40 + Math.sin(ph * 2.3 - t * 0.5) * 18 - k * 30;
-        if (i === 0) ctx.moveTo(x, yb); else ctx.lineTo(x, yb);
+        if (i === 0) ap.moveTo(x, yb); else ap.lineTo(x, yb);
+        if (yb > y1) y1 = yb;
       }
       for (i = 40; i >= 0; i--) {
         x = i * step; ph = (x + px0) * 0.006 + off;
         var yt = baseY - hgt * (0.75 + 0.25 * Math.sin(ph * 1.7 + t * 0.3)) + Math.sin(ph + t * 0.35) * 40 - k * 30;
-        ctx.lineTo(x, yt);
+        ap.lineTo(x, yt);
+        if (yt < y0) y0 = yt;
       }
-      ctx.closePath(); ctx.fill();
+      ap.closePath();
+      fillPathVGrad(ctx, v, ap, y0 - 1, y1 + 1, baseY - hgt, baseY + 30, stops);
     }
     // vertical rays
     ctx.fillStyle = 'rgba(120,255,190,' + (0.05 * a) + ')';
@@ -307,7 +389,9 @@
     var ag = ctx.createRadialGradient(cx, cy, R - 2, cx, cy, R + v.h * 0.12);
     ag.addColorStop(0, 'rgba(150,215,255,0.95)'); ag.addColorStop(0.08, 'rgba(90,170,255,0.55)');
     ag.addColorStop(0.35, 'rgba(50,100,230,0.18)'); ag.addColorStop(1, 'rgba(30,60,200,0)');
-    ctx.fillStyle = ag; ctx.fillRect(0, capTop - v.h * 0.13, v.w, v.h - capTop + v.h * 0.13);
+    // once the disc is opaque it hides the glow below its lowest visible limb point (the screen edges)
+    var glowBot = e > 0.99 ? Math.min(v.h, cy - Math.sqrt(R * R - cx * cx) + 3) : v.h;
+    ctx.fillStyle = ag; ctx.fillRect(0, capTop - v.h * 0.13, v.w, glowBot - capTop + v.h * 0.13);
     // planet disc with texture
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
     var T = C.earth, th = Math.max(40, v.h - capTop + 4), tw = T.w * (th / T.h) * 1.6;
@@ -317,9 +401,12 @@
     var lg = ctx.createRadialGradient(cx, cy, R - Math.max(30, th * 0.9), cx, cy, R);
     lg.addColorStop(0, 'rgba(120,180,255,0)'); lg.addColorStop(0.7, 'rgba(140,200,255,0.25)'); lg.addColorStop(1, 'rgba(190,230,255,0.9)');
     ctx.fillStyle = lg; ctx.fillRect(0, capTop - 2, v.w, th + 4);
-    var ng = ctx.createLinearGradient(0, 0, v.w, 0);
-    ng.addColorStop(0, 'rgba(4,8,24,0.55)'); ng.addColorStop(0.45, 'rgba(4,8,24,0)'); ng.addColorStop(1, 'rgba(255,220,180,0.08)');
-    ctx.fillStyle = ng; ctx.fillRect(0, capTop - 2, v.w, th + 4);
+    // night side: a fixed horizontal gradient, cached as a screen image (horizontal gradients are slow)
+    blitCached(ctx, v, cachedImage('earthNight', v, 0, 1, function (x, w, h) {
+      var ng = x.createLinearGradient(0, 0, w, 0);
+      ng.addColorStop(0, 'rgba(4,8,24,0.55)'); ng.addColorStop(0.45, 'rgba(4,8,24,0)'); ng.addColorStop(1, 'rgba(255,220,180,0.08)');
+      x.fillStyle = ng; x.fillRect(0, 0, w, h);
+    }), 0);
     ctx.restore();
     // bright rim line
     ctx.save(); ctx.globalAlpha = e;
@@ -415,16 +502,12 @@
   }
   function plain(ctx, v, L, a) {
     if (L.base >= v.h) return;
-    var g = ctx.createLinearGradient(0, L.base, 0, v.h);
-    g.addColorStop(0, rgb(mixc([226, 234, 246], SKY.hor, a))); g.addColorStop(1, rgb(mixc([238, 243, 250], SKY.hor, a * 0.5)));
-    ctx.fillStyle = g; ctx.fillRect(0, L.base - 1, v.w, v.h - L.base + 1);
+    vgrad(ctx, v, L.base - 1, v.h, L.base, v.h, [0, rgb(mixc([226, 234, 246], SKY.hor, a)), 1, rgb(mixc([238, 243, 250], SKY.hor, a * 0.5))]);
   }
   function hazeBand(ctx, v, L, topLy, aTop, aBase, aBelow) {
     var yt = Math.max(-10, L.Y(topLy)), yb = L.base;
     if (yt > v.h) return;
-    var g = ctx.createLinearGradient(0, yt, 0, Math.max(yt + 1, yb));
-    g.addColorStop(0, haze(aTop)); g.addColorStop(1, haze(aBase));
-    ctx.fillStyle = g; ctx.fillRect(0, yt, v.w, Math.max(0, Math.min(v.h, yb) - yt));
+    if (yb > yt) vgrad(ctx, v, yt, Math.min(v.h, yb), yt, Math.max(yt + 1, yb), [0, haze(aTop), 1, haze(aBase)]);
     if (yb < v.h) { ctx.fillStyle = haze(aBelow == null ? aBase : aBelow); ctx.fillRect(0, yb, v.w, v.h - yb); }
   }
 
@@ -1107,16 +1190,15 @@
       // skip only when even the tallest hill (1.0 x amp) plus its tallest tree/house (~130 layer units) is below the screen
       if (L.Y(D.amp + 150) > v.h + 2) continue;
       var step = 10, n = Math.ceil(v.w / step) + 1;
-      var g = ctx.createLinearGradient(0, L.Y(D.amp), 0, L.base + 40 * L.sc);
-      g.addColorStop(0, rgb(D.col)); g.addColorStop(1, rgb(D.sh));
-      ctx.fillStyle = g;
-      var path = new Path2D();
+      var path = new Path2D(), topY = v.h;
       path.moveTo(0, v.h + 2);
       for (var i = 0; i <= n; i++) {
-        var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc;
-        path.lineTo(sx, L.Y(hillH(lx, D.amp, D.seed)));
+        var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc, hy = L.Y(hillH(lx, D.amp, D.seed));
+        if (hy < topY) topY = hy;
+        path.lineTo(sx, hy);
       }
-      path.lineTo(v.w, v.h + 2); path.closePath(); ctx.fill(path);
+      path.lineTo(v.w, v.h + 2); path.closePath();
+      fillPathVGrad(ctx, v, path, topY - 1, v.h + 2, L.Y(D.amp), L.base + 40 * L.sc, [0, rgb(D.col), 1, rgb(D.sh)]);
       // trees / houses along the hills
       var slot = d ? 70 : 55, i0 = Math.floor(L.lx0 / slot) - 2, i1 = Math.ceil(L.lx1 / slot) + 2;
       var skm = function (lx) { return lx / D.px / KM; };
@@ -1145,9 +1227,7 @@
     var top = v.h * 0.5 + above * v.z * 0.06 + v.h * 0.06;
     if (top > v.h) return;
     ctx.save(); ctx.globalAlpha = a;
-    var g = ctx.createLinearGradient(0, top, 0, v.h);
-    g.addColorStop(0, rgb(mixc([226, 236, 250], SKY.hor, 0.35))); g.addColorStop(1, rgb(mixc([246, 249, 255], SKY.mid, 0.12)));
-    ctx.fillStyle = g; ctx.fillRect(0, top, v.w, v.h - top);
+    vgrad(ctx, v, top, v.h, top, v.h, [0, rgb(mixc([226, 236, 250], SKY.hor, 0.35)), 1, rgb(mixc([246, 249, 255], SKY.mid, 0.12))]);
     var T = C.cloudRow;
     for (var r = 0; r < 4; r++) {
       var k = (0.18 + r * r * 0.22) * Math.sqrt(v.z * v.h / 1000) * 1.4, ry = top + (r * r * 18 + r * 10) * (v.h / 720) - T.h * k * 0.5;
@@ -2131,9 +2211,15 @@
       }
     }
     // vignette
-    var g = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.42, v.w / 2, v.h / 2, Math.max(v.w, v.h) * 0.78);
+    // built once at full strength; the altitude-dependent strength is applied as globalAlpha (no rebuilds)
     var va = lerp(0.22, 0.4, sp);
-    g.addColorStop(0, 'rgba(6,10,30,0)'); g.addColorStop(1, 'rgba(6,10,30,' + va + ')');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, v.w, v.h);
+    var vig = cachedImage('vignette', v, 0, 1, function (x, w, h) {
+      var g = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.78);
+      g.addColorStop(0, 'rgba(6,10,30,0)'); g.addColorStop(1, 'rgba(6,10,30,1)');
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+    });
+    ctx.globalAlpha = va;
+    unrotated(ctx, v, function () { blitCached(ctx, v, vig, 0); });
+    ctx.globalAlpha = 1;
   };
 })();
