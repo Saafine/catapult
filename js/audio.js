@@ -61,10 +61,13 @@
   };
   A.toggleMute = function () { A.setMuted(!muted); };
   A.setVolume = function (v) {
+    var louder = v > volume;
     volume = clamp(Math.round(v * 20) / 20, 0, 1);
-    if (muted && volume > 0) { muted = false; saveS({ muted: false }); }
     applyMaster(); saveS({ volume: volume });
     E.emit('volume', { volume: volume });
+    // turning the volume UP while muted unmutes, through setMuted so 'mute' fires (mute button, pause card's
+    // SOUND label); turning it down while muted stays muted
+    if (muted && louder && volume > 0) A.setMuted(false);
   };
 
   /* ------------------------------------------------------------ context + graph */

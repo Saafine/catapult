@@ -11,17 +11,21 @@
   var K_SCORES = 'woofwest.scores.v1';
   var K_FLIGHTS = 'woofwest.flights.v1';
   var K_SETTINGS = 'woofwest.settings.v1';
-  var mem = {}; // fallback when localStorage is unavailable
+  var mem = {};     // fallback when localStorage is unavailable
+  var memOnly = {}; // keys whose last write failed (quota full, Safari private mode): mem holds the newest copy
 
   function read(key, def) {
+    // a failed write leaves localStorage stale (or empty) while reads still work: serve the in-memory copy
+    if (memOnly[key]) return JSON.parse(JSON.stringify(mem[key]));
     try {
       var s = window.localStorage.getItem(key);
       return s ? JSON.parse(s) : def;
-    } catch (e) { return mem[key] !== undefined ? mem[key] : def; }
+    } catch (e) { return mem[key] !== undefined ? JSON.parse(JSON.stringify(mem[key])) : def; }
   }
   function write(key, val) {
     mem[key] = val;
-    try { window.localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* private mode etc. */ }
+    try { window.localStorage.setItem(key, JSON.stringify(val)); memOnly[key] = false; }
+    catch (e) { memOnly[key] = true; /* private mode, quota etc. */ }
   }
   function cleanName(n) {
     return String(n == null ? '' : n).replace(/[<>&"'`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 12);
@@ -44,7 +48,9 @@
       var prevBest = scores.length ? scores[0].dist : 0;
       entry.ts = entry.ts || Date.now();
       // keep ts unique so it can be used as an id
-      for (var i = 0; i < scores.length; i++) if (scores[i].ts === entry.ts) entry.ts++;
+      // (repeat until no clash: one pass over the dist-sorted list could bump into an entry already checked)
+      var clash = function (e) { return e.ts === entry.ts; };
+      while (scores.some(clash)) entry.ts++;
       entry.date = entry.date || DL.U.todayKey();
       if (entry.name == null) entry.name = Storage.getPlayerName();
       entry.name = cleanName(entry.name);
@@ -92,9 +98,10 @@
     incTodayFlights: function (dogId) {
       var f = read(K_FLIGHTS, {}), key = DL.U.todayKey();
       if (!f || typeof f !== 'object') f = {};
-      // keep only the last 7 days
-      var keys = Object.keys(f).sort();
-      while (keys.length > 7) delete f[keys.shift()];
+      // keep only the last 7 days: today + the 6 most recent others (today is never pruned, even if the
+      // clock went back; pruning to 7 before adding today used to leave 8)
+      var keys = Object.keys(f).filter(function (k) { return k !== key; }).sort();
+      while (keys.length > 6) delete f[keys.shift()];
       f[key] = f[key] || {};
       f[key][dogId] = (f[key][dogId] || 0) + 1;
       write(K_FLIGHTS, f);

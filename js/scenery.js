@@ -115,7 +115,10 @@
     top = Math.floor(Math.max(top, -2) * dpr) / dpr; bot = Math.min(bot, v.h + 2);
     var n = Math.ceil((bot - top) * dpr);
     if (n < 1) return;
-    if (colFrame !== v.t) { colFrame = v.t; colN = 0; }
+    // keyed by the render frame, not the game clock: while paused (or in hit-stop / slow-mo, or on a
+    // >120 Hz screen) the clock repeats across frames and the pool would grow by a canvas per call
+    var fid = v.frame != null ? v.frame : v.t;
+    if (colFrame !== fid) { colFrame = fid; colN = 0; }
     var CO = COLS[colN] || (COLS[colN] = { c: null, x: null });
     colN++;
     if (!CO.c || CO.c.height < n) { CO.c = document.createElement('canvas'); CO.c.width = 1; CO.c.height = Math.ceil((v.h + 8) * dpr); CO.x = CO.c.getContext('2d'); }
@@ -177,7 +180,6 @@
     SKY.top = pal[1]; SKY.mid = pal[2]; SKY.hor = pal[3]; SKY.sp = sp;
     unrotated(ctx, v, function () {
       vgrad(ctx, v, 0, v.h, 0, v.h, [0, rgb(pal[1]), 0.5, rgb(pal[2]), 0.82, rgb(pal[3]), 1, rgb(pal[3])]);
-      drawSunGlow(ctx, v, sp, alt);
     });
 
     // starfield + Milky Way
@@ -193,7 +195,9 @@
     var ms = mk * lerp(0.55, 0.8, sp);
     ctx.drawImage(C.moon.canvas, mx - 60 * ms, my - 60 * ms, 120 * ms, 120 * ms);
     ctx.globalAlpha = 1;
-    // sun: low winter sun to the west
+    // sun: low winter sun to the west. Its glow goes over the stars, aurora and moon (washes them out
+    // near the sun), as before the fast-fill rework
+    unrotated(ctx, v, function () { drawSunGlow(ctx, v, sp, alt); });
     drawSun(ctx, v, sp, alt);
     // far wispy clouds over the horizon
     if (sp < 0.9) drawSkyClouds(ctx, v, 1 - sp);
@@ -1837,7 +1841,8 @@
   ];
   var CREW_X0 = -640, CREW_X1 = -250, INK = '#1d2230';
   var crewMood = { kind: 'idle', t0: -99, until: -99, line: '', who: 0 };
-  function nowS() { return performance.now() / 1000; }
+  // game clock (same as the workers' animation, v.t): reactions hold while paused and stretch in slow-mo
+  function nowS() { var G = DL.Game; return G && G.world ? G.world.time : 0; }
   var LINES = {
     launch: ['Send it!', 'Go go go!', 'Hold my coffee!'],
     perfect: ['NAILED IT!', 'Way to go!', 'Textbook, Falker!'],

@@ -97,6 +97,7 @@
       debugJump: null, autopilot: false
     };
     w.sled.px = w.sled.x; w.sled.py = w.sled.y;
+    w.player.stamina = CFG.STAMINA_MAX * dog.stats.stamina; // a full bar for this dog (its max scales with the stamina stat)
     return w;
   }
   G.newWorld = newWorld;
@@ -113,11 +114,13 @@
 
   G.toTitle = function () {
     G.paused = false;
+    G.cueSlow = 1; // quitting during the jump cue must not leave the menus in slow-mo
     G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
     setState('title');
   };
   G.toSelect = function () {
     G.paused = false;
+    G.cueSlow = 1;
     if (!G.world || G.state !== 'title') G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
     setState('select');
   };
@@ -449,7 +452,8 @@
     p.mode = kind === 'kaboom' ? 'crater' : 'splat';
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
-    p.meteor = false; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
+    // heat is only recomputed in stepFlight: clear it, or the heat vignette / HUD heat bar stay on through end + results
+    p.meteor = false; p.heat = 0; p.fallT = 0; p.stomping = false; p.tow = null; p.boost = null; p.slip = null; p.spirit = null; p.launch = null;
     if (kind === 'kaboom' && DL.Objects && DL.Objects.addCrater) DL.Objects.addCrater(w, p.x);
     E.emit('crash', { kind: kind, cause: cause || null, x: p.x, y: 0, vx: vx, vy: vy });
     endRun(kind);
@@ -952,6 +956,7 @@
     v.shakeX = sh.x; v.shakeY = sh.y; v.shakeA = sh.a || 0;
     v.left = cx - hw / z; v.right = cx + hw / z; v.top = cy + hh / z; v.bottom = cy - hh / z;
     v.t = w.time; v.alpha = alpha; v.world = w; v.state = G.state;
+    v.frame = (v.frame || 0) + 1; // render frame id (w.time stands still while paused / in hit-stop)
     v.sx = function (x) { return hw + (x - cx) * z + sh.x; };
     v.sy = function (y) { return hh - (y - cy) * z + sh.y; };
     v.wx = function (sx) { return cx + (sx - hw - sh.x) / z; };

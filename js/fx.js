@@ -1570,7 +1570,7 @@
   /* ------------------------------------------------------------ event hooks */
   E.on('state', function (e) {
     if (e.to === 'title' || e.to === 'select' || e.to === 'gauge') { trail.length = 0; cracks.length = 0; }
-    if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); banners.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
+    if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); shells.length = 0; sparts.length = 0; banners.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
   });
   E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; });
   E.on('gaugeLock', function (e) {

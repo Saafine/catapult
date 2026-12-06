@@ -135,7 +135,9 @@
     invLerp: function (a, b, v) { return (v - a) / (b - a); },
     smoothstep: function (a, b, v) { var t = U.clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); },
     approach: function (v, target, rate, dt) { return target + (v - target) * Math.exp(-rate * dt); },
-    angLerp: function (a, b, t) { var d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; return a + d * t; },
+    // shortest way round; JS % keeps the dividend's sign, so wrap with a floored modulo (a tumble winds
+    // p.angle up far past 2*PI, and the old ((d + 3PI) % 2PI) - PI went the long way round from there)
+    angLerp: function (a, b, t) { var T = Math.PI * 2, d = b - a + Math.PI; d = d - Math.floor(d / T) * T - Math.PI; return a + d * t; },
     dist2: function (ax, ay, bx, by) { var dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; },
     easeOutBack: function (t) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
     easeOutCubic: function (t) { return 1 - Math.pow(1 - t, 3); },
@@ -212,7 +214,8 @@
     // edge-triggered, consumed by the simulation
     consume: function (b) { if (pending[b]) { pending[b] = 0; return true; } return false; },
     peek: function (b) { return !!pending[b]; },
-    press: function (b) { pending[b] = 1; DL.events.emit('input', { button: b }); }, // synthetic (debug/autopilot/UI)
+    // synthetic (debug/autopilot/UI). up: the press came from ↑ / W (menus treat it as "previous item", not "activate")
+    press: function (b, up) { pending[b] = 1; DL.events.emit('input', { button: b, up: !!up }); },
     clear: function () { pending = {}; },
     pointerActive: false
   });
@@ -222,8 +225,9 @@
     if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
     if (e.repeat) return;
     down[b] = true;
-    if (e.code === 'ArrowUp' || e.code === 'KeyW') pending.up = 1;
-    Input.press(b);
+    var isUp = e.code === 'ArrowUp' || e.code === 'KeyW';
+    if (isUp) pending.up = 1;
+    Input.press(b, isUp);
     if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
   }, { passive: false });
   window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; });

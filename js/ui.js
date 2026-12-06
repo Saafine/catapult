@@ -124,7 +124,8 @@
     E.on('results', function (r) { lastResult = r; UI.show('results', r); });
     E.on('pause', function (e) { togglePauseOverlay(e.paused); });
     E.on('input', onInput);
-    E.on('mute', function () { buildChrome(); if (G.paused) togglePauseOverlay(true); });
+    // rebuild the pause card for the new SOUND label, keeping the focused item (it used to jump back to RESUME)
+    E.on('mute', function () { buildChrome(); if (G.paused) togglePauseOverlay(true, pauseMenu ? pauseMenu.idx : 0); });
     E.on('runStart', function (e) {
       hudBest = DL.Storage.getBest();
       hud.scores = DL.Storage.getScores();
@@ -159,16 +160,18 @@
 
   function onInput(e) {
     var b = e.button;
+    // ↑ / W share the 'action' button with SPACE (they flap in flight); in menus they move to the
+    // previous item instead of activating the focused one (e.up)
     if (G.paused) {
-      if (b === 'left') menuMove(pauseMenu, -1);
+      if (b === 'left' || (b === 'action' && e.up)) menuMove(pauseMenu, -1);
       else if (b === 'right' || b === 'down') menuMove(pauseMenu, 1);
       else if (b === 'action' || b === 'confirm') menuActivate(pauseMenu);
       return;
     }
     switch (current) {
       case 'title':
-        if (b === 'left') menuMove(menu, -1);
-        else if (b === 'right') menuMove(menu, 1);
+        if (b === 'left' || (b === 'action' && e.up)) menuMove(menu, -1);
+        else if (b === 'right' || b === 'down') menuMove(menu, 1);
         else if (b === 'action' || b === 'confirm') menuActivate(menu);
         break;
       case 'select':
@@ -389,6 +392,9 @@
       if (!isCarousel()) return;
       clearTimeout(scrollT);
       scrollT = setTimeout(function () {
+        // the select screen may be gone (a dog was launched mid-scroll): a detached grid measures 0 and
+        // would snap the selection back to dog 0
+        if (current !== 'select' || !grid.isConnected) return;
         var cards = grid.querySelectorAll('.dog-card'), mid = grid.scrollLeft + grid.clientWidth / 2, bi = selIndex, bd = 1e9;
         for (var i = 0; i < cards.length; i++) { var c = cards[i], cm = c.offsetLeft + c.offsetWidth / 2, dd = Math.abs(cm - mid); if (dd < bd) { bd = dd; bi = i; } }
         if (bi !== selIndex) { selIndex = bi; moveSel(0, true, true); }
@@ -631,7 +637,7 @@
   }
 
   /* ------------------------------------------------------------ pause */
-  function togglePauseOverlay(on) {
+  function togglePauseOverlay(on, focusIdx) {
     overlay.innerHTML = '';
     pauseMenu = null;
     if (!on) return;
@@ -652,7 +658,7 @@
     ];
     items.forEach(function (b) { col.appendChild(b); });
     card.appendChild(col);
-    pauseMenu = setMenu(items, 0);
+    pauseMenu = setMenu(items, focusIdx || 0);
     var ctl = el('div', 'controls');
     ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> flap / jump / push</div><div>Tap while falling low: stomp</div>'
       : inputMode === 'mouse' ? '<div>' + mouseHint('left') + ' push &middot; jump &middot; flap</div><div>' + mouseHint('right') + ' stomp</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>'

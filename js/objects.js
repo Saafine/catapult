@@ -90,6 +90,7 @@
 
   O.reset = function (w) {
     w.objects = [];
+    w.objSeq = 0;   // per-run spawn counter behind o.seed (nextId is page-global: same world.seed, same seeds)
     w.genChunk = 0;
     w.genCells = {};
     w.cold = 0;
@@ -102,8 +103,10 @@
     parts.length = 0;
   };
 
-  function make(type, x, y, extra) {
-    var o = { id: nextId++, type: type, x: x, y: y, r: 50, w: 0, h: 0, t: 0, used: false, cd: 0, vx: 0, vy: 0, phase: 'idle', seed: (nextId * 7919) % 1000 };
+  // seq: the world's spawn counter. o.seed drives gameplay (storm / sleigh / reindeer / satellite / heli drift),
+  // so it must come from the run, not the page-global id, for a fixed world.seed to replay the same run
+  function make(type, x, y, extra, seq) {
+    var o = { id: nextId++, type: type, x: x, y: y, r: 50, w: 0, h: 0, t: 0, used: false, cd: 0, vx: 0, vy: 0, phase: 'idle', seed: (seq * 7919) % 1000 };
     if (extra) for (var k in extra) o[k] = extra[k];
     return o;
   }
@@ -130,7 +133,8 @@
   };
   O.spawn = function (w, type, x, y, opts) {
     var d = DEFAULTS[type] || {};
-    var o = make(type, x, 0, d);
+    w.objSeq = (w.objSeq || 0) + 1;
+    var o = make(type, x, 0, d, w.objSeq);
     o.y = y != null ? y : (d.y != null ? d.y : 0);
     if (opts) for (var k in opts) o[k] = opts[k];
     if (type === 'reindeer' && o.variant === 'flying' && (y == null || y < 200)) o.y = 900;
@@ -163,6 +167,14 @@
   Cell.prototype.freeGround = function (x, half) {
     var g = this.ground;
     for (var j = 0; j < g.length; j++) if (Math.abs(g[j][0] - x) < g[j][1] + half + 140) return false;
+    // ground pieces from neighbouring cells reach across the cell edge (a gauntlet's outer hole up to x1 + 240,
+    // edge-to-edge trampolines): check the holes / trampolines already in the world too, or a trampoline can
+    // sit on a hole (groundContact then returns whichever comes first: SPLAT on a visible trampoline)
+    var list = this.w.objects || [];
+    for (var k = 0; k < list.length; k++) {
+      var o = list[k];
+      if ((o.type === 'hole' || o.type === 'trampoline') && Math.abs(o.x - x) < o.w / 2 + half + 140) return false;
+    }
     g.push([x, half]); return true;
   };
   Cell.prototype.overlaps = function (x, y, rad) {
@@ -561,7 +573,7 @@
     var dog = w.dog.stats, x = p.x, y = p.y, vx = Math.max(300, p.vx), vy = p.vy, out = [], k = 0, dt = 1 / 30;
     for (var it = 0; it < 240 && k < xs.length; it++) {
       var air = 1 - 0.7 * U.smoothstep(CFG.SPACE_Y * 0.7, CFG.SPACE_Y, y);
-      var g = CFG.GRAVITY * DL.Game.gravityScale(y) * (p.wings > 0 ? 0.38 : 1) * dog.weight;
+      var g = CFG.GRAVITY * DL.Game.gravityScale(y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
       var sp = Math.hypot(vx, vy), drag = (CFG.AIR_DRAG_LIN + CFG.AIR_DRAG_QUAD * sp) * dog.drag * air;
       vy -= g * dt; vx -= vx * drag * dt;
       if (vy > 0) vy -= vy * drag * dt; else vy += vy * vy * CFG.VERT_DRAG_QUAD * air * dt;
@@ -666,7 +678,7 @@
     var t = (x - p.x) / Math.max(300, p.vx);
     if (t < -0.1 || t > T.sat.warnT) return false;
     t = Math.max(0, t);
-    var g = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * DL.Game.world.dog.stats.weight;
+    var g = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * DL.Game.world.dog.stats.weight;
     return Math.abs(p.y + p.vy * t - 0.5 * g * t * t - y) < pad;
   }
   function satHit(w, p, o, kind) {
@@ -701,18 +713,22 @@
     var dx = p.x - o.x, dy = p.y - o.y, c = Math.cos(o.ang), s = Math.sin(o.ang);
     var lx = dx * c + dy * s, ly = -dx * s + dy * c;
     var e = Math.sqrt((lx / SA.hitA) * (lx / SA.hitA) + (ly / SA.hitB) * (ly / SA.hitB));
-    if (e < 1 && satCanHit(w, p, flying)) {
-      o.phase = 'knocked'; o.t = 0; o.hit = true; o.warn = 0;
-      o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * rnd(250, 450); o.spin = (lx > 0 ? -1 : 1) * rnd(4, 7);
-      satHit(w, p, o, 'satellite');
-      return false;
+    if (e < 1) {
+      if (satCanHit(w, p, flying)) {
+        o.phase = 'knocked'; o.t = 0; o.hit = true; o.warn = 0;
+        o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * rnd(250, 450); o.spin = (lx > 0 ? -1 : 1) * rnd(4, 7);
+        satHit(w, p, o, 'satellite');
+        return false;
+      }
+      // flew straight through it while immune (towed, launched, hit grace): not a CLOSE CALL
+      o.through = true;
     }
     // distance outside the hitbox, roughly in world units across the thin side
     var gap = (e - 1) * SA.hitB * 1.6;
     o.gap = Math.min(o.gap == null ? 1e9 : o.gap, gap);
     if (!o.passed && dx > SA.hitA + 60) {
       o.passed = true;
-      if (!o.hit && o.gap < SA.nearPad) satNear(w, p, o, 'satellite');
+      if (!o.hit && !o.through && o.gap < SA.nearPad) satNear(w, p, o, 'satellite');
     }
     return false;
   }
@@ -751,7 +767,8 @@
     if (flying && !p.crashed && !p.tow) {
       if (p.onGround) { hwX0 = p.x - 40; hwX1 = p.x + p.vx * T.holeWarn.slideT; hwLand = null; }
       else if (p.y < T.holeWarn.alt && (p.vy < 0 || p.stomping || p.meteor)) {
-        var gW = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * dog.weight;
+        // same gravity as game.js stepFlight, ice block (x1.3) included, or a frozen dog lands short of the warned hole
+        var gW = CFG.GRAVITY * DL.Game.gravityScale(p.y) * (p.wings > 0 ? 0.38 : 1) * (p.frozen > 0 ? 1.3 : 1) * dog.weight;
         var tl = (p.vy + Math.sqrt(Math.max(0, p.vy * p.vy + 2 * gW * Math.max(0, p.y)))) / Math.max(1, gW);
         hwLand = p.x + p.vx * tl; hwX0 = p.x - 40; hwX1 = hwLand + 260;
       }
@@ -797,7 +814,9 @@
             // (carried along at the dog's own velocity, so it closes in instead of trailing ~180 u behind forever)
             if (ld2 < lr * lr) { var lk = Math.min(1, dt * 6); o.x += (p.x - o.x) * lk + p.vx * dt; o.y += (p.y - o.y) * lk + p.vy * dt; }
           }
-          if (!o.used && flying && !p.meteor && touch(p, o, 55)) {
+          // not while towed: stepFlight skips p.boost during a tow, so the rocket was used up, drawn and heard
+          // firing for the whole tow, and only pushed after release
+          if (!o.used && flying && !p.meteor && !p.tow && touch(p, o, 55)) {
             o.used = true;
             if (o.lane && w.lanes) w.lanes.hit++;
             var R = T.rocket;
@@ -2681,8 +2700,9 @@
     },
     lane: function (ctx, v, o, w) {
       // boost lane: a glowing golden ribbon through the gifts, chevrons flowing toward the prize
-      var pts = o.pts, n = pts.length, fade = 1 - (o.done || 0);
-      if (!pts || fade <= 0) return;
+      var pts = o.pts, fade = 1 - (o.done || 0);
+      if (!pts || !pts.length || fade <= 0) return;
+      var n = pts.length;
       var z = v.z, px = w.player.x, k;
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       function path(from) {
