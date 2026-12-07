@@ -1542,7 +1542,7 @@
         ctx.lineWidth = 2 * S; ctx.strokeStyle = '#ff922b'; ctx.stroke();
       }
     }
-    if (p.heat > 0.05 && !p.meteor && !(p.frozen > 0)) { // frozen: MASH only, no mixed hot/cold prompt
+    if (p.heat > 0.05 && !p.meteor && !(p.frozen > 0) && !p.blackout) { // frozen: MASH only; asleep: can't flap
       var hy = next(56 * S), shake = p.heat * 3 * Math.sin(t * 50);
       icon(ctx, 'flame', px - 118 * S + shake, hy, 26 * S);
       text(ctx, 'OVERHEATING \u2014 FLAP!', px + shake, hy, 22 * S, '#ff922b', 'center', 900);

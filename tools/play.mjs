@@ -1010,21 +1010,36 @@ const SCENARIOS = {
       D.fastForward(C.OXYGEN_TIME + 2, () => {
         shv = Math.max(shv, DL.Dogs.helmet().shiver);
         if (p.blackout) { if (tOut == null) tOut = G.world.runTime - t0; return true; }
-        p.y = Math.max(p.y, C.SPACE_Y + 2000); p.vy = Math.max(p.vy, 0); p.fallT = 0; return false;
+        p.y = Math.max(p.y, C.SPACE_Y + 2000); p.vy = Math.max(p.vy, 0); p.fallT = 0; return false; // pinned up here: no heat (the free fall below checks heat)
       });
-      let flaps = 0; DL.events.on('flap', () => flaps++);
+      let flaps = 0, warns = 0, maxHeat = 0; DL.events.on('flap', () => flaps++); DL.events.on('meteorWarn', () => warns++);
       D.setPlayer({ flapCd: 0, stamina: 100 }); DL.Input.press('action'); G.step(C.STEP);
       const flapsOut = flaps;
-      D.fastForward(20, () => !p.blackout || G.state !== 'flight');
+      // the asleep dog drops ~10 s from orbit height back to the helmet line: no heat, no TOO HOT! FLAP! meanwhile
+      D.teleport({ y: C.ORBIT_Y + 1500, vy: 0 });
+      D.fastForward(30, () => { maxHeat = Math.max(maxHeat, p.heat); return !p.blackout || G.state !== 'flight'; });
       const wakeY = p.y;
       D.setPlayer({ flapCd: 0, stamina: 100 }); DL.Input.press('action'); G.step(C.STEP);
-      return { ev, shv, tOut, otime: C.OXYGEN_TIME, flapsOut, flapsAfter: flaps - flapsOut, wakeY: Math.round(wakeY), state: G.state };
+      const flapsAfter = flaps - flapsOut;
+      // a fireball put out high in space with an empty tank: a small air top-up, no instant second blackout
+      D.teleport({ x: 90000, y: C.ORBIT_Y, vx: 1400, vy: -1800 });
+      D.setPlayer({ oxygen: 0, helmet: true, blackout: false, meteor: true, meteorFlaps: C.METEOR_FLAPS - 1, flapCd: 0, stamina: 100, fromOrbit: true });
+      const nOut = ev.length;
+      DL.Input.press('action'); G.step(C.STEP);
+      const afterOut = { meteor: p.meteor, blackout: p.blackout, oxygen: +p.oxygen.toFixed(3) };
+      D.fastForward(C.OXYGEN_RESCUE * C.OXYGEN_TIME - 0.5);
+      const stillAwake = !p.blackout;
+      return { ev, shv, tOut, otime: C.OXYGEN_TIME, flapsOut, flapsAfter, wakeY: Math.round(wakeY), state: G.state,
+               warns, maxHeat: +maxHeat.toFixed(3), afterOut, stillAwake, evOut: ev.slice(nOut) };
     });
     console.log('   oxygen:', JSON.stringify(r));
     check(r.shv === 0, 'no space shivering');
     check(r.tOut != null && Math.abs(r.tOut - r.otime) < 0.5 && r.ev[0] === 'low' && r.ev[1] === 'out', 'air runs out after OXYGEN_TIME in space, LOW warning first (' + r.tOut + ')');
     check(r.flapsOut === 0, 'no flapping while blacked out');
+    check(r.warns === 0 && r.maxHeat === 0, 'no heat / TOO HOT! FLAP! while blacked out (warns ' + r.warns + ', heat ' + r.maxHeat + ')');
     check(r.ev[2] === 'wake' && r.flapsAfter === 1 && r.state === 'flight', 'wakes up back in breathable air and can flap again');
+    check(!r.afterOut.meteor && !r.afterOut.blackout && r.afterOut.oxygen >= 0.24 && r.stillAwake && !r.evOut.includes('out'),
+      'putting a meteor out in space tops the tank up (no instant re-blackout) ' + JSON.stringify(r.afterOut) + ' ' + r.evOut);
     await snap(page, 'oxygen');
   },
 

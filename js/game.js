@@ -352,6 +352,7 @@
     var need = CFG.METEOR_FLAPS;
     if (p.meteorFlaps >= need) {
       p.meteor = false; p.meteorFlaps = 0; p.fallT = 0; p.heat = 0; w.flags.meteorWarned = false;
+      rescueAir(p); // still up in the helmet band with an empty tank: don't black out again in the same step
       p.vy = CFG.FLAP_VY * dog.flap;
       E.emit('flap', { x: p.x, y: p.y, stamina: p.stamina, wings: false });
       E.emit('meteorOut', { x: p.x, y: p.y });
@@ -551,7 +552,8 @@
     // angel push or bear kick) and it's a fireball.
     if (p.y >= CFG.SPACE_Y) p.fromOrbit = true;
     else if (p.y <= 1 && !p.meteor) p.fromOrbit = false;
-    if (!p.meteor && !p.tow && !p.boost && !p.spirit && !p.launch && p.fromOrbit && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
+    // a blacked-out dog can't flap, so it can't build up heat either (it would be told to flap and couldn't)
+    if (!p.meteor && !p.blackout && !p.tow && !p.boost && !p.spirit && !p.launch && p.fromOrbit && p.vy < CFG.METEOR_FALL_VY && p.y > 300) p.fallT += dt;
     else if (!p.meteor) p.fallT = Math.max(0, p.fallT - dt * 3);
     p.heat = p.meteor ? 1 : U.clamp((p.fallT - CFG.METEOR_WARN_TIME) / (CFG.METEOR_TIME - CFG.METEOR_WARN_TIME), 0, 1);
     if (!p.meteor && p.fallT > CFG.METEOR_WARN_TIME && !w.flags.meteorWarned) {
@@ -561,7 +563,7 @@
     if (p.fallT < 0.2) w.flags.meteorWarned = false;
     if (!p.meteor && p.fallT > CFG.METEOR_TIME && p.y > CFG.METEOR_MIN_ALT) {
       p.meteor = true; p.meteorFlaps = 0; p.frozen = 0; p.cold = 0; p.wings = 0; p.wingsN = 0;
-      if (p.blackout) { p.blackout = false; E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); } // the heat wakes it up
+      if (p.blackout) { p.blackout = false; rescueAir(p); E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); } // the heat wakes it up
       E.emit('meteor', { x: p.x, y: p.y, vx: p.vx, vy: p.vy });
     }
 
@@ -660,6 +662,8 @@
 
   /** Helmet air tank: drains while the helmet is on (space), refills once it's off. Empty = blackout:
    *  the dog can't flap and just drops until it's back in breathable air (or a meteor wakes it). */
+  /** Top the tank up to CFG.OXYGEN_RESCUE (while the helmet is on) when a meteor wakes the dog or is put out. */
+  function rescueAir(p) { if (p.helmet) p.oxygen = Math.max(p.oxygen, CFG.OXYGEN_RESCUE || 0); }
   function stepOxygen(w, p, dt) {
     if (!p.helmet && p.y >= CFG.SPACE_Y) p.helmet = true;
     else if (p.helmet && p.y < CFG.SPACE_Y * 0.84) p.helmet = false;

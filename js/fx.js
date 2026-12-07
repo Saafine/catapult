@@ -1843,7 +1843,7 @@
   });
   E.on('boostEnd', function (e) { var p = P(); if (p) FX.burst('puff', p.x - 50, p.y, { n: 6, speed: 180, color: '#d9dde6', vx: p.vx * 0.3 }); });
   E.on('meteorWarn', function (e) {
-    var pm = P(); if (pm && pm.frozen > 0) return; // frozen: no mixed hot/cold signals
+    var pm = P(); if (pm && (pm.frozen > 0 || pm.blackout)) return; // frozen: no mixed hot/cold signals; asleep: can't flap
     FX.popup('TOO HOT! FLAP!', e.x, e.y + 110, { color: '#ffa94d', size: 32, dur: 1.5 });
     FX.flash('#ff8a3c', 0.15);
   });

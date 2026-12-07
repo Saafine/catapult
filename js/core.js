@@ -96,6 +96,7 @@
     OXYGEN_TIME: 16,             // s of air in a full tank
     OXYGEN_REFILL: 0.5,          // tank fraction refilled per s once the helmet is off
     OXYGEN_LOW: 0.3,             // warning below this fraction
+    OXYGEN_RESCUE: 0.25,         // tank share topped up when a meteor wakes the dog / is put out (no instant re-blackout)
 
     // results timing
     END_DELAY: 1.7,              // real seconds between run end and results card
