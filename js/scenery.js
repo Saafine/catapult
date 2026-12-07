@@ -102,6 +102,52 @@
   }
   function haze(a) { return rgb(SKY.hor, a); }
 
+  /* ---- colour script by DISTANCE (km), on top of the altitude palette: each stretch of the trip has its own
+   * light. City: crisp cyan. Ranch: warm gold with tan shadows. Foothill forest: teal-green shadows. Rockies:
+   * alpenglow pink-orange with a lower, warmer sun in the west. The ground-level sky colours (top/mid/hor) are
+   * applied as a delta to the altitude palette that fades out on the way to space; glow = sun glow colour,
+   * drop = how much lower the sun sits (share of screen height), hill/hsh = foothill colour + shadow,
+   * snow = ground snow shadow, peak = extra snow tint on the far range (alpenglow). */
+  var DPAL = [
+    { km: 0, top: [50, 118, 198], mid: [126, 190, 234], hor: [224, 238, 246], glow: [255, 246, 226], sun: [255, 248, 228], drop: 0,
+      hill: [226, 236, 248], hsh: [168, 198, 230], snow: [198, 216, 236], peak: [214, 232, 250], pa: 0.1 },
+    { km: 17, top: [50, 118, 198], mid: [126, 190, 234], hor: [224, 238, 246], glow: [255, 246, 226], sun: [255, 248, 228], drop: 0,
+      hill: [226, 236, 248], hsh: [168, 198, 230], snow: [198, 216, 236], peak: [214, 232, 250], pa: 0.1 },
+    { km: 30, top: [66, 116, 186], mid: [158, 186, 216], hor: [255, 222, 176], glow: [255, 210, 146], sun: [255, 236, 196], drop: 0.03,
+      hill: [242, 238, 232], hsh: [208, 198, 184], snow: [212, 210, 210], peak: [255, 222, 176], pa: 0.18 },
+    { km: 56, top: [66, 116, 186], mid: [158, 186, 216], hor: [255, 222, 176], glow: [255, 210, 146], sun: [255, 236, 196], drop: 0.03,
+      hill: [242, 238, 232], hsh: [208, 198, 184], snow: [212, 210, 210], peak: [255, 222, 176], pa: 0.18 },
+    { km: 66, top: [46, 104, 168], mid: [116, 174, 198], hor: [216, 234, 216], glow: [238, 240, 204], sun: [250, 250, 232], drop: 0.02,
+      hill: [224, 236, 238], hsh: [150, 190, 188], snow: [186, 210, 212], peak: [208, 236, 226], pa: 0.12 },
+    { km: 80, top: [46, 104, 168], mid: [116, 174, 198], hor: [216, 234, 216], glow: [238, 240, 204], sun: [250, 250, 232], drop: 0.02,
+      hill: [224, 236, 238], hsh: [150, 190, 188], snow: [186, 210, 212], peak: [208, 236, 226], pa: 0.12 },
+    { km: 96, top: [60, 90, 166], mid: [178, 166, 214], hor: [255, 184, 160], glow: [255, 168, 128], sun: [255, 214, 170], drop: 0.11,
+      hill: [240, 232, 238], hsh: [186, 174, 208], snow: [206, 200, 224], peak: [255, 178, 160], pa: 0.34 },
+    { km: 1e9, top: [60, 90, 166], mid: [178, 166, 214], hor: [255, 184, 160], glow: [255, 168, 128], sun: [255, 214, 170], drop: 0.11,
+      hill: [240, 232, 238], hsh: [186, 174, 208], snow: [206, 200, 224], peak: [255, 178, 160], pa: 0.34 }
+  ];
+  var DKEYS = ['top', 'mid', 'hor', 'glow', 'sun', 'hill', 'hsh', 'snow', 'peak'];
+  // the distance palette at km (cached per 0.25 km step: it only changes across the transition zones)
+  var dCache = { q: null, d: null };
+  function distPal(km) {
+    var q = Math.round(Math.max(0, km) * 4) / 4;
+    if (dCache.q === q) return dCache.d;
+    var i = 0;
+    while (i < DPAL.length - 2 && q >= DPAL[i + 1].km) i++;
+    var a = DPAL[i], b = DPAL[i + 1], t = ss(a.km, b.km, q), d = { km: q };
+    for (var k = 0; k < DKEYS.length; k++) d[DKEYS[k]] = mixc(a[DKEYS[k]], b[DKEYS[k]], t);
+    d.drop = lerp(a.drop, b.drop, t); d.pa = lerp(a.pa, b.pa, t);
+    d.snowStr = rgb(d.snow);
+    dCache.q = q; dCache.d = d;
+    return d;
+  }
+  Sc._distPal = distPal;   // (QA)
+  var DP = distPal(0);     // the distance palette of the frame being drawn (set in drawSky)
+  // apply a ground-level colour delta (distance palette minus the base palette) faded by altitude weight wa
+  function shiftc(c, base, d, wa) {
+    return [clamp(c[0] + (d[0] - base[0]) * wa, 0, 255), clamp(c[1] + (d[1] - base[1]) * wa, 0, 255), clamp(c[2] + (d[2] - base[2]) * wa, 0, 255)];
+  }
+
   /* ---- fast fills (see PERF.md). In Chrome's software canvas a full-screen gradient costs ~1 ms
    * and a scaled image ~1.3 ms, but a 1-pixel-wide column stretched sideways costs ~0.05 ms and
    * an image copied 1:1 ~0.08 ms. So: vertical gradients become a stretched column, and big glows
@@ -177,6 +223,10 @@
   Sc.drawSky = function (ctx, v) {
     if (!ready) Sc.init();
     var alt = Math.max(0, v.y), sp = Sc.spaceFactor(alt), pal = skyAt(alt);
+    // colour script by distance: shift the ground-level sky toward this stretch's palette (fades out with altitude)
+    DP = distPal(U.toKm(v.x));
+    var wa = 1 - ss(0, CFG.SPACE_Y * 0.72, alt), P0 = PAL[0];
+    if (wa > 0.001) pal = [0, shiftc(pal[1], P0[1], DP.top, wa), shiftc(pal[2], P0[2], DP.mid, wa), shiftc(pal[3], P0[3], DP.hor, wa)];
     SKY.top = pal[1]; SKY.mid = pal[2]; SKY.hor = pal[3]; SKY.sp = sp;
     unrotated(ctx, v, function () {
       vgrad(ctx, v, 0, v.h, 0, v.h, [0, rgb(pal[1]), 0.5, rgb(pal[2]), 0.82, rgb(pal[3]), 1, rgb(pal[3])]);
@@ -205,25 +255,32 @@
     if (sp > 0.25) drawEarth(ctx, v, sp, alt);
   };
 
+  var SUN_DROP_MAX = 0.12;   // the lowest the distance palette puts the sun (share of screen height)
   function sunPos(v, alt) {
     var k = Math.min(v.w, v.h) / 720;
-    return { k: k, x: v.w * 0.8, y: v.h * (0.3 - 0.08 * ss(0, CFG.SPACE_Y, alt)) };
+    return { k: k, x: v.w * 0.8, y: v.h * (0.3 - 0.08 * ss(0, CFG.SPACE_Y, alt) + Math.min(SUN_DROP_MAX, DP.drop) * (1 - ss(0, CFG.SPACE_Y * 0.8, alt))) };
   }
-  // the glow image is drawn for the lowest sun position with spare height below; the sun only rises
-  // (by up to 0.08 h) with altitude, so shifting the image up keeps the screen covered
+  // the glow image is drawn for the lowest sun position (0.3 h + SUN_DROP_MAX) with spare height below; the sun
+  // only rises from there (by up to 0.08 h with altitude, + the distance drop), so shifting the image up keeps
+  // the screen covered
   function drawSunGlow(ctx, v, sp, alt) {
-    // sp is quantized (25 steps): the glow is soft, and rebuilding it costs ~1 ms (+ a texture upload on GPU)
-    var P = sunPos(v, alt), m = v.h * 0.1, sy0 = v.h * 0.3;
+    // sp is quantized (25 steps) and the distance tint to 8-step colours: the glow is soft, and rebuilding it
+    // costs ~1 ms (+ a texture upload on GPU), so it only rebuilds while crossing a colour-script transition
+    var P = sunPos(v, alt), sy0 = v.h * (0.3 + SUN_DROP_MAX), m = v.h * (0.1 + SUN_DROP_MAX);
     sp = Math.round(sp * 25) / 25;
-    var c = cachedImage('sunGlow', v, m, sp, function (x, w, h) {
+    var gc = DP.glow, q = function (n) { return Math.round(n / 8) * 8; };
+    var gr = q(gc[0]), gg = q(gc[1]), gb = q(gc[2]);
+    var c = cachedImage('sunGlow', v, m, sp + '|' + gr + ',' + gg + ',' + gb, function (x, w, h) {
       var sx = w * 0.8, sy = sy0;
       var R = Math.max(w, v.h) * lerp(0.55, 0.3, sp);
       var g = x.createRadialGradient(sx, sy, 0, sx, sy, R);
       if (sp < 0.6) {
+        // core stays near-white, the halo takes this stretch's light (cyan-white city, gold ranch, alpenglow)
+        var mid = [Math.min(255, gr), Math.min(255, gg + 12), Math.min(255, gb + 14)], out = [gr, Math.max(0, gg - 14), Math.max(0, gb - 8)];
         g.addColorStop(0, 'rgba(255,246,220,' + (0.75 - sp * 0.4) + ')');
-        g.addColorStop(0.08, 'rgba(255,222,160,' + (0.45 - sp * 0.2) + ')');
-        g.addColorStop(0.35, 'rgba(255,196,140,' + (0.16 * (1 - sp)) + ')');
-        g.addColorStop(1, 'rgba(255,190,140,0)');
+        g.addColorStop(0.08, 'rgba(' + mid.join(',') + ',' + (0.45 - sp * 0.2) + ')');
+        g.addColorStop(0.35, 'rgba(' + out.join(',') + ',' + (0.16 * (1 - sp)) + ')');
+        g.addColorStop(1, 'rgba(' + out.join(',') + ',0)');
       } else {
         g.addColorStop(0, 'rgba(255,255,255,0.9)');
         g.addColorStop(0.05, 'rgba(255,250,235,0.35)');
@@ -236,7 +293,7 @@
   }
   function drawSun(ctx, v, sp, alt) {
     var P = sunPos(v, alt), k = P.k, sx = P.x, sy = P.y;
-    ctx.fillStyle = sp < 0.6 ? '#fff6dc' : '#ffffff';
+    ctx.fillStyle = sp < 0.6 ? rgb(DP.sun) : '#ffffff';
     ctx.beginPath(); ctx.arc(sx, sy, 20 * k * lerp(1, 0.7, sp), 0, TAU); ctx.fill();
     if (sp > 0.45) {
       // starburst in vacuum
@@ -610,7 +667,10 @@
       list.push(p);
     }
     list.sort(function (a, b) { return b.h - a.h; });
-    var lit = rgb(mixc(M.lit, tint.c, tint.a)), shd = rgb(mixc(M.shd, tint.c, tint.a)), sn = rgb(mixc(M.sn, tint.c, tint.a * 0.6)), sns = rgb(mixc(M.sns, tint.c, tint.a * 0.6));
+    var lit = rgb(mixc(M.lit, tint.c, tint.a)), shd = rgb(mixc(M.shd, tint.c, tint.a)), sn = mixc(M.sn, tint.c, tint.a * 0.6), sns = mixc(M.sns, tint.c, tint.a * 0.6);
+    // colour script: the snow catches this stretch's light (alpenglow in the Rockies), the sunlit side most
+    if (tint.pk) { sn = mixc(sn, tint.pk, tint.pa); sns = mixc(sns, tint.pk, tint.pa * 0.45); }
+    sn = rgb(sn); sns = rgb(sns);
     var crease = rgb(mixc(M.shd, tint.c, tint.a), 0.5);
     for (var j = 0; j < list.length; j++) {
       p = list[j];
@@ -1151,13 +1211,14 @@
       // --- main Rockies range: grows as we approach
       var prox = ss(0, 130, km);
       var Lf = scaleLayer(layer(v, 0.016, 0.05, 0.5, 40), v, 1 + 1.0 * prox);
-      drawRange(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze });
+      var gA = 1 - hiHaze * 0.6;   // distance light on the peaks, washed out by altitude haze
+      drawRange(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze, pk: DP.peak, pa: DP.pa * gA });
       plain(ctx, v, Lf, 0.3);
       hazeBand(ctx, v, Lf, MT.far.hmax * 1.2, 0.06, lerp(0.55, 0.35, prox), 0.2);
       // --- front ranges: small near Calgary, towering by Canmore/Banff
       var gm = 0.5 + 2.0 * ss(4, 118, km);
       var Lm = scaleLayer(layer(v, MID_PX, 0.09, 0.56, 10), v, gm);
-      drawRange(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox) });
+      drawRange(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox), pk: DP.peak, pa: DP.pa * 0.45 * gA });
       plain(ctx, v, Lm, 0.2);
       drawTreeline(ctx, v, Lm, 70, rgb(mixc([34, 60, 54], SKY.hor, lerp(0.45, 0.15, prox))), 3);
       hazeBand(ctx, v, Lm, MT.mid.hmax * 1.2, 0.02, lerp(0.42, 0.18, prox) + hiHaze * 0.2, 0.12 + hiHaze * 0.2);
@@ -1202,7 +1263,10 @@
         path.lineTo(sx, hy);
       }
       path.lineTo(v.w, v.h + 2); path.closePath();
-      fillPathVGrad(ctx, v, path, topY - 1, v.h + 2, L.Y(D.amp), L.base + 40 * L.sc, [0, rgb(D.col), 1, rgb(D.sh)]);
+      // colour script: the hill light and shadow follow the stretch (crisp blue city, tan ranch, teal forest,
+      // lavender alpenglow shadows in the Rockies); the near hill gets a bit less of it than the far one
+      var hk = d ? 0.75 : 1;
+      fillPathVGrad(ctx, v, path, topY - 1, v.h + 2, L.Y(D.amp), L.base + 40 * L.sc, [0, rgb(mixc(D.col, DP.hill, hk)), 1, rgb(mixc(D.sh, DP.hsh, hk))]);
       // trees / houses along the hills
       var slot = d ? 70 : 55, i0 = Math.floor(L.lx0 / slot) - 2, i1 = Math.ceil(L.lx1 / slot) + 2;
       var skm = function (lx) { return lx / D.px / KM; };
@@ -1321,7 +1385,7 @@
     if (gy - GROUND_REACH * z > v.h) return;
     // snow field
     var g = ctx.createLinearGradient(0, gy, 0, Math.max(gy + 1, v.h));
-    g.addColorStop(0, '#fbfdff'); g.addColorStop(0.18, '#e4eef8'); g.addColorStop(1, '#c6d6ea');
+    g.addColorStop(0, '#fbfdff'); g.addColorStop(0.18, '#e4eef8'); g.addColorStop(1, DP.snowStr);   // snow shadow: colour script
     ctx.fillStyle = g; ctx.fillRect(0, gy, v.w, v.h - gy + 2);
     // soft contact shadow under the horizon line
     var sg = ctx.createLinearGradient(0, gy, 0, gy + 14 * z);
