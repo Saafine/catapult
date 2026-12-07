@@ -1174,6 +1174,11 @@ const SCENARIOS = {
     const res2 = await page.evaluate(() => DL.debug.simulate(15, { seed: 991, policy: 'none' }));
     const km2 = res2.map((r) => r.km).sort((a, b) => a - b), t2 = res2.map((r) => r.time).sort((a, b) => a - b);
     console.log('   no-input x15: km min/med/max', km2[0], med(km2), km2[km2.length - 1], '| time med', med(t2));
+    const capped = res.concat(res2).filter((r) => r.ending === 'cap');
+    check(!capped.length, 'no autopilot run hits the simulate time cap (' + capped.map((r) => r.seed + ':' + r.km + 'km').join(' ') + ')');
+    // the cap itself (maxTime counts from startRun, gauge + ramp included): a run cut short reports ending 'cap' with the distance it had reached (not undefined / 0 km)
+    const cut = await page.evaluate(() => DL.debug.simulate(1, { seed: 77, maxTime: 6 })[0]);
+    check(cut.ending === 'cap' && cut.km > 1 && cut.time > 4 && cut.time <= 6, 'simulate maxTime cut-off reports ending cap + real km ' + JSON.stringify(cut));
     if (flag('verbose', false)) console.table(res);
   },
 

@@ -19,6 +19,8 @@
  *   forceEnd(kind)               'landed' | 'splat' | 'kaboom'
  *   finishNow()                  skip the end-of-run delay -> results
  *   simulate(n, opts)            run n full autopilot runs headlessly, returns stats
+ *                                (opts.maxTime game s per run, default 3600: a run still going is
+ *                                cut off and reported as ending 'cap' with its real distance)
  *   clearStorage()
  *   eventLog                     [{name, t}] of emitted events (cap 3000)
  * ===================================================================== */
@@ -186,18 +188,21 @@
   };
 
   /* ------------------------------------------------------------ simulate */
-  // Headless balance testing: n autopilot runs (or o.policy: 'none' for no input).
+  // Headless balance testing: n autopilot runs (or o.policy: 'none' for no input). There is no run time limit in
+  // the game, so each run is cut off after o.maxTime game seconds (default 3600): such a run reports ending 'cap'
+  // with the distance it had reached (QA tools fail on it rather than count it as a 0 km run).
+  D.SIM_MAX_TIME = 3600;
   D.simulate = function (n, o) {
     o = o || {};
-    var out = [], prevAuto = auto;
+    var out = [], prevAuto = auto, maxSteps = Math.round((o.maxTime || D.SIM_MAX_TIME) / CFG.STEP);
     for (var i = 0; i < n; i++) {
       var seed = (o.seed || 1000) + i * 7919;
       D.startRun({ dog: o.dog || DL.Dogs.list[i % DL.Dogs.list.length].id, seed: seed, power: o.power != null ? o.power : 0.86, jumpQuality: o.jumpQuality || 'perfect' });
       auto = o.policy !== 'none';
       var steps = 0;
-      while ((G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight') && steps < 120 * 300) { G.step(CFG.STEP); steps++; }
-      var w = G.world, r = w.result || {};
-      out.push({ seed: seed, dog: w.dogId, ending: r.ending, km: +U.toKm(r.dist || 0).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed, satHits: w.stats.satHits || 0 });
+      while ((G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight') && steps < maxSteps) { G.step(CFG.STEP); steps++; }
+      var w = G.world, r = w.result, dist = r ? r.dist : Math.max(0, w.player.x);
+      out.push({ seed: seed, dog: w.dogId, ending: r ? r.ending : 'cap', km: +U.toKm(dist).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed, satHits: w.stats.satHits || 0 });
     }
     auto = prevAuto;
     G.toTitle();

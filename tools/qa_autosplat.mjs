@@ -31,3 +31,6 @@ console.log(`autopilot x${N} seed ${SEED}: km p25/med/p75 ${q(.25)}/${q(.5)}/${q
 console.log('endings', Object.entries(ends).map(([k, v]) => `${k} ${v} (${Math.round(100 * v / N)}%)`).join(' | '));
 console.log('errors', errs);
 await browser.close();
+const capped = res0.filter((r) => r.ending === 'cap');
+if (capped.length) { console.log('CAPPED RUNS (hit the simulate time cap):', JSON.stringify(capped)); process.exit(1); }
+if (errs.length) process.exit(1);

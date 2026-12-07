@@ -25,3 +25,7 @@ for (const d in byDog) { const a = byDog[d].sort((x, y) => x - y); console.log(d
 console.log('presents med', q(res.map(r => r.presents).sort((a, b) => a - b), .5));
 console.log('errors', errs);
 await browser.close();
+// a run that never ended within DL.debug.SIM_MAX_TIME game s is a bug (stuck autopilot / endless flight)
+const capped = res.filter(r => r.ending === 'cap');
+if (capped.length) { console.log('CAPPED RUNS (hit the simulate time cap):', JSON.stringify(capped)); process.exit(1); }
+if (errs.length) process.exit(1);
