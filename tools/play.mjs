@@ -808,6 +808,115 @@ const SCENARIOS = {
     check(r === 'gauge', 'click outside the results card = fly again (' + r + ')');
   },
 
+  async settings(page) {
+    // UX 4: comfort & accessibility settings (title + pause), saved; reduce flashes & shake, UI size, larger text
+    await page.click('text=SETTINGS');
+    await sleep(400);
+    let r = await page.evaluate(() => ({ open: DL.UI.modalOpen(), rows: document.querySelectorAll('.settings .set-row').length, calm: DL.FX.calm() }));
+    check(r.open && r.rows === 5 && r.calm === false, 'settings card from the title: 5 rows, calm off by default ' + JSON.stringify(r));
+    await page.click('.set-row:nth-child(1) .segbtn:nth-child(2)'); // reduce flashes & shake ON
+    await page.click('.set-row:nth-child(3) .segbtn:nth-child(2)'); // larger text ON
+    await sleep(200);
+    await snap(page, 'settings');
+    r = await page.evaluate(() => {
+      DL.FX.reset && DL.FX.reset();
+      return { calm: DL.FX.calm(), cls: document.documentElement.className, saved: DL.Storage.getSettings().reduceMotion };
+    });
+    check(r.calm && /reduce-motion/.test(r.cls) && /big-text/.test(r.cls) && r.saved === true, 'reduce motion + larger text on and saved ' + JSON.stringify(r));
+    // keyboard: focus is on the last clicked row (larger text); up x1 to UI size, right x2 -> XL; ESC closes
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    await sleep(100);
+    r = await page.evaluate(() => DL.Storage.prefs().uiScale);
+    check(r === 1.3, 'arrow keys change UI size to XL (' + r + ')');
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    r = await page.evaluate(() => ({ open: DL.UI.modalOpen(), st: DL.Game.state, screen: DL.UI.current && DL.UI.current() }));
+    check(!r.open && r.st === 'title', 'ESC closes settings back to the title ' + JSON.stringify(r));
+    // in flight: a big HUD at XL, calm flashes / shake
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 30000, y: 800, vx: 900, vy: 0 }); });
+    await sleep(500);
+    r = await page.evaluate(() => { DL.FX.shake(1); DL.FX.flash('#fff', 0.8); const st = DL.FX.stats ? DL.FX.stats() : {}; return { st }; });
+    await snap(page, 'settings-xl-hud');
+    // pause -> SETTINGS -> ESC goes back to the pause menu, still paused
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    await page.click('text=SETTINGS');
+    await sleep(300);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    r = await page.evaluate(() => ({ paused: DL.Game.paused, open: DL.UI.modalOpen(), pause: !!document.querySelector('.screen.pause') }));
+    check(r.paused && !r.open && r.pause, 'pause -> settings -> ESC: back on the pause card, still paused ' + JSON.stringify(r));
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { DL.Storage.setPref('uiScale', 1); DL.Storage.setPref('bigText', false); DL.Storage.setPref('reduceMotion', false); });
+  },
+
+  async assist(page) {
+    // UX 4: jump timing assist (settings, player runs only): WIDER = early presses held + PERFECT band x1.6, AUTO = jumps by itself
+    const run = (o) => page.evaluate((o) => {
+      const G = DL.Game, CFG = DL.CFG;
+      DL.Storage.setPref('jumpAssist', o.mode);
+      DL.Storage.set('jumps', 99); // past first-jump forgiveness
+      DL.debug.startRun({ dog: 'maple', power: 0.86, player: o.player });
+      if (o.at != null) { DL.debug.fastForward(15, () => G.world.ramp.cue && G.world.ramp.ttl < o.at); DL.Input.press('action'); }
+      DL.debug.fastForward(15, () => G.state === 'flight');
+      const w = G.world;
+      return { q: w.stats.jumpQuality, auto: !!w.ramp.autoJump, doomed: !!w.player.doomed };
+    }, o);
+    let r = await run({ mode: 'auto', player: true });
+    check(r.q === 'good' && r.auto && !r.doomed, 'AUTO: no press -> the dog jumps by itself (GOOD) ' + JSON.stringify(r));
+    r = await run({ mode: 'auto', player: false });
+    check(r.q === 'missed' && r.doomed, 'AUTO is off in debug / autopilot runs ' + JSON.stringify(r));
+    r = await run({ mode: 'wide', player: true, at: 0.115 });
+    check(r.q === 'perfect', 'WIDER: a press at ttl 0.115 is PERFECT (band x1.6) ' + JSON.stringify(r));
+    r = await run({ mode: 'off', player: true, at: 0.115 });
+    check(r.q === 'good', 'OFF: the same press is GOOD ' + JSON.stringify(r));
+    r = await run({ mode: 'wide', player: true, at: 0.6 });
+    check(r.q === 'good' && !r.doomed, 'WIDER: an early press is held, not fatal ' + JSON.stringify(r));
+    await page.evaluate(() => { DL.Storage.setPref('jumpAssist', 'off'); DL.debug.skipTo('results', {}); });
+    await sleep(500);
+  },
+
+  async gamepad(page) {
+    // UX 4: Gamepad API: in menus A = action / d-pad moves, in a run any button flaps, Start pauses; off in settings
+    await page.evaluate(() => {
+      const pad = { index: 0, connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+      window.__pad = pad;
+      Object.defineProperty(navigator, 'getGamepads', { value: () => [pad], configurable: true });
+    });
+    const tap = async (i) => {
+      await page.evaluate((i) => { window.__pad.buttons[i].pressed = true; }, i); await sleep(80);
+      await page.evaluate((i) => { window.__pad.buttons[i].pressed = false; }, i); await sleep(80);
+    };
+    await tap(0); // A on the title: PLAY
+    await sleep(500);
+    let r = await page.evaluate(() => ({ st: DL.Game.state, mode: DL.UI.inputMode() }));
+    check(r.st === 'select' && r.mode === 'pad', 'pad A on the title -> dog select, hints switch to pad ' + JSON.stringify(r));
+    await tap(0); // launch
+    await sleep(300);
+    r = await page.evaluate(() => DL.Game.state);
+    check(r === 'gauge', 'pad A launches (' + r + ')');
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 30000, y: 800, vx: 900, vy: 0 }); });
+    await sleep(200);
+    const f0 = await page.evaluate(() => DL.Game.world.stats.flaps);
+    await tap(3); // Y flaps too
+    await sleep(100);
+    const f1 = await page.evaluate(() => DL.Game.world.stats.flaps);
+    check(f1 === f0 + 1, 'any pad button flaps in flight (' + f0 + ' -> ' + f1 + ')');
+    await tap(9); // Start = pause
+    await sleep(200);
+    r = await page.evaluate(() => DL.Game.paused);
+    check(r === true, 'Start pauses');
+    await snap(page, 'gamepad-pause');
+    await tap(9);
+    await sleep(200);
+    await page.evaluate(() => DL.Storage.setPref('gamepad', false));
+    await tap(3);
+    await sleep(100);
+    const f2 = await page.evaluate(() => DL.Game.world.stats.flaps);
+    check(!(await page.evaluate(() => DL.Game.paused)) && f2 === f1, 'gamepad OFF in settings: pad ignored (' + f1 + ' -> ' + f2 + ')');
+    await page.evaluate(() => DL.Storage.setPref('gamepad', true));
+  },
+
   async scoreboard(page) {
     await page.evaluate(() => {
       DL.debug.clearStorage();
@@ -1531,7 +1640,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

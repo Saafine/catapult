@@ -60,7 +60,7 @@
   /** 'mouse' | 'touch' | 'keys': which controls the on-screen hints show. */
   UI.inputMode = function () { return inputMode; };
   /** the main action word for banners etc.: CLICK / TAP / ANY KEY */
-  UI.actionWord = function () { return inputMode === 'touch' ? 'TAP' : inputMode === 'keys' ? 'ANY KEY' : 'CLICK'; };
+  UI.actionWord = function () { return inputMode === 'touch' ? 'TAP' : inputMode === 'keys' ? 'ANY KEY' : inputMode === 'pad' ? 'A' : 'CLICK'; };
 
   UI.fmtSpeed = function (u) { return Math.round(Math.max(0, u) * SPEED_K) + ' km/h'; };
   function fmtGap(u) { var m = U.toM(Math.max(0, u)); return m < 1000 ? Math.max(1, Math.round(m)) + ' m' : (m / 1000).toFixed(m < 100000 ? 1 : 0) + ' km'; }
@@ -96,6 +96,97 @@
   function menuMove(m, d) { if (!m || !m.items.length) return; m.idx = (m.idx + d + m.items.length) % m.items.length; paintMenu(m); sfx('tick'); }
   function menuActivate(m) { if (m && m.items[m.idx]) m.items[m.idx].click(); }
 
+  /* ------------------------------------------------------------ comfort & accessibility settings */
+  // DL.Storage.prefs(): reduceMotion (FX flashes / shake + CSS animations), uiScale (HUD layout scale + DOM zoom),
+  // bigText (HUD text >= MIN_TEXT px, larger DOM hints / labels), jumpAssist (game.js), gamepad (core.js Input).
+  var prefs = DL.Storage.prefs(), MIN_TEXT = 13;
+  function applyPrefs() {
+    prefs = DL.Storage.prefs();
+    var de = document.documentElement;
+    de.classList.toggle('reduce-motion', prefs.reduceMotion);
+    de.classList.toggle('big-text', prefs.bigText);
+    de.style.setProperty('--ui-scale', String(prefs.uiScale));
+    DL.Input.gamepad = prefs.gamepad;
+  }
+  E.on('settings', applyPrefs);
+  var SETTINGS = [
+    { k: 'reduceMotion', label: 'Reduce flashes &amp; shake', opts: [[false, 'OFF'], [true, 'ON']] },
+    { k: 'uiScale', label: 'UI size', opts: [[0.85, 'S'], [1, 'M'], [1.15, 'L'], [1.3, 'XL']] },
+    { k: 'bigText', label: 'Larger text', opts: [[false, 'OFF'], [true, 'ON']] },
+    { k: 'jumpAssist', label: 'Jump timing assist', opts: [['off', 'OFF'], ['wide', 'WIDER'], ['auto', 'AUTO']], note: { wide: 'early presses wait for the lip, bigger PERFECT zone', auto: 'the dog jumps by itself (a GOOD jump) if you don\u2019t' } },
+    { k: 'gamepad', label: 'Gamepad', opts: [[false, 'OFF'], [true, 'ON']], note: { 'true': 'any button flaps \u00b7 Start pauses' } }
+  ];
+  var settingsUI = null; // {from, idx, rows}
+  /** true while a modal card (settings) sits on top: the game ignores Esc / P pause toggles meanwhile */
+  UI.modalOpen = function () { return !!settingsUI; };
+  /** Open the comfort & accessibility settings card (from 'title' or 'pause'). */
+  UI.showSettings = function (from) {
+    settingsUI = { from: from || (G.paused ? 'pause' : 'title'), idx: 0 };
+    document.documentElement.classList.add('modal-open'); // hides the mute / pause chrome under the card
+    buildSettings();
+  };
+  function closeSettings() {
+    var from = settingsUI && settingsUI.from;
+    settingsUI = null;
+    document.documentElement.classList.remove('modal-open');
+    overlay.innerHTML = '';
+    if (from === 'pause' && G.paused) togglePauseOverlay(true, 3);
+    else if (current === 'title') UI.show('title');
+  }
+  function buildSettings() {
+    overlay.innerHTML = '';
+    var s = el('div', 'screen settings');
+    var card = el('div', 'card settings-card');
+    card.appendChild(el('div', 'snowcap'));
+    card.appendChild(el('h2', 'h', '<span class="flake">' + SVG.gear + '</span>Settings'));
+    var list = el('div', 'set-list'), rows = [];
+    SETTINGS.forEach(function (it, i) {
+      var row = el('div', 'set-row' + (i === settingsUI.idx ? ' focus' : ''));
+      var cur = prefs[it.k];
+      row.appendChild(el('div', 'set-label', it.label + (it.note && it.note[String(cur)] ? '<small>' + it.note[String(cur)] + '</small>' : '')));
+      var seg = el('div', 'seg');
+      it.opts.forEach(function (o) {
+        var b = btn(o[1], 'segbtn' + (o[0] === cur ? ' on' : ''), function () { settingsUI.idx = i; setPrefUI(it, o[0]); }, it.label.replace(/&amp;/g, '&') + ': ' + o[1]);
+        b.setAttribute('aria-pressed', o[0] === cur ? 'true' : 'false');
+        seg.appendChild(b);
+      });
+      row.appendChild(seg);
+      // pointermove, not pointerenter: a rebuilt card under a still mouse must not steal the keyboard focus
+      row.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' && settingsUI && settingsUI.idx !== i) { settingsUI.idx = i; paintSettings(); } });
+      list.appendChild(row); rows.push(row);
+    });
+    card.appendChild(list);
+    var done = btn('DONE', 'primary', function () { closeSettings(); }, 'Close settings');
+    var r = el('div', 'row'); r.appendChild(done); card.appendChild(r);
+    rows.push(done);
+    settingsUI.rows = rows;
+    card.appendChild(el('div', 'hint', inputMode === 'keys' ? '<span class="kbd">&uarr;</span> <span class="kbd">&darr;</span> choose &middot; <span class="kbd">&larr;</span> <span class="kbd">&rarr;</span> change &middot; <span class="kbd">ESC</span> done' : inputMode === 'pad' ? 'D-pad: choose &amp; change &middot; B: done' : 'Saved on this device'));
+    s.appendChild(card);
+    s.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    overlay.appendChild(s);
+    paintSettings();
+  }
+  function paintSettings() {
+    if (!settingsUI || !settingsUI.rows) return;
+    settingsUI.rows.forEach(function (r, i) { r.classList.toggle('focus', i === settingsUI.idx); });
+  }
+  function setPrefUI(it, val) { DL.Storage.setPref(it.k, val); buildSettings(); }
+  function settingsInput(b, up) {
+    var n = SETTINGS.length + 1, i = settingsUI.idx;
+    if (b === 'pause') { closeSettings(); return; }
+    if ((b === 'action' && up) || b === 'up') { settingsUI.idx = (i + n - 1) % n; paintSettings(); sfx('tick'); return; }
+    if (b === 'down') { settingsUI.idx = (i + 1) % n; paintSettings(); sfx('tick'); return; }
+    if (i === n - 1) { if (b === 'action' || b === 'confirm') { sfx('click'); closeSettings(); } return; }
+    var it = SETTINGS[i], k = 0;
+    it.opts.forEach(function (o, j) { if (o[0] === prefs[it.k]) k = j; });
+    if (b === 'left') k = Math.max(0, k - 1);
+    else if (b === 'right') k = Math.min(it.opts.length - 1, k + 1);
+    else if (b === 'action' || b === 'confirm') k = (k + 1) % it.opts.length;
+    else return;
+    sfx('tick');
+    setPrefUI(it, it.opts[k][0]);
+  }
+
   var SVG = {
     sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path d="M15.6 8.6a4.8 4.8 0 0 1 0 6.8M18.3 6a8.6 8.6 0 0 1 0 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>',
     muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path d="M16 9.2l5.4 5.6M21.4 9.2L16 14.8" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>',
@@ -109,6 +200,7 @@
     paw: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="5.2" ry="4.4" fill="currentColor"/><ellipse cx="5.4" cy="10.4" rx="2.2" ry="2.8" fill="currentColor"/><ellipse cx="9.4" cy="6.4" rx="2.2" ry="2.9" fill="currentColor"/><ellipse cx="14.6" cy="6.4" rx="2.2" ry="2.9" fill="currentColor"/><ellipse cx="18.6" cy="10.4" rx="2.2" ry="2.8" fill="currentColor"/></svg>',
     trophy: '<svg viewBox="0 0 24 24"><path d="M7 3h10v6a5 5 0 0 1-10 0z" fill="#ffd60a"/><path d="M7 5H3.5a3.5 3.5 0 0 0 3.8 4.4M17 5h3.5a3.5 3.5 0 0 1-3.8 4.4" stroke="#ffd60a" stroke-width="1.8" fill="none"/><rect x="10.8" y="13" width="2.4" height="4" fill="#e0b400"/><rect x="7.5" y="17" width="9" height="3.2" rx="1" fill="#e0b400"/></svg>',
     hardhat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16.5a8.5 8.5 0 0 1 17 0z" fill="#ffd60a"/><path d="M10 8.3h4v8.2h-4z" fill="#f0b400"/><rect x="1.6" y="15.6" width="20.8" height="3.4" rx="1.6" fill="#ffc300"/><path d="M6 16a6.5 6.5 0 0 1 3-5.6" stroke="#fff6b0" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.3 2h3.4l.5 2.6a8 8 0 0 1 2 .8l2.2-1.5 2.4 2.4-1.5 2.2a8 8 0 0 1 .8 2l2.6.5v3.4l-2.6.5a8 8 0 0 1-.8 2l1.5 2.2-2.4 2.4-2.2-1.5a8 8 0 0 1-2 .8l-.5 2.6h-3.4l-.5-2.6a8 8 0 0 1-2-.8l-2.2 1.5-2.4-2.4 1.5-2.2a8 8 0 0 1-.8-2L2 13.7v-3.4l2.6-.5a8 8 0 0 1 .8-2L3.9 5.6l2.4-2.4 2.2 1.5a8 8 0 0 1 2-.8zM12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/></svg>',
     snow: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9.5 3.8 12 6l2.5-2.2M9.5 20.2 12 18l2.5 2.2M4 10.3l3.2-.3-1-3M20 13.7l-3.2.3 1 3M4 13.7l3.2.3-1 3M20 10.3l-3.2-.3 1-3"/></g></svg>'
   };
   var ENDING_ICON = { landed: '✔', splat: '✖', kaboom: '✹', timeout: '⏱' };
@@ -116,6 +208,7 @@
   /* ------------------------------------------------------------ init */
   UI.init = function (game) {
     G = game;
+    applyPrefs();
     root = document.getElementById('ui');
     root.innerHTML = '';
     layer = el('div', 'ui-layer'); root.appendChild(layer);
@@ -133,7 +226,7 @@
     E.on('pause', function (e) { togglePauseOverlay(e.paused); });
     E.on('input', onInput);
     // rebuild the pause card for the new SOUND label, keeping the focused item (it used to jump back to RESUME)
-    E.on('mute', function () { buildChrome(); if (G.paused) togglePauseOverlay(true, pauseMenu ? pauseMenu.idx : 0); });
+    E.on('mute', function () { buildChrome(); if (G.paused && !settingsUI) togglePauseOverlay(true, pauseMenu ? pauseMenu.idx : 0); });
     E.on('runStart', function (e) {
       hudBest = DL.Storage.getBest();
       hud.scores = DL.Storage.getScores();
@@ -177,6 +270,8 @@
 
   function onInput(e) {
     var b = e.button;
+    if (e.pad) setMode('pad');
+    if (settingsUI) { settingsInput(b, e.up); return; }
     // ↑ / W share the 'action' button with SPACE (they flap in flight); in menus they move to the
     // previous item instead of activating the focused one (e.up)
     if (G.paused) {
@@ -211,6 +306,8 @@
   }
 
   UI.show = function (name, data) {
+    // a new screen (e.g. a run started from code) closes a settings card opened on the title
+    if (settingsUI && settingsUI.from === 'title') { settingsUI = null; document.documentElement.classList.remove('modal-open'); overlay.innerHTML = ''; }
     var prev = current;
     current = name;
     shownT = uiT;
@@ -290,7 +387,7 @@
       '</g></svg>';
     return s;
   }
-  function keyHint(label) { return touchMode ? '<span class="kbd tap">TAP</span>' : inputMode === 'mouse' ? mouseHint('left') : '<span class="kbd">' + label + '</span>'; }
+  function keyHint(label) { return touchMode ? '<span class="kbd tap">TAP</span>' : inputMode === 'mouse' ? mouseHint('left') : inputMode === 'pad' ? '<span class="kbd">A</span>' : '<span class="kbd">' + label + '</span>'; }
   // a little mouse with the left button lit + CLICK
   function mouseHint() {
     var l = true, on = '#ffc300', off = '#ffffff';
@@ -325,9 +422,10 @@
     var row = el('div', 'row');
     var play = btn('<span>PLAY</span>', 'primary big', function () { G.toSelect(); }, 'Play');
     var top = btn('<span class="ico">' + SVG.trophy + '</span><span>TOP 10</span>', 'ghost', function () { UI.show('scores', { from: 'title' }); }, 'Top 10 scoreboard');
-    row.appendChild(play); row.appendChild(top);
+    var set = btn('<span class="ico">' + SVG.gear + '</span><span>SETTINGS</span>', 'ghost', function () { UI.showSettings('title'); }, 'Comfort and accessibility settings');
+    row.appendChild(play); row.appendChild(top); row.appendChild(set);
     s.appendChild(row);
-    menu = setMenu([play, top], 0);
+    menu = setMenu([play, top, set], 0);
 
     var info = el('div', 'chips');
     var best = DL.Storage.getBest(), today = DL.Storage.getTodayTotal();
@@ -559,7 +657,7 @@
     cell(SVG.gift, 'Presents', r.presents || 0);
     var jq = (r.jumpQuality || 'none'), jt = r.jumpTier || jq;
     var jpct = jq === 'good' && r.jumpAcc != null ? ' <small>' + Math.round(r.jumpAcc * 100) + '%</small>' : '';
-    cell(SVG.ski, 'Jump', '<em class="jq ' + jq + ' ' + jt + '">' + jt.toUpperCase() + '</em>' + jpct + (r.sweet ? ' <em class="jq sweet">+SWEET</em>' : ''));
+    cell(SVG.ski, 'Jump', '<em class="jq ' + jq + ' ' + jt + '">' + jt.toUpperCase() + '</em>' + jpct + (r.sweet ? ' <em class="jq sweet">+SWEET</em>' : '') + (r.assist ? ' <small class="assist">' + (r.assist === 'forgiven' ? 'held' : 'assist') + '</small>' : ''));
     cell(SVG.bounce, 'Bounces', (r.bounces || 0) + '');
     card.appendChild(g);
 
@@ -689,6 +787,7 @@
 
   /* ------------------------------------------------------------ pause */
   function togglePauseOverlay(on, focusIdx) {
+    if (settingsUI && settingsUI.from === 'pause') { if (on) return; settingsUI = null; document.documentElement.classList.remove('modal-open'); }
     overlay.innerHTML = '';
     pauseMenu = null;
     if (!on) return;
@@ -705,6 +804,7 @@
       btn('&#9654; RESUME', 'primary', function () { G.setPaused(false); }, 'Resume'),
       btn('&#8635; RESTART', '', function () { G.setPaused(false); G.playAgain(); }, 'Restart run'),
       btn((muted ? SVG.muted : SVG.sound) + (muted ? ' SOUND OFF' : ' SOUND ON'), 'iconlabel', function () { DL.Audio.toggleMute(); }, 'Toggle sound'),
+      btn(SVG.gear + ' SETTINGS', 'iconlabel', function () { UI.showSettings('pause'); }, 'Comfort and accessibility settings'),
       btn('QUIT TO TITLE', 'ghost', function () { G.quitToTitle(); }, 'Quit to title')
     ];
     items.forEach(function (b) { col.appendChild(b); });
@@ -712,6 +812,7 @@
     pauseMenu = setMenu(items, focusIdx || 0);
     var ctl = el('div', 'controls');
     ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> push &middot; jump &middot; flap</div>'
+      : inputMode === 'pad' ? '<div><span class="kbd">ANY BUTTON</span> push &middot; jump &middot; flap</div><div><span class="kbd">START</span> resume &middot; <span class="kbd">B</span> back</div>'
       : inputMode === 'mouse' ? '<div>' + mouseHint() + ' push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>'
       : '<div><span class="kbd">ANY KEY</span> push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
     card.appendChild(ctl);
@@ -754,7 +855,7 @@
     r = Math.max(0, Math.min(r, w / 2, h / 2));
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  function font(size, weight) { return (weight || 800) + ' ' + Math.round(size) + 'px ' + FONT; }
+  function font(size, weight) { return (weight || 800) + ' ' + Math.round(prefs.bigText ? Math.max(MIN_TEXT, size) : size) + 'px ' + FONT; }
   function text(ctx, s, x, y, size, color, align, weight, outline) {
     ctx.font = font(size, weight);
     ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
@@ -807,8 +908,9 @@
   }
   /** Screen rect of the DOM mute / pause buttons (css .chrome): a row top-right, a column on narrow screens. */
   function chromeBox(v) {
-    if (v.w <= 680) return { x0: v.w - 10 - 44, y0: 10, x1: v.w - 10, y1: 10 + 44 * 2 + 10 };
-    return { x0: v.w - 12 - 48 * 2 - 10, y0: 12, x1: v.w - 12, y1: 12 + 48 };
+    var k = prefs.uiScale;
+    if (v.w <= 680) return { x0: v.w - (10 + 44) * k, y0: 10 * k, x1: v.w - 10 * k, y1: (10 + 44 * 2 + 10) * k };
+    return { x0: v.w - (12 + 48 * 2 + 10) * k, y0: 12 * k, x1: v.w - 12 * k, y1: (12 + 48) * k };
   }
   /** debug / QA: current bottom-HUD opacities {stamina, timers} and the toast labels on screen */
   UI.hudInfo = function () { return { fade: JSON.parse(JSON.stringify(hud.fade)), toasts: hud.toasts.map(function (t) { return t.label; }), pulse: Object.keys(hud.msPulse) }; };
@@ -897,9 +999,9 @@
   function actionCap(ctx, x, y, scale, t, pressed, side) {
     if (touchMode) return drawTap(ctx, x, y, scale, t, pressed);
     if (inputMode === 'mouse') return drawMouse(ctx, x, y, scale, t, pressed, side);
-    return UI.drawKeyCap(ctx, x, y, side === 'right' ? '\u2193' : 'ANY KEY', scale, pressed);
+    return UI.drawKeyCap(ctx, x, y, side === 'right' ? '\u2193' : inputMode === 'pad' ? 'A' : 'ANY KEY', scale, pressed);
   }
-  function capWidth(scale, side) { return touchMode ? 52 * scale : inputMode === 'mouse' ? 34 * scale : side === 'right' ? 52 * scale : (34 + 7 * 13) * scale; }
+  function capWidth(scale, side) { return touchMode ? 52 * scale : inputMode === 'mouse' ? 34 * scale : side === 'right' || inputMode === 'pad' ? 52 * scale : (34 + 7 * 13) * scale; }
 
   /* ---------------------------------------------------------- icons */
   UI.drawIcon = function (ctx, name, x, y, size) {
@@ -1017,7 +1119,7 @@
   /* ---------------------------------------------------------- layout */
   function layout(v) {
     var narrow = v.w < 680;
-    var S = narrow ? U.clamp(v.w / 520, 0.66, 1) : U.clamp(Math.min(v.w / 1200, v.h / 720), 0.72, 1.3);
+    var S = (narrow ? U.clamp(v.w / 520, 0.66, 1) : U.clamp(Math.min(v.w / 1200, v.h / 720), 0.72, 1.3)) * prefs.uiScale;
     var pad = Math.max(10, 16 * S);
     return { S: S, narrow: narrow, pad: pad };
   }

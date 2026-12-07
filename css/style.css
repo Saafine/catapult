@@ -101,6 +101,8 @@ html, body {
 .ico.paw svg { width: 15px; height: 15px; }
 
 /* ---------------------------------------------------------------- cards */
+/* UI size setting: menus / cards / buttons scale with --ui-scale (the canvas HUD scales in ui.js layout()) */
+.ui-layer .screen > *, .ui-overlay .card, .chrome { zoom: var(--ui-scale, 1); }
 .card {
   position: relative;
   background: linear-gradient(180deg, rgba(22, 40, 86, 0.95), rgba(10, 20, 46, 0.97));
@@ -403,8 +405,36 @@ html, body {
 @media (max-height: 520px) {
   .title .chips, .title .hint { display: none; }
   .result-card .quip { display: none; }
+  /* (.settings prefix: these must beat the base settings rules further down) */
+  .settings .settings-card { padding-top: 16px; max-width: 860px; }
+  .settings .set-list { display: grid; grid-template-columns: 1fr 1fr; }
+  .settings .set-label { font-size: 14px; }
+  .settings .settings-card .h { margin: 0 0 4px; font-size: 24px; }
+  .settings .set-row { padding: 4px 10px; }
+  .settings .btn.segbtn { padding: 7px 11px; }
   .result-card .hint { margin-top: 2px; }
 }
+/* settings card */
+.modal-open .chrome { display: none; }
+.settings-card { max-width: 520px; }
+.settings-card .h .flake svg { width: 26px; height: 26px; }
+.set-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; text-align: left; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 14px; background: var(--panel-2); border: 1.5px solid transparent; }
+.set-row.focus { border-color: var(--gold); box-shadow: 0 0 16px rgba(255, 214, 10, 0.25); }
+.set-label { font-size: 15px; font-weight: 900; color: #fff; }
+.set-label small { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 2px; }
+.seg { display: flex; flex: none; border-radius: 12px; background: rgba(0, 0, 0, 0.25); padding: 3px; }
+.btn.segbtn { margin: 0; padding: 9px 12px; font-size: 13px; border-radius: 9px; background: transparent; color: #dbe6ff; box-shadow: none; min-width: 46px; }
+.btn.segbtn:hover { transform: none; background: rgba(255, 255, 255, 0.1); }
+.btn.segbtn.on { background: linear-gradient(#ffe45c, #ffc300); color: var(--ink); box-shadow: 0 2px 0 var(--gold-d); }
+.cell small.assist { font-size: 10.5px; color: var(--ice); text-transform: uppercase; letter-spacing: 0.06em; }
+/* larger text setting: no tiny hints / labels */
+.big-text .hint, .big-text .controls, .big-text .tt-sub, .big-text .quip, .big-text .why { font-size: 15px; }
+.big-text .cell span, .big-text .board th, .big-text .ms, .big-text .tt-labels, .big-text .falker-rank small, .big-text .pause-brand, .big-text .sec, .big-text .tf-name, .big-text .stats, .big-text .card-foot, .big-text .dblurb, .big-text .set-label small { font-size: 13px; }
+.big-text .kbd { font-size: 13px; }
+.big-text .step .sd, .big-text .ending-sub, .big-text .breed, .big-text .chip { font-size: 15px; }
+/* reduce flashes & shake setting: the same as the OS reduced-motion preference */
+.reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }

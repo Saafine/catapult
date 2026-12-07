@@ -42,6 +42,8 @@
     JUMP_LATE_TIME: 0.03,        // ttl below this = a hair late: counts as GOOD (jump event late:true), not a miss
     JUMP_GOOD_TIME: 0.42,        // s before lip counts as GOOD (else EARLY)
     CUE_SLOWMO: 0.6,             // gentle slow-mo while the cue is visible (was 0.45, which made PERFECT trivial)
+    ASSIST_PERFECT_K: 1.6,       // jump assist 'wide': PERFECT band x this (early presses are held as with FORGIVE_JUMPS)
+    ASSIST_AUTO_TTL: 0.23,       // jump assist 'auto': jumps by itself this many s before the lip (a GOOD jump, ~55%)
     FORGIVE_JUMPS: 2,            // a player's first N jumps ever: an EARLY press is held and becomes a WEAK jump, not a crash
     COACH_SLOWMO: 0.35,          // brief slow-mo (x this, COACH_SLOW_T real s) when a one-time coach mark shows
     COACH_SLOW_T: 1.1,
@@ -254,6 +256,39 @@
   }, { passive: false });
   window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; else down.action = false; });
   DL.Input.anyKeyAction = anyKeyAction;
+  // Gamepad API (polled once per frame by DL.Loop): during a run ANY button flaps (Start / Back = pause); in menus
+  // A = action, B = back (pause), the d-pad / left stick move (up = previous item). Input.gamepad = false turns it
+  // off (settings). Presses emit the usual `input` event with pad: true.
+  Input.gamepad = true;
+  var padPrev = {}, PAD_MENU = { 0: 'action', 1: 'pause', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+  function padPress(b) {
+    if (b === 'up') { pending.up = 1; pending.action = 1; DL.events.emit('input', { button: 'action', up: true, pad: true }); }
+    else { pending[b] = 1; DL.events.emit('input', { button: b, up: false, pad: true }); }
+    if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
+  }
+  Input.pollPads = function () {
+    if (!Input.gamepad || !navigator.getGamepads) return;
+    var pads; try { pads = navigator.getGamepads(); } catch (e) { return; }
+    for (var i = 0; pads && i < pads.length; i++) {
+      var p = pads[i]; if (!p || !p.connected) continue;
+      for (var j = 0; j < p.buttons.length; j++) {
+        var bt = p.buttons[j], on = !!(bt && (bt.pressed || bt.value > 0.5)), key = p.index + ':' + j;
+        if (on && !padPrev[key]) {
+          if (j === 8 || j === 9) padPress('pause');
+          else if (inRun()) padPress('action');
+          else if (PAD_MENU[j]) padPress(PAD_MENU[j]);
+        }
+        padPrev[key] = on;
+      }
+      // left stick as a d-pad in menus (edge-triggered past 0.6)
+      var ax = p.axes || [], dirs = [[0, -1, 'left'], [0, 1, 'right'], [1, -1, 'up'], [1, 1, 'down']];
+      for (var d = 0; d < dirs.length; d++) {
+        var a = ax[dirs[d][0]] || 0, onA = a * dirs[d][1] > 0.6, k2 = p.index + ':a' + d;
+        if (onA && !padPrev[k2] && !inRun()) padPress(dirs[d][2]);
+        padPrev[k2] = onA;
+      }
+    }
+  };
   window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
   DL.bindPointer = function (el) {
     // left button / touch / pen = action; right and middle mouse buttons too during a run (any button), else nothing
@@ -336,6 +371,7 @@
           if (f < 42 && !capped30 && S.dpr > 1.01 && !document.hidden) lowFps++; else lowFps = 0;
           if (lowFps >= 4) { lowFps = 0; S.dprScale *= 0.72; if (S.resize) S.resize(); }
         }
+        if (Input.pollPads) Input.pollPads();
         var ts = opts.timeScale ? opts.timeScale() : 1;
         acc += real * ts;
         var n = 0;

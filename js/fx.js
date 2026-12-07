@@ -800,10 +800,22 @@
     ctx.globalAlpha = 1;
   }
 
-  FX.shake = function (amt) { trauma = Math.min(1, trauma + amt); };
-  FX.kick = function (dx, dy) { kick.vx += dx * 14; kick.vy += dy * 14; };
+  // Comfort setting "reduce flashes & shake" (settings.reduceMotion, default = prefers-reduced-motion): full-screen
+  // flashes are capped at CALM_FLASH alpha and fade 2x faster, shake / kick are scaled by CALM_SHAKE, the WARP 9
+  // red alert stops pulsing and the super-rocket rumble is a light tremor. FX.calm() tells.
+  var calm = false, CALM_FLASH = 0.12, CALM_SHAKE = 0.2;
+  function readCalm() { try { calm = !!DL.Storage.prefs().reduceMotion; } catch (e) { calm = false; } }
+  readCalm();
+  E.on('settings', readCalm);
+  FX.calm = function () { return calm; };
+  FX.shake = function (amt) { trauma = Math.min(1, trauma + amt * (calm ? CALM_SHAKE : 1)); };
+  FX.kick = function (dx, dy) { var k = calm ? CALM_SHAKE : 1; kick.vx += dx * 14 * k; kick.vy += dy * 14 * k; };
   FX.hitstop = function (sec) { hit = Math.max(hit, sec); };
-  FX.flash = function (color, alpha, decay) { flashC = color || '#ffffff'; flashA = Math.max(flashA, alpha == null ? 0.6 : alpha); flashDecay = decay || 2.2; };
+  FX.flash = function (color, alpha, decay) {
+    alpha = alpha == null ? 0.6 : alpha; decay = decay || 2.2;
+    if (calm) { alpha = Math.min(alpha * 0.4, CALM_FLASH); decay *= 2; }
+    flashC = color || '#ffffff'; flashA = Math.max(flashA, alpha); flashDecay = decay;
+  };
   FX.slowmo = function (scale, dur) { slow.scale = scale; slow.dur = dur; slow.t = 0; };
   FX.toast = function (text) { toastO = { text: text, t: 0 }; };
   function slowScale() {
@@ -1144,7 +1156,7 @@
   }
   function drawRedAlert(ctx, v) {
     if (warp.redT <= 0) return;
-    var pulse = 0.5 + 0.5 * Math.sin(realT * TAU * 2.2), fade = Math.min(1, warp.redT / 0.5);
+    var pulse = calm ? 0.3 : 0.5 + 0.5 * Math.sin(realT * TAU * 2.2), fade = Math.min(1, warp.redT / 0.5);
     var a = (0.18 + 0.32 * pulse) * fade;
     var g = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.35, v.w / 2, v.h / 2, Math.hypot(v.w, v.h) * 0.6);
     g.addColorStop(0, 'rgba(255,30,40,0)'); g.addColorStop(1, 'rgba(255,30,40,' + a.toFixed(3) + ')');
@@ -2097,7 +2109,8 @@
     srk.t += dt;
     var p = w && w.player;
     if (!p || DL.Game.state !== 'flight' || p.crashed || srk.t > 20) { srk.ride = false; return; }
-    if (trauma < 0.26) trauma = Math.min(0.26, trauma + dt * 2.6);
+    var cap = calm ? 0.26 * CALM_SHAKE : 0.26;
+    if (trauma < cap) trauma = Math.min(cap, trauma + dt * 2.6);
   }
   // helmet air tank (game.js stepOxygen): low warning, blackout, waking up in breathable air.
   // Popups follow the dog (space speeds would leave a world-anchored popup far behind).

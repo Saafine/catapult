@@ -139,9 +139,10 @@
    *  first CFG.FORGIVE_JUMPS jumps ever and one-time coach marks; debug / autopilot / simulate runs get none unless
    *  opts.assist says so. */
   function runAssist(opts) {
-    var a = { forgive: false, coach: false, seen: {} };
+    var a = { forgive: false, coach: false, seen: {}, jump: 'off' };
     if (opts.player) {
       try {
+        a.jump = DL.Storage.prefs().jumpAssist; // settings: 'off' | 'wide' (early presses held, PERFECT band x1.6) | 'auto'
         a.forgive = (DL.Storage.get('jumps', 0) || 0) < CFG.FORGIVE_JUMPS;
         a.coach = true;
         a.seen = JSON.parse(JSON.stringify(DL.Storage.get('coach', {}) || {}));
@@ -179,7 +180,7 @@
   G.quitToTitle = function () { G.paused = false; E.emit('pause', { paused: false }); G.toTitle(); };
 
   E.on('input', function (e) {
-    if (e.button === 'pause') G.togglePause();
+    if (e.button === 'pause' && !(DL.UI && DL.UI.modalOpen && DL.UI.modalOpen())) G.togglePause();
   });
 
   /* ------------------------------------------------------------ gauge */
@@ -256,10 +257,10 @@
       // PERFECT is a narrow band just before the lip (~80 ms real); a hair later is a forgiving
       // late GOOD rather than a miss; before JUMP_GOOD_TIME it's EARLY, which is as fatal as a miss:
       // the jump is wasted (no second try), the dog slides on and falls off the lip
-      var LATE = CFG.JUMP_LATE_TIME || 0;
-      var quality = r.ttl > CFG.JUMP_GOOD_TIME ? 'early' : (r.ttl <= CFG.JUMP_PERFECT_TIME && r.ttl >= LATE) ? 'perfect' : 'good';
-      if (quality === 'early' && w.assist.forgive) {
-        // first jumps ever: hold the early press and jump (WEAK) as soon as the GOOD window opens
+      var LATE = CFG.JUMP_LATE_TIME || 0, PT = CFG.JUMP_PERFECT_TIME * (w.assist.jump === 'wide' ? CFG.ASSIST_PERFECT_K : 1);
+      var quality = r.ttl > CFG.JUMP_GOOD_TIME ? 'early' : (r.ttl <= PT && r.ttl >= LATE) ? 'perfect' : 'good';
+      if (quality === 'early' && (w.assist.forgive || w.assist.jump !== 'off')) {
+        // first jumps ever / jump assist on: hold the early press and jump (WEAK) as soon as the GOOD window opens
         r.held = true; w.why.pressTtl = r.ttl;
       } else if (quality === 'early') {
         r.early = true; r.quality = 'early'; w.why.pressTtl = r.ttl;
@@ -269,6 +270,13 @@
         doJump(quality, a, quality === 'good' && r.ttl < LATE, G.jumpAccuracy(r.ttl));
         return;
       }
+    }
+    // jump assist 'auto': no press by ASSIST_AUTO_TTL before the lip -> the game jumps for you (a GOOD jump)
+    if (w.assist.jump === 'auto' && r.cue && !r.jumped && !r.early && !r.held && r.ttl <= CFG.ASSIST_AUTO_TTL) {
+      r.autoJump = true;
+      placeOnRamp(r.s);
+      doJump('good', a, false, G.jumpAccuracy(r.ttl));
+      return;
     }
     if (r.held && !r.jumped && r.ttl <= CFG.JUMP_GOOD_TIME) {
       r.forgiven = true; r.held = false;
@@ -463,6 +471,7 @@
       presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps,
       jumpQuality: w.stats.jumpQuality, jumpAcc: w.stats.jumpAcc, jumpTier: w.stats.jumpTier, sweet: w.stats.sweet, runTime: w.runTime,
       milestones: Object.keys(w.flags.milestones),
+      assist: w.assist.jump !== 'off' ? w.assist.jump : w.ramp.forgiven ? 'forgiven' : null, // jump helper used this run
       why: whyInfo(w)
     };
     w.endTimer = CFG.END_DELAY;

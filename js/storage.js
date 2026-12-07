@@ -122,6 +122,22 @@
     /** one settings field (def if unset) / set one settings field */
     get: function (k, def) { var v = Storage.getSettings()[k]; return v === undefined ? def : v; },
     set: function (k, v) { var s = Storage.getSettings(); s[k] = v; Storage.setSettings(s); return v; },
+    /** Comfort & accessibility settings, resolved: {reduceMotion, uiScale, bigText, jumpAssist, gamepad}.
+     *  reduceMotion defaults to the OS prefers-reduced-motion until the player sets it. */
+    prefs: function () {
+      var s = Storage.getSettings(), rm = false;
+      try { rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+      var sc = +s.uiScale;
+      return {
+        reduceMotion: s.reduceMotion === undefined ? rm : !!s.reduceMotion,
+        uiScale: sc >= 0.8 && sc <= 1.4 ? sc : 1,
+        bigText: !!s.bigText,
+        jumpAssist: s.jumpAssist === 'wide' || s.jumpAssist === 'auto' ? s.jumpAssist : 'off',
+        gamepad: s.gamepad !== false
+      };
+    },
+    /** set one pref and emit `settings` {key, value, prefs} */
+    setPref: function (k, v) { Storage.set(k, v); var p = Storage.prefs(); if (DL.events) DL.events.emit('settings', { key: k, value: v, prefs: p }); return p; },
     /** coach marks already shown (settings.coach {id: 1}) */
     coachSeen: function (id) { var c = Storage.get('coach', {}); return !!(c && c[id]); },
     markCoach: function (id) { var c = Storage.get('coach', {}) || {}; c[id] = 1; Storage.set('coach', c); },
