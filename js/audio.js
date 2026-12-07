@@ -602,21 +602,13 @@
       var t = ctx.currentTime;
       for (var i = 0; i < 3; i++) tone('square', 1046, null, 0.13, 0.07, t + i * 0.24, { filter: 'lowpass', ff: 2600, a: 0.004, rev: 0.12 });
     },
-    // ---- helicopter / dirt / helmet
+    // ---- helicopter / helmet
     heliRide: function () {
       var t = ctx.currentTime;
       tone('sine', 300, 120, 0.12, 0.35, t, { drive: true });               // clank of grabbing the skid
       bell(1800, 0.25, 0.05, t, { ratio: 2.76, index: 2, rev: 0.2 });
       for (var i = 0; i < 10; i++) noise(0.07, 0.3 * (1 - i / 12), 'lowpass', 650, 300, t + 0.05 + i * 0.075, 0.9, { rev: 0.05 }); // rotor swell
       whoosh(0.9, 0.25, 300, 1800, t + 0.05);
-    },
-    dirtDump: function () {
-      var t = ctx.currentTime;
-      thump(95, 0.75, t);
-      noise(0.9, 0.7, 'lowpass', 900, 160, t, 0.8, { a: 0.02, rev: 0.2 });       // the load lands
-      noise(1.1, 0.25, 'bandpass', 2600, 900, t + 0.05, 1.2, { a: 0.05 });       // gravel hiss
-      crackle(t + 0.05, 26, 0.9, 0.22);                                          // pebbles
-      yelp(t + 0.12, dogPitch());
     },
     helmetOn: function () {
       var t = ctx.currentTime;
@@ -657,13 +649,22 @@
       }
       tone('sawtooth', 150 * p, 120 * p, 0.6, 0.06, t + 0.05, { filter: 'lowpass', ff: 700, a: 0.03, vib: 26, vibDepth: 30 * p, rev: 0.1 });
     },
+    // stuck in a mud patch: a wet, sucking SPLORCH + a few gloopy bubbles
+    mudSplat: function () {
+      var t = ctx.currentTime;
+      noise(0.55, 1.0, 'lowpass', 700, 120, t, 1.2);
+      tone('sine', 190, 40, 0.5, 0.95, t, { drive: true });
+      tone('sawtooth', 160, 60, 0.35, 0.16, t + 0.05, { filter: 'lowpass', ff: 500, q: 6 });
+      for (var i = 0; i < 6; i++) tone('sine', R(160, 320), R(380, 700), 0.07, 0.12, t + 0.25 + i * 0.13 + Math.random() * 0.05, { rev: 0.15, pan: R(-0.5, 0.5) });
+      yelp(t + 0.2, 1);
+    },
     pause: function () { var t = ctx.currentTime; bell(784, 0.2, 0.08, t); bell(523.25, 0.3, 0.07, t + 0.07); },
     unpause: function () { var t = ctx.currentTime; bell(523.25, 0.2, 0.07, t); bell(784, 0.3, 0.08, t + 0.07); }
   };
   A.names = function () { return Object.keys(SFX); };
 
   var MIN_GAP = { tick: 0.025, tickSweet: 0.03, flap: 0.05, flapWings: 0.05, bounce: 0.06, iceBounce: 0.06, present: 0.03, crack: 0.04, click: 0.03, land: 0.2,
-    warpEngage: 4, warpUp: 0.3, redAlert: 5, falked: 2.5, helmetOn: 1.5, helmetOff: 1.5, dirtDump: 0.8, heliRide: 0.8,
+    warpEngage: 4, warpUp: 0.3, redAlert: 5, falked: 2.5, helmetOn: 1.5, helmetOff: 1.5, heliRide: 0.8,
     spaceRocketSpot: 3, spaceRocketRide: 2, shiver: 1.5, release: 0.3 };
   A.play = function (name, opts) {
     if (!ctx || muted) return;
@@ -980,7 +981,7 @@
   on('meteor', function () { A.play('meteor'); });
   on('meteorFlap', function () { A.play('fizz'); });
   on('meteorOut', function () { A.play('cooled'); });
-  on('crash', function (e) { A.play(e.kind === 'splat' ? 'splat' : 'kaboom'); });
+  on('crash', function (e) { A.play(e.cause === 'mud' ? 'mudSplat' : e.kind === 'splat' ? 'splat' : 'kaboom'); });
   on('milestone', function (e) { A.play(e.id === 'space' || e.id === 'orbit' || e.id === 'moon' ? 'fanfareBig' : 'milestone'); });
   on('station', function (e) { if (e.phase === 'catch') A.play('satClank'); });
   on('signpost', function (e) { if (e.km >= 1) A.play('signpost'); });
@@ -989,7 +990,6 @@
   on('warp', function (e) { if (e.level >= 9) A.play('redAlert'); if (e.enter) A.play('warpEngage'); else A.play('warpUp', e); });
   on('falkedUp', function (e) { if (e && e.reason !== 'missedJump') setTimeout(function () { A.play('falked'); }, 450); });
   on('heliRide', function () { A.play('heliRide'); });
-  on('dirtDump', function () { A.play('dirtDump'); });
   on('helmetOn', function () { A.play('helmetOn'); });
   on('helmetOff', function () { A.play('helmetOff'); });
   var srocketRide = false;

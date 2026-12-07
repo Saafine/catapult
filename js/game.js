@@ -461,7 +461,7 @@
     if (G.state === 'end' || G.state === 'results') return;
     w.result = {
       ending: ending,                    // 'landed' | 'splat' | 'kaboom' | 'timeout'
-      cause: w.crashCause || null,       // 'roof' = missed the jump (splat off the roof), else null
+      cause: w.crashCause || null,       // 'roof' = missed the jump (splat off the roof), 'mud' = stuck in a mud patch, else null
       dist: Math.max(0, p.x),
       dogId: w.dogId, dogName: w.dog.name,
       maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
@@ -746,7 +746,7 @@
     var hit = DL.Objects && DL.Objects.groundContact ? DL.Objects.groundContact(w, p.x) : null;
     if (p.meteor) { p.y = 0; crash('kaboom'); return; }
     if (p.doomed) { crash('splat', 'roof'); return; }
-    if (hit && hit.type === 'hole') { crash('splat'); return; }
+    if (hit && hit.type === 'hole') { crash('splat', hit.obj && hit.obj.variant === 'mud' ? 'mud' : null); return; }
     if (p.onGround && p.vy <= 0 && !(hit && hit.type === 'trampoline')) { p.y = 0; p.vy = 0; return; }
     var impact = Math.max(0, -p.vy);
     p.y = 0;

@@ -426,9 +426,58 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
+  async mud(page) {
+    // mud patches (hole {variant:'mud'}, the DIRTT wink): generated past TUNE.mud.fromKm only, flagged + HOP! like an
+    // ice hole, a flap hops it, landing in it = STUCK! (crash splat, cause 'mud', muddy dog, DIRTT mishap line)
+    const gen = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, M = O.TUNE.mud; let mud = 0, ice = 0, early = 0;
+      for (let s = 0; s < 6; s++) {
+        D.startRun({ dog: 'maple', seed: 700 + s }); const w = G.world; w.objects = []; w.genCells = {};
+        for (let i = 2; i < 80; i++) O._genCell(w, i, 0);
+        w.objects.forEach((o) => { if (o.type !== 'hole') return; if (o.variant === 'mud') { mud++; if (U.toKm(o.x) < M.fromKm) early++; } else ice++; });
+      }
+      return { mud, ice, early };
+    });
+    const share = gen.mud / Math.max(1, gen.mud + gen.ice);
+    check(gen.mud > 0 && gen.ice > 0 && !gen.early && share > 0.15 && share < 0.5, 'mud patches mixed in with the ice holes (' + JSON.stringify(gen) + ', share ' + share.toFixed(2) + ')');
+    // flagged in the landing path
+    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 100000, y: 420, vx: 900, vy: -300 }); D.clearObjects(); D.setPlayer({ stamina: 100 }); D.spawn('hole', 100700, 0, { w: 300, variant: 'mud' }); });
+    await waitFor(page, () => DL.Game.world.objects.some((o) => o.type === 'hole' && o.warn > 0.9), 2000);
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001));
+    await sleep(150);
+    const mw = await page.evaluate(() => DL.Game.world.objects.filter((o) => o.type === 'hole').map((o) => ({ warn: +o.warn.toFixed(2), danger: o.danger })));
+    check(mw[0] && mw[0].warn > 0.9 && mw[0].danger, 'mud patch in the landing path is flagged (' + JSON.stringify(mw) + ')');
+    await snap(page, 'mud-warn');
+    // a flap hops it
+    const hop = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game; D.setTimeScale(1);
+      D.teleport({ x: 110000, y: 250, vx: 900, vy: -500 }); D.clearObjects(); D.setPlayer({ stamina: 100, flapCd: 0 }); D.spawn('hole', 110250, 0, { w: 500, variant: 'mud' });
+      G.step(DL.CFG.STEP); const risk = G.world.player.holeRisk; DL.Input.press('action');
+      D.fastForward(2.5, () => G.state !== 'flight' || G.world.player.x > 110700);
+      return { risk, state: G.state, x: Math.round(G.world.player.x) };
+    });
+    check(hop.risk && hop.state === 'flight' && hop.x > 110500, 'a flap hops over the mud (' + JSON.stringify(hop) + ')');
+    // landing in it: STUCK!
+    await page.evaluate(() => {
+      window.__mud = []; if (!window.__mudOn) { window.__mudOn = 1; ['crash', 'falkedUp'].forEach((n) => DL.events.on(n, (e) => window.__mud.push(n + ':' + (e.cause || e.reason || '')))); }
+      const D = DL.debug; D.teleport({ x: 120000, y: 400, vx: 900, vy: -600 }); D.clearObjects(); D.setPlayer({ stamina: 0 }); D.spawn('hole', 120470, 0, { w: 700, variant: 'mud' });
+    });
+    await waitState(page, 'end', 6000);
+    await sleep(700);
+    await snap(page, 'mud-stuck');
+    const st = await page.evaluate(() => ({ r: DL.Game.world.result, dirty: DL.Game.world.player.dirty > 0, ev: window.__mud, lines: DL.FX.MUD_LINES }));
+    check(st.r.ending === 'splat' && st.r.cause === 'mud' && st.dirty, 'landing in mud: splat ending, cause mud, muddy dog (' + JSON.stringify({ e: st.r.ending, c: st.r.cause, d: st.dirty }) + ')');
+    check(st.ev.includes('crash:mud') && st.ev.includes('falkedUp:mud'), 'crash{cause:mud} + falkedUp{mud} (' + st.ev.join(',') + ')');
+    await waitState(page, 'results', 8000);
+    await sleep(500);
+    const card = await page.evaluate(() => ({ t: (document.querySelector('.results .ending') || {}).textContent || '', sub: (document.querySelector('.results .ending-sub') || {}).textContent || '', why: (document.querySelector('.results .why') || {}).textContent || '' }));
+    check(/STUCK/.test(card.t) && /DIRTT/.test(card.sub) && /mud/.test(card.why + card.sub), 'results card: STUCK! / DIRTT (' + JSON.stringify(card) + ')');
+    await snap(page, 'mud-results');
+  },
+
   async heli(page) {
-    // Falkbuilt helicopter: edge cue, any touch = chopper ride (tow) + the bucket dirt poured onto the snow
-    await page.evaluate(() => { window.__hv = []; ['heliRide', 'dirtDump', 'falkedUp'].forEach((n) => DL.events.on(n, (e) => window.__hv.push(n + (e && e.reason ? ':' + e.reason : '')))); });
+    // Falkbuilt helicopter: edge cue, touching its body / skids = chopper ride (tow); no dirt bucket any more
+    await page.evaluate(() => { window.__hv = []; ['heliRide', 'falkedUp'].forEach((n) => DL.events.on(n, (e) => window.__hv.push(n + (e && e.reason ? ':' + e.reason : '')))); });
     await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 40000, y: 1300, vx: 1200, vy: 0 }); D.clearObjects(); D.spawn('helicopter', DL.Game.world.cam.x + DL.screen.w / 2 / DL.Game.world.cam.zoom + 900, 1700, { vx: 0 }); D.setPlayer({ stamina: 100 }); D.setTimeScale(0.0001); });
     await sleep(250);
     await snap(page, 'heli-cue');
@@ -441,22 +490,29 @@ const SCENARIOS = {
       (function poll() { const p = DL.Game.world.player; if (!p.tow || performance.now() - t0 > 5000) res({ vx: p.vx, vy: p.vy, y: p.y }); else setTimeout(poll, 16); })();
     }));
     check(rel.vx > 2000 && rel.vy > 300, 'chopper ride releases the dog fast and climbing (vx=' + Math.round(rel.vx) + ', vy=' + Math.round(rel.vy) + ')');
-    // flying into the bucket also grabs a ride, and the dirt is poured onto the snow (no penalty)
-    await page.evaluate(() => { const D = DL.debug; D.teleport({ x: 60000, y: 1100, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 60420, 1560, { vx: 0 }); D.setPlayer({ stamina: 100, tow: null, boost: null }); });
-    await waitFor(page, () => DL.Game.world.player.tow && DL.Game.world.player.tow.kind === 'heli', 4000);
-    await sleep(350);
-    await snap(page, 'heli-dump');
-    await waitFor(page, () => (DL.Game.world.dirtPiles || []).some((q) => q.amt > 0.3), 6000);
-    const pile = await page.evaluate(() => { const q = DL.Game.world.dirtPiles[0]; return { x: q.x, amt: q.amt, dirty: DL.Game.world.player.dirty || 0 }; });
-    check(pile.amt > 0.3 && !pile.dirty, 'bucket dirt lands in a pile on the snow (amt=' + pile.amt.toFixed(2) + ' at x=' + Math.round(pile.x) + '), dog stays clean');
-    // look back at the heap
-    await page.evaluate((x) => { const D = DL.debug; D.teleport({ x: x - 250, y: 160, vx: 300, vy: 0 }); D.setPlayer({ tow: null }); D.setTimeScale(0.0001); }, pile.x);
-    await sleep(300);
-    await snap(page, 'heli-pile');
-    await page.evaluate(() => DL.debug.setTimeScale(1));
+    // flying well under it (where the old dirt bucket hung) is no ride: nothing hangs below the skids
+    const under = await page.evaluate(() => new Promise((res) => {
+      const D = DL.debug; D.teleport({ x: 60000, y: 1100, vx: 1100, vy: 0 }); D.clearObjects(); D.spawn('helicopter', 60420, 1560, { vx: 0 }); D.setPlayer({ stamina: 100, tow: null, boost: null, wings: 0 });
+      const t0 = performance.now();
+      (function poll() { const p = DL.Game.world.player; if (p.tow || p.x > 60900 || performance.now() - t0 > 3000) res({ tow: !!p.tow, x: Math.round(p.x) }); else setTimeout(poll, 16); })();
+    }));
+    check(!under.tow && under.x > 60900, 'passing under the helicopter is no ride (no bucket) (' + JSON.stringify(under) + ')');
+    // the director puts it on the dog's no-input path: at either end of its `off` range, no input = a ride
+    const dir = await page.evaluate(() => {
+      const G = DL.Game, D = DL.debug, H = DL.Objects.TUNE.heli;
+      return H.off.map((off) => {
+        D.teleport({ x: 30000, y: 2200, vx: 1700, vy: 700 }); D.clearObjects(); D.setPlayer({ stamina: 0, boost: null, wings: 0, tow: null });
+        const w = G.world; w.noSpawn = false; w.genChunk = 1e6; w.genCells = new Proxy({}, { get: () => 1 });
+        w.heli = { armed: true, x: 29990, off, done: false };
+        let got = false; D.fastForward(6, () => (got = !!(G.world.player.tow && G.world.player.tow.kind === 'heli')));
+        return { off, spawned: !!w.heli.obj, ride: got };
+      });
+    });
+    const dirOk = dir.every((d) => d.spawned && d.ride);
+    check(dirOk, 'heliDirector places the helicopter on the no-input path (' + JSON.stringify(dir) + ')');
     const ev = await page.evaluate(() => window.__hv);
     console.log('   heli events:', ev.join(' '));
-    check(ev.includes('heliRide') && ev.includes('dirtDump') && !ev.includes('falkedUp:dirt'), 'heliRide + dirtDump emitted, no mishap banner');
+    check(ev.includes('heliRide') && !ev.some((e) => e.startsWith('falkedUp')), 'heliRide emitted, no mishap banner');
   },
 
   async flightrules(page) {
@@ -1862,7 +1918,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

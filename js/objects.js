@@ -103,13 +103,17 @@
     // distance. Spawn chance x max(min, 1 / (1 + km / halfKm)): 100 % at the start, 50 % at halfKm, floor min.
     // Plain gift lines thin out more gently (x scale^giftExp).
     difficulty: { halfKm: 80, min: 0.3, giftExp: 0.5 },
-    // Falkbuilt heavy-lift helicopter hauling a bucket of dirt (rare: `chance` per run, appears between km[0]..km[1]
-    // once the dog is below maxY; gives up past deadlineKm). Touching any part of it (body, skids or the bucket) = a
-    // chopper ride (tow up and forward, released with a kick); the crew tips the bucket and the dirt lands on the snow.
-    heli: { scale: 1.2, chance: 0.22, km: [4, 36], deadlineKm: 58, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
-            ride: { t: 2.6, vx: 2300, rise: 950, releaseVy: 650, releaseVx: 420 }, grabT: 0.45, dumpT: 1.5 },
+    // Falkbuilt heavy-lift helicopter (rare: `chance` per run, appears between km[0]..km[1] once the dog is below
+    // maxY; gives up past deadlineKm). Touching it (body or skids) = a chopper ride (tow up and forward, released
+    // with a kick). `off`: where it sits relative to the dog's predicted no-input path (u, its body centre).
+    heli: { scale: 1.2, chance: 0.22, km: [4, 36], deadlineKm: 58, maxY: 2300, minY: 780, topY: 2300, vx: 260, off: [-40, 110],
+            ride: { t: 2.6, vx: 2300, rise: 950, releaseVy: 650, releaseVx: 420 }, grabT: 0.45 },
     // hole warnings: holes in the landing path pulse once the dog is this low (and descending) or sliding
     holeWarn: { alt: 470, slideT: 1.3 },
+    // mud patches (a wink at the Falkbuilt vs DIRTT court fight): from fromKm on, a ground cell's hole is a
+    // `hole {variant:'mud'}` with `chance` (own random stream, the layout is unchanged). Same rules as an ice hole:
+    // land or slide in = stuck, the run ends (crash 'splat', cause 'mud'); HOP! over it.
+    mud: { chance: 0.35, fromKm: 3 },
     // pacing past Banff: a guaranteed prize ring (8 gifts, one golden, around a rocket) at every signpost past
     // afterKm: its bottom gift on the dog's predicted path, the centre `lift` u above it, placed when the sign is
     // within `lead` u of the right screen edge
@@ -159,7 +163,6 @@
     w.lanes = { n: 0, nextX: 0, hit: 0, armed: false };
     w.heli = null;
     w.srocket = null; w.ufoZ = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
-    w.dirtPiles = [];
     w.signRings = {}; w.stationZ = null;
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
@@ -186,7 +189,7 @@
     hole: { w: 240, y: 0 },
     crater: { w: 340, y: 0 },
     ufo: { r: 150 },
-    helicopter: { r: 240, w: 640, h: 1200, vx: 260, phase: 'fly', swing: 0, swingV: 0 },
+    helicopter: { r: 240, w: 640, h: 300, vx: 260, phase: 'fly' },
     spaceRocket: { r: 74, phase: 'cruise', ang: 0.45, vx: 900, vy: 430 },
     ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 },
     truck: { w: 1000, h: 800, vx: 520, phase: 'drive' },
@@ -330,7 +333,8 @@
     if (x0 > 4000 && r.chance(0.44 + Math.min(0.22, km / 300))) {
       var hx = r.range(x0 + 200, x1 - 200), hw = r.range(190, 330);
       if (c.freeGround(hx, hw / 2)) {
-        hole = O.spawn(w, 'hole', hx, 0, { w: hw });
+        var MU = T.mud, mudRoll = cellRng(w, i, 62).chance(MU.chance);
+        hole = O.spawn(w, 'hole', hx, 0, km >= MU.fromKm && mudRoll ? { w: hw, variant: 'mud' } : { w: hw });
         // risk / reward: a low gift line skimming the hole
         if (r.chance(0.45)) c.gifts('arc', hx - 300, r.range(150, 260), 0.15, 5);
       }
@@ -491,13 +495,13 @@
 
   /* ------------------------------------------------------------ helicopter */
   // Once per run (TUNE.heli.chance, decided from the seed) a Falkbuilt heavy-lift helicopter crosses the
-  // low sky with a bucket of dirt on a long cable. It enters just off-screen ahead (right-edge cue first),
-  // placed so the dog's no-input path runs somewhere between the skids (ride) and the bucket (dirt dump).
+  // low sky. It enters just off-screen ahead (right-edge cue first), placed so the dog's no-input path runs
+  // through its body / skids (a chopper ride).
   function heliDirector(w, p) {
     var H = T.heli, hz = w.heli;
     if (!hz) {
       var r0 = cellRng(w, 911, 93);
-      hz = w.heli = { armed: r0.chance(H.chance), x: U.fromKm(r0.range(H.km[0], H.km[1])), off: r0.range(60, 560), done: false };
+      hz = w.heli = { armed: r0.chance(H.chance), x: U.fromKm(r0.range(H.km[0], H.km[1])), off: r0.range(H.off[0], H.off[1]), done: false };
     }
     if (!hz.armed || hz.done || p.x < hz.x) return;
     if (U.toKm(p.x) > H.deadlineKm) { hz.done = true; return; }
@@ -524,13 +528,13 @@
       if (!pickHit) y = cy; else if (fallback == null) fallback = cy;
     }
     if (y == null && fallback != null) {
-      // only loose pickups in the way at every height: lift/drop the off-screen ones clear of rotor and bucket
+      // only loose pickups in the way at every height: lift/drop the off-screen ones clear of rotor and skids
       y = fallback;
       for (var j = 0; j < w.objects.length; j++) {
         var po = w.objects[j];
         if ((po.type !== 'rocket' && po.type !== 'wings') || po.used || po.lane || (view && po.x < view.r + 100)) continue;
         if (!heliLaneClash(x, y, vh, p, po.x - 90, po.x + 90, po.y - 90, po.y + 190)) continue;
-        var up = y + 200 + 300, dn = y - 720 - 330;
+        var up = y + 200 + 300, dn = y - 200 - 330;
         po.y = dn > 260 && Math.abs(dn - po.y) < Math.abs(up - po.y) ? dn : up;
       }
     }
@@ -541,10 +545,10 @@
   // a lane still matters until its prize is taken or the dog is well past it
   function laneActive(lo, p) { return !(lo.rocket && (lo.rocket.used || p.x > lo.rocket.x + 300)); }
   // would a flying helicopter at (hx, hy) moving at vh overlap the box [lx0..lx1]x[ly0..ly1] before the dog
-  // has flown past it? Covers the rotor/body (+-380 x, +200 up) and the bucket on its cable (~700 below).
+  // has flown past it? Covers the rotor/body (+-380 x, +200 up, skids ~200 below).
   function heliLaneClash(hx, hy, vh, p, lx0, lx1, ly0, ly1) {
     var k = T.heli.scale / 1.2, pad = 140;
-    if (hy + 200 * k + pad < ly0 || hy - 720 * k - pad > ly1) return false;
+    if (hy + 200 * k + pad < ly0 || hy - 200 * k - pad > ly1) return false;
     var tPass = Math.max(0, lx1 + 600 - p.x) / Math.max(300, p.vx);
     var hx0 = hx - 380 * k - pad, hx1 = hx + vh * tPass + 380 * k + pad;
     return hx1 > lx0 && hx0 < lx1;
@@ -562,14 +566,9 @@
     }
     return false;
   }
-  // bucket centre (world) for a given swing angle: hook under the belly, cable, then the sling chains
-  function heliBucket(o) {
-    var k = T.heli.scale, a = o.swing || 0, L = (T.heli.cable + 105) * k;
-    return [o.x + 40 * k + Math.sin(a) * L, o.y - 50 * k - Math.cos(a) * L];
-  }
   // where the helicopter sits while the dog hangs from its front skid
   function heliTowPos(px, py) { var k = T.heli.scale; return [px - 80 * k, py + 105 * k + 20]; }
-  // ...eased in from wherever the dog grabbed it (a bucket grab starts ~500 u below the skids)
+  // ...eased in from wherever the dog grabbed it
   function heliTowAt(o, px, py, t) {
     var P = heliTowPos(px, py), g = U.clamp(t / T.heli.grabT, 0, 1), k = 1 - g * g * (3 - 2 * g);
     return [P[0] + (o.gox || 0) * k, P[1] + (o.goy || 0) * k];
@@ -803,14 +802,7 @@
       q.vx *= d; q.vy *= d;
       q.x += q.vx * dt; q.y += q.vy * dt;
       q.rot += q.spin * dt;
-      if (q.pile && q.y <= 0) {
-        // a clod from the helicopter bucket lands: the heap starts where the first one hits and grows
-        var pl = q.pile;
-        if (pl.x == null) pl.x = q.x + 120;
-        pl.amt = Math.min(1, pl.amt + 0.012);
-        if (Math.random() < 0.12) parts.push({ kind: 'dust', x: q.x, y: 10, vx: q.vx * 0.3, vy: rnd(40, 120), life: 0.7, max: 0.7, size: rnd(14, 26), color: '150,112,72', g: 0, drag: 1.5, rot: 0, spin: 0 });
-        parts.splice(i, 1);
-      }
+      if (q.ground && q.y <= 0) { q.y = 0; q.vx = q.vy = q.g = q.spin = 0; }   // mud clods settle on the snow
     }
   }
 
@@ -908,9 +900,6 @@
     var gc = w.giftCombo || (w.giftCombo = { n: 0, t: 0 });
     if (gc.t > 0) { gc.t -= dt; if (gc.t <= 0) gc.n = 0; }
 
-    // dirt piles dumped by the helicopter: forget them once far behind
-    var piles = w.dirtPiles || (w.dirtPiles = []);
-    for (var pi = piles.length - 1; pi >= 0; pi--) if (piles[pi].x != null && piles[pi].x < p.x - BEHIND * 2) piles.splice(pi, 1);
     // hole warnings: where would the dog touch down from here?
     var hwX0 = 0, hwX1 = -1, hwLand = null;
     if (flying && !p.crashed && !p.tow) {
@@ -1119,34 +1108,17 @@
             o.x += o.vx * dt; o.y += 420 * dt;
             if (o.t > 6) { list.splice(i, 1); break; }
           }
-          // the bucket swings on its cable (damped spring toward a speed-dependent trailing angle)
-          var sTarget = (o.phase === 'tow' ? -0.7 : o.phase === 'leave' ? -0.4 : -0.05) + Math.sin(o.t * 1.25 + o.seed) * 0.13;
-          o.swingV += (-(o.swing - sTarget) * 5 - o.swingV * 0.9) * dt;
-          o.swing += o.swingV * dt;
-          var B = heliBucket(o);
-          if (o.phase === 'fly' && !o.dumped && Math.random() < dt * 9) part('dirt', B[0] + rnd(-45, 45), B[1] - 40, o.vx * 0.6 + rnd(-30, 30), rnd(-80, 0), rnd(1, 1.6), rnd(5, 9), Math.random() < 0.5 ? '#6b4a2b' : '#8a6239', { g: 900, drag: 0.4 });
-          if (o.dumped) {
-            // the tipped bucket pours its load: clods fall all the way down and heap up on the snow
-            o.dumpT += dt;
-            var bvx = o.phase === 'tow' ? p.vx : o.vx;
-            if (o.dumpT < H.dumpT) for (var dd = 0; dd < 4; dd++) part('dirt', B[0] + rnd(-40, 40), B[1] - rnd(10, 50), bvx * rnd(0.45, 0.65) + rnd(-90, 90), rnd(-300, -40), 6, rnd(8, 17), dd % 2 ? '#5a3d22' : '#8a6239', { g: 1000, drag: 0.35, pile: o.pile });
-            if (o.dumpT < H.dumpT * 0.8 && Math.random() < dt * 14) part('dust', B[0] + rnd(-40, 40), B[1] - 60, bvx * 0.5, rnd(-200, -80), rnd(0.8, 1.3), rnd(40, 70), '150,112,72', { drag: 1.2 });
-          }
           if (flying && !p.meteor && !p.tow && !p.crashed && o.phase === 'fly' && !o.used) {
-            var hk = H.scale, hx = (p.x - (o.x + 50 * hk)) / (230 * hk), hy = (p.y - (o.y - 30 * hk)) / (105 * hk), bR = H.bucketR * hk + 40;
-            if (hx * hx + hy * hy < 1 || U.dist2(p.x, p.y, B[0], B[1]) < bR * bR) {
-              // grab on anywhere (skids, body or the bucket): a chopper ride up and forward, and the crew dumps the dirt
+            var hk = H.scale, hx = (p.x - (o.x + 50 * hk)) / (230 * hk), hy = (p.y - (o.y - 30 * hk)) / (105 * hk);
+            if (hx * hx + hy * hy < 1) {
+              // grab on anywhere (skids or body): a chopper ride up and forward
               var HR = H.ride, tp0 = heliTowPos(p.x, p.y);
               o.used = true; o.phase = 'tow'; o.t = 0; o.gox = o.x - tp0[0]; o.goy = o.y - tp0[1];
-              o.dumped = true; o.dumpT = 0; o.swingV += 2.4;
-              o.pile = { x: null, amt: 0, seed: o.seed || 1 };
-              (w.dirtPiles || (w.dirtPiles = [])).push(o.pile);
               p.tow = { kind: 'heli', t: HR.t, vx: Math.max(p.vx, HR.vx), vy: 0, ty: p.y + HR.rise, releaseVy: HR.releaseVy, releaseVx: HR.releaseVx, obj: o };
               p.onGround = false; p.fallT = 0;
               if (p.frozen > 0) DL.Game.thaw(false);
               E.emit('tow', { kind: 'heli', phase: 'start', x: p.x, y: p.y });
               E.emit('heliRide', { x: p.x, y: p.y, obj: o });
-              E.emit('dirtDump', { x: B[0], y: B[1], obj: o });
             }
           }
           break;
@@ -1459,6 +1431,11 @@
     if (e.kind === 'splat') {
       for (var i = 0; i < w.objects.length; i++) { var o = w.objects[i]; if (o.type === 'hole' && Math.abs(e.x - o.x) < o.w / 2 + 20) { o.splat = true; o.t = 0; } }
     }
+    if (e.cause === 'mud') {
+      // stuck in the mud: a muddy coat (dogs.js draws player.dirty) and clods flung out of the patch
+      if (w.player) w.player.dirty = 1e9;
+      for (var m = 0; m < 26; m++) part('dirt', e.x + rnd(-70, 70), rnd(0, 30), rnd(-520, 520) + (e.vx || 0) * 0.15, rnd(300, 900), rnd(0.9, 1.5), rnd(7, 15), m % 3 ? '#5a3d22' : '#8a6239', { g: 1600, drag: 0.5, ground: true });
+    }
   });
 
   /* ================================================================ drawing */
@@ -1537,7 +1514,7 @@
       case 'wind': return [x - o.w / 2 - 120, x + o.w / 2 + 180, y - o.h / 2 - 120, y + o.h / 2 + 200];
       case 'lane': return [x - o.w / 2, x + o.w / 2, y - o.h / 2, y + o.h / 2 + 300];
       case 'ufo': return [x - 200, x + 200, y - 380, y + 130];
-      case 'helicopter': return [x - 420, x + 360, y - 1000, y + 220];
+      case 'helicopter': return [x - 420, x + 360, y - 200, y + 220];
       case 'spaceRocket': {
         var A = srAxis(o), fl = T.spaceRocket.flame * 1.15, ex = A.tx - A.c * fl, ey = A.ty - A.s * fl, pad = T.spaceRocket.rad + 90;
         return [Math.min(ex, A.nx) - pad, Math.max(ex, A.nx) + pad, Math.min(ey, A.ny) - pad, Math.max(ey, A.ny) + pad];
@@ -1559,7 +1536,7 @@
       ctx.save();
       try { fn(ctx, v, o, w); } finally { ctx.restore(); }
     }
-    if (layer === 'back') { drawDirtPiles(ctx, v, w); drawAttached(ctx, v, w); }
+    if (layer === 'back') drawAttached(ctx, v, w);
     else {
       drawParts(ctx, v);
       if (v.state === 'flight') { ctx.save(); try { drawEdgeCues(ctx, v, w); } finally { ctx.restore(); } }
@@ -2231,34 +2208,6 @@
       c.fillStyle = '#ff3b3b'; c.beginPath(); c.arc(60, -68, 5, 0, TAU); c.fill();
     });
   }
-  // the dirt bucket hanging below (origin = bucket centre, y down)
-  function bucketSprite(full) {
-    return sprite(full ? 'bucket' : 'bucket-empty', 220, 240, 110, 150, function (c) {
-      // sling chains up to the ring
-      c.strokeStyle = '#495057'; c.lineWidth = 4; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(-64, -44); c.lineTo(0, -105); c.lineTo(64, -44); c.moveTo(-20, -46); c.lineTo(0, -105); c.lineTo(20, -46); c.stroke();
-      c.strokeStyle = '#212529'; c.lineWidth = 5; c.beginPath(); c.arc(0, -108, 8, 0, TAU); c.stroke();
-      // dirt heap
-      if (full) {
-        var dg = c.createLinearGradient(0, -86, 0, -36);
-        dg.addColorStop(0, '#9c6b3c'); dg.addColorStop(1, '#5a3d22');
-        c.fillStyle = dg;
-        c.beginPath(); c.moveTo(-66, -38); c.quadraticCurveTo(-50, -70, -20, -74); c.quadraticCurveTo(4, -90, 28, -72); c.quadraticCurveTo(56, -66, 66, -38); c.closePath(); c.fill();
-        c.fillStyle = '#3f2a17';
-        for (var k = 0; k < 7; k++) { c.beginPath(); c.arc(-44 + k * 15, -46 - (k % 3) * 9, 4 + (k % 2) * 2, 0, TAU); c.fill(); }
-      }
-      // bucket body (orange steel, dark rim, ribs)
-      var bg = c.createLinearGradient(-66, 0, 66, 0);
-      bg.addColorStop(0, '#a63e00'); bg.addColorStop(0.35, '#ff922b'); bg.addColorStop(1, '#8f3500');
-      c.fillStyle = bg; c.strokeStyle = '#4a1e00'; c.lineWidth = 3.5;
-      c.beginPath(); c.moveTo(-70, -42); c.lineTo(70, -42); c.lineTo(52, 50); c.quadraticCurveTo(0, 62, -52, 50); c.closePath(); c.fill(); c.stroke();
-      c.fillStyle = '#343a40'; rr(c, -74, -48, 148, 12, 4); c.fill();
-      c.strokeStyle = 'rgba(70,25,0,0.6)'; c.lineWidth = 3;
-      c.beginPath(); c.moveTo(-34, -36); c.lineTo(-28, 52); c.moveTo(0, -36); c.lineTo(0, 56); c.moveTo(34, -36); c.lineTo(28, 52); c.stroke();
-      c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(-56, -32, 10, 70);
-    });
-  }
-
   /* ------------------------------------------------------------ wind face */
   function windFaceSprite() {
     return sprite('windface', 360, 300, 180, 150, function (c) {
@@ -2625,6 +2574,7 @@
     },
     hole: function (ctx, v, o) {
       if (!o.splat) return;
+      if (o.variant === 'mud') { drawMudLip(ctx, v, o); return; }
       // front lip of the water hole over the diving dog + ripples
       var cx = v.sx(o.x), cy = v.sy(0) + 6 * v.z, rx = o.w / 2 * v.z, ry = 32 * v.z;
       var g = ctx.createLinearGradient(0, cy, 0, cy + ry);
@@ -2745,16 +2695,6 @@
       var P = o.phase === 'tow' ? heliTowAt(o, v.player.x, v.player.y, o.t) : lerpPos(o, v);
       at(ctx, v, P[0], P[1], T.heli.scale);
       var tilt = o.phase === 'tow' ? 0.16 : o.phase === 'leave' ? 0.1 : 0.05 + Math.sin(v.t * 1.1 + o.seed) * 0.03;
-      // cable + bucket hang straight down from the hook (world-aligned, swinging)
-      var hx = 40 * Math.cos(tilt) - 50 * Math.sin(tilt), hy = 40 * Math.sin(tilt) + 50 * Math.cos(tilt);
-      var a = o.swing || 0, L = T.heli.cable, sa = Math.sin(a), ca = Math.cos(a);
-      var rx = hx + sa * L, ry = hy + ca * L;
-      ctx.strokeStyle = '#212529'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.quadraticCurveTo((hx + rx) / 2 - sa * 12, (hy + ry) / 2, rx, ry); ctx.stroke();
-      ctx.save(); ctx.translate(rx + sa * 105, ry + ca * 105); var dT = o.dumpT || 0, tip = dT < T.heli.dumpT ? Math.min(1, dT * 3) * 1.9 : Math.max(0.5, 1.9 - (dT - T.heli.dumpT) * 2);
-      ctx.rotate(-a + (o.dumped ? tip : 0));
-      blit(ctx, bucketSprite(!o.dumped));
-      ctx.restore();
       ctx.rotate(tilt);
       // tail rotor disc
       ctx.save(); ctx.translate(-252, -58);
@@ -3104,6 +3044,7 @@
     },
     hole: function (ctx, v, o) {
       var z = v.z, cx = v.sx(o.x), cy = v.sy(0) + 6 * z, rx = o.w / 2 * z, ry = 32 * z;
+      if (o.variant === 'mud') { drawMudPatch(ctx, v, o, z, cx, cy, rx, ry); drawHoleWarn(ctx, v, o, z, cx, cy, rx, ry, 'MUD'); return; }
       // cracked ice apron
       ctx.fillStyle = '#d3eaf8'; ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.22, ry * 1.45, 0, 0, TAU); ctx.fill();
       ctx.strokeStyle = '#94c1de'; ctx.lineWidth = Math.max(1, 3 * z);
@@ -3140,29 +3081,7 @@
         ctx.fillStyle = 'rgba(33,37,41,0.75)'; ctx.fillText('THIN ICE', px, py - 78 * z);
       }
       ctx.textBaseline = 'alphabetic';
-      // landing-path warning: pulsing red rings + flashing THIN ICE! (stronger when the dog would land in it)
-      var wn = o.warn || 0;
-      if (wn > 0.01) {
-        var pulse = 0.5 + 0.5 * Math.sin(v.t * (o.danger ? 16 : 10)), hot = o.danger ? 1 : 0.7;
-        ctx.globalAlpha = wn;
-        for (var ring = 0; ring < 2; ring++) {
-          var ph = (v.t * 1.8 + ring * 0.5) % 1;
-          ctx.strokeStyle = 'rgba(255,40,40,' + (hot * (1 - ph)) + ')'; ctx.lineWidth = Math.max(2, 7 * z);
-          ctx.beginPath(); ctx.ellipse(cx, cy, rx * (1.1 + ph * 0.6), ry * (1.4 + ph * 1.2), 0, 0, TAU); ctx.stroke();
-        }
-        ctx.strokeStyle = 'rgba(255,50,50,' + (0.55 + 0.45 * pulse) * hot + ')'; ctx.lineWidth = Math.max(3, 10 * z);
-        ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.18, ry * 1.55, 0, 0, TAU); ctx.stroke();
-        // bobbing chevrons pointing down at the hole + the label
-        var fs = Math.max(14, Math.round(36 * z)), ly = cy - Math.max(54, 150 * z) - pulse * 8 * Math.max(0.5, z);
-        ctx.fillStyle = 'rgba(255,60,60,' + (0.7 + 0.3 * pulse) + ')';
-        var cw = Math.max(10, 26 * z);
-        ctx.beginPath(); ctx.moveTo(cx - cw, ly + fs * 0.55); ctx.lineTo(cx + cw, ly + fs * 0.55); ctx.lineTo(cx, ly + fs * 0.55 + cw * 0.9); ctx.closePath(); ctx.fill();
-        ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        var lbl = o.danger ? 'THIN ICE!' : 'THIN ICE';
-        ctx.lineWidth = Math.max(3, fs * 0.2); ctx.strokeStyle = '#ffffff'; ctx.strokeText(lbl, cx, ly);
-        ctx.fillStyle = o.danger && pulse > 0.5 ? '#ff1f1f' : '#c92a2a'; ctx.fillText(lbl, cx, ly);
-        ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
-      }
+      drawHoleWarn(ctx, v, o, z, cx, cy, rx, ry, 'THIN ICE');
     },
     crater: function (ctx, v, o) {
       var z = v.z, cx = v.sx(o.x), cy = v.sy(0) + 4 * z, rx = o.w / 2 * z;
@@ -3228,33 +3147,101 @@
     ctx.restore();
   }
 
-  // heaps of dirt the Falkbuilt helicopter dumped on the snow (grow as the clods land)
-  function drawDirtPiles(ctx, v, w) {
-    var piles = w.dirtPiles; if (!piles || !piles.length) return;
-    for (var i = 0; i < piles.length; i++) {
-      var pl = piles[i]; if (pl.x == null || pl.amt <= 0) continue;
-      var a = Math.sqrt(pl.amt), z = v.z, cx = v.sx(pl.x), cy = v.sy(0) + 6 * z, rw = (90 + 170 * a) * z, rh = (18 + 72 * a) * z;
-      if (cx + rw < -50 || cx - rw > v.w + 50 || cy - rh > v.h + 50 || cy < -50) continue;
-      ctx.save();
-      ctx.fillStyle = 'rgba(60,40,25,0.25)'; ctx.beginPath(); ctx.ellipse(cx, cy, rw * 1.25, 16 * z, 0, 0, TAU); ctx.fill();
-      var g = ctx.createLinearGradient(0, cy - rh, 0, cy);
-      g.addColorStop(0, '#9c6b3c'); g.addColorStop(1, '#5a3d22');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.moveTo(cx - rw, cy);
-      ctx.bezierCurveTo(cx - rw * 0.6, cy - rh * 0.55, cx - rw * 0.35, cy - rh * 1.05, cx, cy - rh);
-      ctx.bezierCurveTo(cx + rw * 0.35, cy - rh * 0.95, cx + rw * 0.65, cy - rh * 0.5, cx + rw, cy);
-      ctx.closePath(); ctx.fill();
-      // clods + a little snow dusting on top
-      var sd = pl.seed;
-      for (var k = 0; k < 9; k++) {
-        sd = (sd * 9301 + 49297) % 233280; var r1 = sd / 233280; sd = (sd * 9301 + 49297) % 233280; var r2 = sd / 233280;
-        var ox = (r1 * 1.6 - 0.8) * rw, top = rh * (1 - Math.pow(Math.abs(ox) / rw, 1.6));
-        ctx.fillStyle = k % 3 ? '#3f2a17' : '#7a5230';
-        ctx.beginPath(); ctx.ellipse(cx + ox, cy - top * (0.3 + r2 * 0.6), (5 + r2 * 7) * z, (4 + r1 * 4) * z, r1 * 3, 0, TAU); ctx.fill();
+  // landing-path warning on a hole: pulsing red rings + a flashing label (THIN ICE! / MUD!), stronger when the dog
+  // would land in it
+  function drawHoleWarn(ctx, v, o, z, cx, cy, rx, ry, label) {
+    var wn = o.warn || 0;
+    if (wn > 0.01) {
+      var pulse = 0.5 + 0.5 * Math.sin(v.t * (o.danger ? 16 : 10)), hot = o.danger ? 1 : 0.7;
+      ctx.globalAlpha = wn;
+      for (var ring = 0; ring < 2; ring++) {
+        var ph = (v.t * 1.8 + ring * 0.5) % 1;
+        ctx.strokeStyle = 'rgba(255,40,40,' + (hot * (1 - ph)) + ')'; ctx.lineWidth = Math.max(2, 7 * z);
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx * (1.1 + ph * 0.6), ry * (1.4 + ph * 1.2), 0, 0, TAU); ctx.stroke();
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.beginPath(); ctx.ellipse(cx - rw * 0.12, cy - rh * 0.85, rw * 0.28, rh * 0.12, -0.1, 0, TAU); ctx.fill();
-      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,50,50,' + (0.55 + 0.45 * pulse) * hot + ')'; ctx.lineWidth = Math.max(3, 10 * z);
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.18, ry * 1.55, 0, 0, TAU); ctx.stroke();
+      // bobbing chevrons pointing down at the hole + the label
+      var fs = Math.max(14, Math.round(36 * z)), ly = cy - Math.max(54, 150 * z) - pulse * 8 * Math.max(0.5, z);
+      ctx.fillStyle = 'rgba(255,60,60,' + (0.7 + 0.3 * pulse) + ')';
+      var cw = Math.max(10, 26 * z);
+      ctx.beginPath(); ctx.moveTo(cx - cw, ly + fs * 0.55); ctx.lineTo(cx + cw, ly + fs * 0.55); ctx.lineTo(cx, ly + fs * 0.55 + cw * 0.9); ctx.closePath(); ctx.fill();
+      ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      var lbl = o.danger ? label + '!' : label;
+      ctx.lineWidth = Math.max(3, fs * 0.2); ctx.strokeStyle = '#ffffff'; ctx.strokeText(lbl, cx, ly);
+      ctx.fillStyle = o.danger && pulse > 0.5 ? '#ff1f1f' : '#c92a2a'; ctx.fillText(lbl, cx, ly);
+      ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
+    }
+  }
+  // mud patch (hole variant 'mud'): a churned brown bog in the snow with a muddy apron, slow bubbles, tyre ruts
+  // and a DIRTT ROAD sign on the near side (a wink at the Falkbuilt vs DIRTT court fight)
+  function drawMudPatch(ctx, v, o, z, cx, cy, rx, ry) {
+    var t = v.t + (o.seed || 0) * 0.013;
+    // splattered apron: brown flecks + slush on the snow around it
+    ctx.fillStyle = 'rgba(122,88,56,0.45)'; ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.3, ry * 1.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#7a5230';
+    for (var k = 0; k < 10; k++) {
+      var a = k / 10 * TAU + (o.seed || 0), d = 1.18 + ((k * 7) % 5) * 0.09;
+      ctx.beginPath(); ctx.ellipse(cx + Math.cos(a) * rx * d, cy + Math.sin(a) * ry * d * 1.1, (6 + (k % 3) * 4) * z, (3 + (k % 2) * 2) * z, a, 0, TAU); ctx.fill();
+    }
+    // the bog: dark glossy mud
+    var g = ctx.createRadialGradient(cx, cy + ry * 0.2, 2, cx, cy, rx);
+    g.addColorStop(0, '#2b1a0e'); g.addColorStop(0.55, '#4a3019'); g.addColorStop(1, '#6b4a2b');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU); ctx.fill();
+    // tyre ruts across it
+    ctx.strokeStyle = 'rgba(30,18,8,0.55)'; ctx.lineWidth = Math.max(1, 5 * z);
+    ctx.beginPath(); ctx.ellipse(cx, cy - ry * 0.25, rx * 0.92, ry * 0.18, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy + ry * 0.3, rx * 0.88, ry * 0.18, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    // glossy sheen + slow bubbles popping
+    ctx.strokeStyle = 'rgba(214,180,140,0.45)'; ctx.lineWidth = Math.max(1, 2 * z);
+    ctx.beginPath(); ctx.ellipse(cx - rx * 0.25, cy, rx * 0.3, ry * 0.22, 0, Math.PI * 1.15, Math.PI * 1.7); ctx.stroke();
+    for (var b = 0; b < 3; b++) {
+      var ph = (t * 0.6 + b * 0.37) % 1, bx = cx + (b - 1) * rx * 0.45 + Math.sin(b * 2.1) * rx * 0.1, by = cy + Math.cos(b * 1.7) * ry * 0.3;
+      var br = (3 + ph * 7) * z;
+      ctx.strokeStyle = 'rgba(200,160,115,' + (0.8 * (1 - ph)).toFixed(3) + ')'; ctx.lineWidth = Math.max(1, 2 * z);
+      ctx.beginPath(); ctx.arc(bx, by - br * 0.4, br, Math.PI, TAU); ctx.stroke();
+    }
+    // a lost hard hat half sunk in the mud
+    var hx = cx + rx * 0.42, hy = cy - ry * 0.05;
+    ctx.fillStyle = '#ffd43b'; ctx.strokeStyle = '#3d2a05'; ctx.lineWidth = Math.max(1, 2 * z);
+    ctx.beginPath(); ctx.arc(hx, hy, 15 * z, Math.PI, TAU); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillRect(hx - 20 * z, hy - 2 * z, 40 * z, 4 * z);
+    // dirty snow lip on the far side
+    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z);
+    ctx.beginPath(); ctx.ellipse(cx, cy - 2 * z, rx, ry, 0, Math.PI, TAU); ctx.stroke();
+    // DIRTT ROAD sign on the near side
+    var px = cx - rx - 50 * z, py = v.sy(0);
+    ctx.fillStyle = '#5b3a1e'; ctx.fillRect(px - 3 * z, py - 120 * z, 6 * z, 120 * z);
+    ctx.save(); ctx.translate(px, py - 128 * z); ctx.rotate(Math.PI / 4 + Math.sin(v.t * 2 + o.seed) * 0.04);
+    ctx.fillStyle = '#ffb703'; ctx.strokeStyle = '#212529'; ctx.lineWidth = Math.max(1, 4 * z);
+    ctx.fillRect(-26 * z, -26 * z, 52 * z, 52 * z); ctx.strokeRect(-26 * z, -26 * z, 52 * z, 52 * z);
+    ctx.restore();
+    // a little mud-splat glyph on the sign
+    ctx.fillStyle = '#4a3019';
+    ctx.beginPath(); ctx.ellipse(px, py - 124 * z, 13 * z, 7 * z, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(px - 12 * z, py - 136 * z, 4 * z, 0, TAU); ctx.arc(px + 13 * z, py - 138 * z, 3.5 * z, 0, TAU); ctx.arc(px + 2 * z, py - 142 * z, 3 * z, 0, TAU); ctx.fill();
+    if (z > 0.38) {
+      ctx.font = 'bold ' + Math.round(17 * z) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(33,37,41,0.8)'; ctx.fillText('DIRTT ROAD', px, py - 78 * z);
+      ctx.textBaseline = 'alphabetic';
+    }
+  }
+  // front lip of a mud patch over the stuck dog: brown rim + gloopy splashes settling
+  function drawMudLip(ctx, v, o) {
+    var z = v.z, cx = v.sx(o.x), cy = v.sy(0) + 6 * z, rx = o.w / 2 * z, ry = 32 * z;
+    var g = ctx.createLinearGradient(0, cy, 0, cy + ry);
+    g.addColorStop(0, '#4a3019'); g.addColorStop(1, '#2b1a0e');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI); ctx.lineTo(cx - rx, cy); ctx.closePath(); ctx.fill();
+    // gloop where the dog went in
+    ctx.fillStyle = '#6b4a2b';
+    for (var k = 0; k < 7; k++) { var fx = cx + (k - 3) * 15 * z, fy = cy + 2 * z - Math.max(0, 1 - o.t * 0.8) * (6 + (k % 3) * 5) * z; ctx.beginPath(); ctx.arc(fx, fy, (8 + (k % 3) * 3) * z, 0, TAU); ctx.fill(); }
+    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z);
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0.05, Math.PI - 0.05); ctx.stroke();
+    ctx.strokeStyle = 'rgba(160,122,80,' + Math.max(0, 0.8 - o.t * 0.4) + ')'; ctx.lineWidth = Math.max(1, 3 * z);
+    for (var r = 0; r < 2; r++) {
+      var rk = ((o.t * 0.5 + r * 0.5) % 1);
+      ctx.beginPath(); ctx.ellipse(cx, cy - 2 * z, rx * (0.2 + rk * 0.6), ry * (0.2 + rk * 0.6), 0, 0, TAU); ctx.stroke();
     }
   }
 
