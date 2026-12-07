@@ -1915,13 +1915,13 @@
       }, { x: e.x });
     }
   });
+  // Milestone channels (less clutter): the small ones (HIGH FLYER, ABOVE THE CLOUDS) are only a HUD toast + an
+  // altimeter pulse (ui.js); SPACE / ORBIT keep the big main banner. No star / ring burst on the dog any more.
   E.on('milestone', function (e) {
-    var big = e.id === 'space' || e.id === 'orbit';
-    var col = { highflyer: '#74c0fc', clouds: '#e5dbff', space: '#b197fc', orbit: '#ffd43b' }[e.id] || '#ffffff';
-    FX.banner(e.label, { color: col, stroke: big ? '#1a0f3d' : '#1d3a6b', size: big ? 76 : 56, sub: DL.U.fmtAlt(e.alt) + ' up!', slot: big ? 'main' : 'sub', dur: big ? 2.3 : 2, rays: true, rayColor: col, style: big ? 'pop' : 'drop' });
-    FX.burst('stars', e.x, e.y, { n: big ? 18 : 12, speed: 640, color: col });
-    FX.burst('ring', e.x, e.y, { size: big ? 520 : 320, color: rgba(col, 0.9), flat: 1, lw: 12, add: true });
-    if (big) { FX.flash(col, 0.3); FX.burst('firework', e.x + 300, e.y + 200, { n: 34, speed: 700 }); }
+    if (e.id !== 'space' && e.id !== 'orbit') return;
+    var col = e.id === 'space' ? '#b197fc' : '#ffd43b';
+    FX.banner(e.label, { color: col, stroke: '#1a0f3d', size: 76, sub: DL.U.fmtAlt(e.alt) + ' up!', slot: 'main', dur: 2.3, rays: true, rayColor: col, style: 'pop' });
+    FX.flash(col, 0.3);
   });
   E.on('space', function (e) {
     if (!e.entered) return;

@@ -34,7 +34,7 @@
   var titleDog = null;       // flying dog canvas on the title
   var touchMode = false;
   var lastPointerType = 'mouse';
-  var hud = { toasts: [], timerMax: {}, tutFlapUntil: -1, gaugeTrail: [], lockFlash: 0, beatFlash: 0, beatShown: false };
+  var hud = { toasts: [], timerMax: {}, tutFlapUntil: -1, gaugeTrail: [], lockFlash: 0, beatFlash: 0, beatShown: false, msPulse: {}, fade: {}, fadeAt: {} };
 
   // Input hints follow what the player actually uses: before any input they say ANY KEY (TAP on a touch-only
   // device; during a run any key / mouse button is the one button); after that, the last way the player pressed
@@ -139,7 +139,7 @@
       hud.scores = DL.Storage.getScores();
       hud.todayN = DL.Storage.getTodayFlights(e.dogId);
       hud.dogBest = DL.Storage.getDogBest(e.dogId);
-      hud.toasts.length = 0; hud.timerMax = {}; hud.tutFlapUntil = -1; hud.gaugeTrail.length = 0;
+      hud.toasts.length = 0; hud.timerMax = {}; hud.tutFlapUntil = -1; hud.gaugeTrail.length = 0; hud.msPulse = {}; hud.fade = {};
       hud.beatShown = false; hud.beatFlash = 0; hud.lockFlash = 0;
       hud.warpShow = 0; hud.warpLvl = 0; hud.warpLast = 0; hud.warpPop = 0;
       DL.Dogs.list.forEach(function (d, i) { if (d.id === e.dogId) selIndex = i; });
@@ -148,7 +148,13 @@
     E.on('takeoff', function () { var w = G.world; hud.tutFlapUntil = (w ? w.runTime : 0) + 2.8; });
     E.on('flap', function () { hud.tutFlapUntil = -1; });
     E.on('gaugeLock', function () { hud.lockFlash = 1; });
-    E.on('milestone', function (m) { hud.toasts.push({ kind: 'milestone', label: m.label, sub: U.fmtAlt(m.alt) + ' altitude', t0: uiT, id: m.id }); if (hud.toasts.length > 3) hud.toasts.shift(); });
+    // milestone channels: every milestone pulses its altimeter tick; the small ones (HIGH FLYER, ABOVE THE CLOUDS)
+    // also get a HUD toast, SPACE / ORBIT get FX's big main banner instead (no toast on top of it)
+    E.on('milestone', function (m) {
+      hud.msPulse[m.id] = uiT;
+      if (m.id === 'space' || m.id === 'orbit') return;
+      hud.toasts.push({ kind: 'milestone', label: m.label, sub: U.fmtAlt(m.alt) + ' altitude', t0: uiT, id: m.id }); if (hud.toasts.length > 3) hud.toasts.shift();
+    });
     window.addEventListener('resize', function () { if (current === 'select') centerSelected(false); });
   };
 
@@ -732,11 +738,43 @@
   var zones = [], zoneOn = false, zoneTag = null;
   function zone(x, y, w, h, tag) { if (zoneOn) zones.push({ x0: x, y0: y, x1: x + w, y1: y + h, tag: tag || zoneTag || 'hud' }); }
   UI.hudZones = function () { return zones; };
+  var PANEL_BG = 'rgba(10,22,50,0.64)'; // was .72: the HUD covered ~18% of the screen with near-opaque navy
+
+  // Bottom HUD panels (stamina, power-up timers, the DOM mute / pause buttons) fade to FADE_LO while a ground hazard
+  // or bounce pad (hole, trampoline, bear, ground reindeer) or the dog itself is under them, so the ground lane stays
+  // readable. hud.fade[key] eases toward the target (real time).
+  var FADE_LO = 0.3, FADE_TYPES = { hole: 1, trampoline: 1, bear: 1, reindeer: 1 };
+  function coveredBy(v, w, x0, y0, x1, y1) {
+    var O = DL.Objects, list = w.objects, pad = 26, i;
+    if (v.player) {
+      var hr = 70 * v.z * (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1), dx = v.sx(v.player.x), dy = v.sy(v.player.y);
+      if (dx + hr > x0 && dx - hr < x1 && dy + hr > y0 && dy - hr < y1) return true;
+    }
+    if (!O || !O.extent || !list) return false;
+    for (i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (!FADE_TYPES[o.type] || (o.type === 'reindeer' && o.variant === 'flying')) continue;
+      var e = O.extent(o), sx0 = v.sx(e[0]), sx1 = v.sx(e[1]), sy0 = v.sy(e[3]), sy1 = v.sy(e[2]);
+      if (sx1 > x0 - pad && sx0 < x1 + pad && sy1 > y0 - pad && sy0 < y1 + pad) return true;
+    }
+    return false;
+  }
+  /** eased opacity of a bottom HUD group whose screen rect is (x0, y0)-(x1, y1) */
+  function fadeFor(key, v, w, x0, y0, x1, y1) {
+    var on = G.state === 'flight' && coveredBy(v, w, x0, y0, x1, y1), cur = hud.fade[key] == null ? 1 : hud.fade[key];
+    var dt = U.clamp(uiT - (hud.fadeAt[key] || uiT), 0, 0.1);
+    hud.fadeAt[key] = uiT;
+    cur = U.approach(cur, on ? FADE_LO : 1, on ? 10 : 4, dt);
+    hud.fade[key] = cur;
+    return cur;
+  }
+  /** debug / QA: current bottom-HUD opacities {stamina, timers, chrome} and the toast labels on screen */
+  UI.hudInfo = function () { return { fade: JSON.parse(JSON.stringify(hud.fade)), toasts: hud.toasts.map(function (t) { return t.label; }), pulse: Object.keys(hud.msPulse) }; };
   function panel(ctx, x, y, w, h, r, tint) {
     zone(x, y, w, h);
     ctx.save();
     rr(ctx, x, y, w, h, r);
-    ctx.fillStyle = tint || 'rgba(10,22,50,0.72)';
+    ctx.fillStyle = tint || PANEL_BG;
     ctx.fill();
     ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.stroke();
     // top sheen
@@ -951,8 +989,13 @@
     else if (st === 'flight' || st === 'end') drawFlightHud(ctx, v, w, L, st);
     ctx.restore();
     zoneOn = false;
-    // DOM mute / pause buttons (bottom-right during the HUD)
-    if (current === 'hud') zones.push({ x0: v.w - (v.w <= 680 ? 108 : 118) - 8, y0: v.h - 14 - 48 - 8, x1: v.w, y1: v.h, tag: 'bottom' });
+    // DOM mute / pause buttons (bottom-right during the HUD): fade over hazards like the canvas panels
+    if (current === 'hud') {
+      var cz = { x0: v.w - (v.w <= 680 ? 108 : 118) - 8, y0: v.h - 14 - 48 - 8, x1: v.w, y1: v.h, tag: 'bottom' };
+      zones.push(cz);
+      var ca = st === 'flight' ? fadeFor('chrome', v, w, cz.x0, cz.y0, cz.x1, cz.y1) : 1;
+      if (chrome && Math.abs((+chrome.style.opacity || 1) - ca) > 0.01) chrome.style.opacity = ca > 0.99 ? '' : ca.toFixed(2);
+    } else if (chrome && chrome.style.opacity) chrome.style.opacity = '';
   };
 
   /* ---------------------------------------------------------- dog badge (gauge/ramp) */
@@ -1338,7 +1381,17 @@
       var yy = ay(m.y), got = !!w.flags.milestones[m.id];
       ctx.fillStyle = got ? '#ffd60a' : 'rgba(255,255,255,0.7)';
       rr(ctx, x - 11 * S, yy - 1.5 * S, 22 * S, 3 * S, 1.5 * S); ctx.fill();
-      if (got) icon(ctx, 'star', x + 16 * S, yy, 12 * S);
+      var pa = hud.msPulse[m.id] != null ? uiT - hud.msPulse[m.id] : 9;
+      if (pa < 1.6) {
+        // just reached: the tick pulses (expanding gold rings + a bigger star) instead of a burst on the dog
+        for (var pr = 0; pr < 2; pr++) {
+          var pk = (pa * 1.4 + pr * 0.35) % 1, fade = (1 - pk) * U.clamp((1.6 - pa) / 0.4, 0, 1);
+          ctx.strokeStyle = 'rgba(255,214,10,' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 3 * S;
+          ctx.beginPath(); ctx.arc(x, yy, (10 + 26 * pk) * S, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      var ss = pa < 1.6 ? 1 + 0.8 * Math.max(0, Math.sin(Math.min(1, pa / 1.6) * Math.PI)) : 1;
+      if (got) icon(ctx, 'star', x + 16 * S, yy, 12 * S * ss);
       if (labels) text(ctx, m.label, x - 16 * S, yy, 11 * S, got ? '#ffd60a' : '#e9f1ff', 'right', 800);
     });
     // player marker
@@ -1389,6 +1442,8 @@
     var max = CFG.STAMINA_MAX * w.dog.stats.stamina, k = U.clamp(p.stamina / max, 0, 1);
     var cost = CFG.FLAP_COST * w.dog.stats.flapCost;
     var wings = p.wings > 0, low = k * max < cost * 1.5 && !wings && G.state === 'flight';
+    ctx.save();
+    ctx.globalAlpha = fadeFor('stamina', v, w, x, y, x + bw + 28 * S, y + panelH);
     panel(ctx, x, y, bw + 28 * S, panelH, 14 * S, low && Math.sin(t * 12) > 0 ? 'rgba(110,20,30,0.7)' : null);
     icon(ctx, 'wings', x + 18 * S, y + 17 * S, 20 * S);
     plain(ctx, wings ? 'FREE FLAPS!' : 'FLAP STAMINA', x + 32 * S, y + 16 * S, 11 * S, wings ? '#fff3bf' : '#cfe3ff', 'left', 900);
@@ -1424,6 +1479,7 @@
       ctx.fillStyle = 'rgba(10,22,50,0.55)';
       for (var tt = ck; tt < 1 - ck * 0.3; tt += ck) ctx.fillRect(bx + bw * tt - 1, by + 3, 2, bh - 6);
     }
+    ctx.restore();
     return y;
   }
   // tow kinds -> HUD timer icon / colours / labels (ufo, heli, sleigh, and the rare space rocket ride)
@@ -1458,7 +1514,10 @@
     else { delete hud.timerMax.frozen; add('cold', 'snow', p.cold > 0.04 && !(p.heat > 0.3) && !p.meteor ? p.cold : 0, '#74c0fc', 'COLD', true); }
     if (!items.length) return;
     var r = 22 * S, x = L.pad + r + 2, y = bottom - r - 14 * S;
-    zone(L.pad - 4, y - r - 6 * S, items.length * (r * 2 + 12 * S) + 8, r * 2 + 22 * S, 'timers');
+    var tzw = items.length * (r * 2 + 12 * S) + 8, tzh = r * 2 + 22 * S;
+    zone(L.pad - 4, y - r - 6 * S, tzw, tzh, 'timers');
+    ctx.save();
+    ctx.globalAlpha = fadeFor('timers', v, w, L.pad - 4, y - r - 6 * S, L.pad - 4 + tzw, y - r - 6 * S + tzh);
     items.forEach(function (it) {
       ctx.save();
       ctx.fillStyle = 'rgba(10,22,50,0.72)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
@@ -1472,6 +1531,7 @@
       if (it.val != null) text(ctx, it.val.toFixed(1), x + r * 0.75, y - r * 0.75, 10 * S, '#fff', 'center', 900);
       x += r * 2 + 12 * S;
     });
+    ctx.restore();
   }
 
   // Riding the space super-rocket: the near-dog 'MARS RIDE 1.5s' label must not sit on the rocket hull (and its

@@ -640,6 +640,32 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
+  async clutter(page) {
+    // Art 4 (less clutter): small milestones = HUD toast + altimeter pulse only (no FX banner, no burst on the dog);
+    // SPACE / ORBIT = the big main banner and no toast; bottom HUD panels fade over ground hazards
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 20000, y: 1150, vx: 1500, vy: 900 }); });
+    await sleep(700);
+    let r = await page.evaluate(() => ({ hud: DL.UI.hudInfo(), banners: DL.FX.layoutInfo().banners.map((b) => b.text) }));
+    check(r.hud.toasts.includes('HIGH FLYER') && !r.banners.includes('HIGH FLYER') && r.hud.pulse.includes('highflyer'), 'HIGH FLYER: toast + altimeter pulse, no banner ' + JSON.stringify(r));
+    await page.evaluate(() => { DL.debug.clearObjects(); DL.debug.teleport({ x: 60000, y: 9500, vx: 1500, vy: 600 }); });
+    await sleep(900);
+    r = await page.evaluate(() => ({ hud: DL.UI.hudInfo(), banners: DL.FX.layoutInfo().banners.map((b) => b.text) }));
+    check(r.banners.includes('SPACE') && !r.hud.toasts.includes('SPACE'), 'SPACE: main banner, no toast ' + JSON.stringify(r));
+    await snap(page, 'clutter-space');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 30000, y: 200, vx: 700, vy: 0 }); DL.debug.setPlayer({ onGround: true, y: 0 }); DL.debug.setTimeScale(0.02); });
+    await sleep(300);
+    await page.evaluate(() => { const v = DL.Game.view; DL.debug.spawn('trampoline', v.wx(120), 0, {}); });
+    await sleep(800);
+    const f1 = await page.evaluate(() => DL.UI.hudInfo().fade.stamina);
+    await snap(page, 'clutter-fade');
+    await page.evaluate(() => { DL.Game.world.objects.length = 0; });
+    await sleep(900);
+    const f2 = await page.evaluate(() => DL.UI.hudInfo().fade.stamina);
+    check(f1 < 0.5 && f2 > 0.9, 'stamina panel fades over a trampoline under it and comes back (' + f1 + ' -> ' + f2 + ')');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async results(page) {
     await page.evaluate(() => DL.debug.skipTo('flight', { dog: 'pixel', t: 4 }));
     await page.evaluate(() => DL.debug.forceEnd('landed'));
@@ -1372,7 +1398,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
