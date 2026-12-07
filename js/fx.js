@@ -610,9 +610,13 @@
 
   // Size so the banner (incl. slam overshoot and its sub line) fits inside the SAFE screen margin; on narrow
   // screens a two-word banner wraps onto 2 rows rather than shrinking to an unreadable size.
+  // text scale for the screen: width AND height, so a short landscape phone (915x412) gets text as big relative
+  // to its screen as a 1280x720 desktop does (was width only: banners covered a quarter of a phone's screen)
+  function screenK(v, lo, hi) { return clamp(Math.min(v.w / 1150, v.h / 686), lo, hi); }
+  FX.screenK = function (v) { return screenK(v, 0.5, 1.05); };
   function bannerPx(bn, v) {
     var avail = Math.max(120, v.w - 2 * SAFE);
-    var cap = Math.min(bn.size * clamp(v.w / 1150, 0.5, 1.05), v.h * 0.15);
+    var cap = Math.min(bn.size * screenK(v, 0.5, 1.05), v.h * 0.15);
     if (bn.sw100) cap = Math.min(cap, avail / (bn.sw100 / 100 * 0.34));
     var one = Math.min(cap, avail / (bn.w100 / 100 * 1.12)), px = one, rows = 1;
     if (bn.w100b && one < cap * 0.75) {
@@ -1379,7 +1383,7 @@
     if (popups.length) {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
       baseM(ctx);
-      var zs = clamp(v.z * 1.4, 0.7, 1.3);
+      var zs = clamp(v.z * 1.4, 0.7 * screenK(v, 0.6, 1), 1.3); // floor follows the screen size (phones)
       var zones = DL.UI && DL.UI.hudZones ? DL.UI.hudZones(v.state) : null;
       for (i = 0; i < popups.length; i++) {
         var pu = popups[i], pk = pu.t / pu.dur;
