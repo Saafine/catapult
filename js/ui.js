@@ -485,6 +485,30 @@
     var list = (r.cause === 'roof' && QUIPS.roof) || QUIPS[r.ending] || QUIPS.landed, h = Math.floor((r.dist || 0) * 7 + (r.presents || 0) * 13 + (r.runTime || 0) * 31);
     return list[Math.abs(h) % list.length];
   }
+  // "What happened -> Try this": one specific line about why the run ended (result.why from game.js) + one tip
+  function whyFor(r) {
+    var y = r.why || {}, n = y.flapsLeft || 0, aw = UI.actionWord().toLowerCase();
+    if (r.cause === 'roof') {
+      if (r.jumpQuality === 'early') return ['Jumped ' + (y.earlyMs > 0 ? '~' + y.earlyMs + ' ms ' : '') + 'too early: no lift-off, straight off the roof.', 'Wait for the ring to close on the key: press in the green band (gold = PERFECT).'];
+      if (y.lateMs != null && y.lateMs < 1500) return ['Pressed ' + y.lateMs + ' ms after the lip: the dog had already dropped off.', 'Press a moment sooner, as the ring closes on the key.'];
+      return ['No jump pressed: the dog rode straight off the lip.', 'Press ' + aw + ' when JUMP! shows and the ring closes on the key.'];
+    }
+    if (r.ending === 'splat') {
+      var what = y.slide ? 'Slid along the snow into an ice hole.' : 'Came down right in an ice hole.';
+      if (n < 1) return [what + ' No stamina left to hop.', 'Grab gifts to refill stamina and keep a flap for the landing.'];
+      return [what, 'Flap when HOP! shows: one flap hops over the hole.'];
+    }
+    if (r.ending === 'kaboom') {
+      var f = y.meteorFlaps || 0;
+      return ['Burned up on re-entry' + (f ? ' after ' + f + ' of ' + CFG.METEOR_FLAPS + ' cooling flaps.' : '.'),
+        n < 1 ? 'Save ' + CFG.METEOR_FLAPS + ' flaps of stamina for the way down from space.' : 'Flap ' + CFG.METEOR_FLAPS + '\u00d7 as soon as METEOR! shows, or flap while falling to stay cool.'];
+    }
+    if (r.ending === 'timeout') return ['Still flying when time ran out (old score).', 'There is no time limit any more: fly as far as you can!'];
+    if (y.blackouts) return ['Ran out of air in space and dozed off.', 'The helmet tank lasts ' + CFG.OXYGEN_TIME + ' s: head back down before the AIR bar runs out.'];
+    if (n < 1) return ['Out of stamina: glided down and slid to a stop.', 'Grab gifts for stamina, and flap before you touch the snow.'];
+    return ['Slid to a stop with ' + n + ' flap' + (n === 1 ? '' : 's') + ' still left.', 'Flap on the way down: every flap buys more air time.'];
+  }
+  UI.whyFor = whyFor;
   function townTrack(dist) {
     var km = U.toKm(dist), P = CFG.SIGNPOSTS, prev = { km: 0, name: 'Falkbuilt' }, next = null;
     for (var i = 0; i < P.length; i++) { if (P[i].home) continue; if (P[i].km <= km) prev = P[i]; else { next = P[i]; break; } }
@@ -501,14 +525,17 @@
     head.appendChild(pc);
     portraits.push({ canvas: pc, id: r.dogId, i: 0, kind: 'result' });
     var end = (r.cause === 'roof' && (r.jumpQuality === 'early' ? ENDINGS.roofEarly : ENDINGS.roof)) || ENDINGS[r.ending] || ENDINGS.landed;
-    head.appendChild(el('div', 'rc-title', '<div class="ending ' + r.ending + '"><span class="eico">' + (ENDING_ICON[r.ending] || '') + '</span>' + end[0] + '</div><div class="ending-sub">' + esc(r.dogName) + ' &middot; ' + end[1] + '</div>'));
+    var roof = r.cause === 'roof', why = whyFor(r);
+    head.appendChild(el('div', 'rc-title', '<div class="ending ' + r.ending + '"><span class="eico">' + (ENDING_ICON[r.ending] || '') + '</span>' + end[0] + '</div><div class="ending-sub">' + esc(r.dogName) + ' &middot; ' + esc(why[0]) + '</div>'));
     card.appendChild(head);
+    card.appendChild(el('div', 'why', '<span class="try">Try this</span>' + esc(why[1])));
 
     var dist = el('div', 'dist', '<span class="num">0.00</span><span class="unit">km</span>');
     dist.setAttribute('aria-label', U.fmtKm(r.dist));
     card.appendChild(dist);
     var badges = el('div', 'badges');
-    if (r.isBest) badges.appendChild(el('div', 'newbest stamp', '&#9733; NEW BEST! &#9733;'));
+    if (roof) badges.appendChild(el('div', 'rankpill muted stamp', 'No take-off yet &mdash; make the jump!'));
+    else if (r.isBest) badges.appendChild(el('div', 'newbest stamp', '&#9733; NEW BEST! &#9733;'));
     else if (r.rank) badges.appendChild(el('div', 'rankpill stamp', 'Rank <b>#' + r.rank + '</b> in your Top 10'));
     else badges.appendChild(el('div', 'rankpill muted stamp', 'Not in the Top 10 yet'));
     var fr = falkerRank(r.dist);
@@ -541,7 +568,9 @@
     card.appendChild(ms);
 
     var nt;
-    if (r.isBest) nt = 'New record! ' + (r.prevBest > 0 ? 'You beat your old best by <b>' + fmtGap(r.dist - r.prevBest) + '</b>.' : 'The board is yours.');
+    // no celebratory copy for a run that never left the roof (a first-ever 0.85 km roof miss is technically a record)
+    if (roof) nt = r.best > r.dist ? 'Your best flight: <b>' + U.fmtKm(r.best) + '</b>. Jump at the lip to beat it!' : 'Make the jump at the lip to really fly!';
+    else if (r.isBest) nt = 'New record! ' + (r.prevBest > 0 ? 'You beat your old best by <b>' + fmtGap(r.dist - r.prevBest) + '</b>.' : 'The board is yours.');
     else if (r.next) nt = '<b>' + fmtGap(r.next.dist - r.dist) + '</b> to beat <b>#' + r.next.rank + '</b> (' + U.fmtKm(r.next.dist) + ')';
     else nt = 'Top spot: <b>' + U.fmtKm(r.best) + '</b>';
     card.appendChild(el('div', 'next', '<span class="tgt">&#9678;</span> ' + nt));
@@ -580,7 +609,7 @@
     row.appendChild(btn('<span class="ico">' + SVG.trophy + '</span>TOP 10', '', function () { UI.show('scores', { from: 'results' }); }, 'Top 10'));
     card.appendChild(row);
     card.appendChild(el('div', 'hint', inputMode !== 'keys' ? '' : '<span class="kbd">SPACE</span> fly again &middot; <span class="kbd">&larr;</span> change dog &middot; <span class="kbd">&rarr;</span> top 10'));
-    if (r.isBest) {
+    if (r.isBest && !roof) {
       var cf = el('div', 'confetti');
       var cols = ['#ffd60a', '#ff4d6d', '#4cc9f0', '#80ed99', '#ffffff', '#c77dff'];
       for (var i = 0; i < 46; i++) {

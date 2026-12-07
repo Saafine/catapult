@@ -100,6 +100,7 @@
       stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
       flags: { milestones: {}, signposts: {}, ufoUsed: false, inSpace: false, meteorWarned: false },
       result: null, endTimer: 0,
+      why: { blackouts: 0 }, // what happened, for the results card's "what happened -> try this" line (not hashed, no gameplay effect)
       debugJump: null, autopilot: false
     };
     w.sled.px = w.sled.x; w.sled.py = w.sled.y;
@@ -238,7 +239,7 @@
       var LATE = CFG.JUMP_LATE_TIME || 0;
       var quality = r.ttl > CFG.JUMP_GOOD_TIME ? 'early' : (r.ttl <= CFG.JUMP_PERFECT_TIME && r.ttl >= LATE) ? 'perfect' : 'good';
       if (quality === 'early') {
-        r.early = true; r.quality = 'early';
+        r.early = true; r.quality = 'early'; w.why.pressTtl = r.ttl;
         E.emit('earlyJump', { x: p.x, y: p.y, ttl: r.ttl });
       } else {
         placeOnRamp(r.s);
@@ -407,6 +408,7 @@
     var w = G.world, p = w.player;
     if (p.crashed) return;
     p.crashed = true; w.crashCause = cause || null;
+    w.why.slide = !!p.onGround; w.why.stamina = p.stamina; w.why.meteorFlaps = p.meteorFlaps || 0;
     p.mode = kind === 'kaboom' ? 'crater' : 'splat';
     var vx = p.vx, vy = p.vy;
     p.vx = 0; p.vy = 0; p.y = kind === 'splat' ? -18 : 0;
@@ -430,13 +432,28 @@
       maxAlt: w.stats.maxAlt, maxSpeed: w.stats.maxSpeed, airTime: w.stats.airTime,
       presents: w.stats.presents, bounces: w.stats.bounces, flaps: w.stats.flaps,
       jumpQuality: w.stats.jumpQuality, jumpAcc: w.stats.jumpAcc, jumpTier: w.stats.jumpTier, sweet: w.stats.sweet, runTime: w.runTime,
-      milestones: Object.keys(w.flags.milestones)
+      milestones: Object.keys(w.flags.milestones),
+      why: whyInfo(w)
     };
     w.endTimer = CFG.END_DELAY;
     setState('end');
     E.emit('runEnd', w.result);
   }
   G.endRun = endRun;
+
+  /** Details for the results card's "what happened -> try this" line. */
+  function whyInfo(w) {
+    var p = w.player, y = w.why || {}, cost = CFG.FLAP_COST * w.dog.stats.flapCost, st = p.crashed ? y.stamina : p.stamina;
+    return {
+      earlyMs: y.pressTtl != null ? Math.round((y.pressTtl - CFG.JUMP_GOOD_TIME) / CFG.CUE_SLOWMO * 1000) : null, // real ms before the GOOD window
+      lateMs: y.lateMs != null ? y.lateMs : null,
+      slide: !!y.slide,
+      flapsLeft: Math.floor((st || 0) / cost),
+      meteorFlaps: y.meteorFlaps || 0,
+      hopSeen: y.hopAt != null && w.runTime - y.hopAt < 1.5,
+      blackouts: y.blackouts || 0
+    };
+  }
 
   function finishResults() {
     var w = G.world, r = w.result;
@@ -470,12 +487,14 @@
     // ---- input: one button. action = SPACE / ↑ / W / left click / tap = flap (mash it to break out of an ice
     // block, flap a meteor out). There is no dash down / stomp.
     var act = Input.consume('action'); Input.consume('up'); Input.consume('down');
+    if (act && p.doomed && w.why.lateMs == null && w.stats.jumpQuality === 'missed') w.why.lateMs = Math.round(w.runTime * 1000); // pressed after the lip
     // hole check whenever the dog is coming down low: p.holeRisk (HUD "HOP!", autopilot) = flap now
     var low = !p.onGround && p.y < CFG.LOW_ZONE && p.vy < 0 && !p.frozen;
     var hole = low && !p.meteor && !p.tow ? holeCheck(w, p) : null;
     // sliding along the ground toward a hole: SPACE hops (flap) out of it
     if (p.onGround && !p.meteor && !p.tow && p.vx > 40) hole = holeAheadOnGround(w, p);
     p.holeRisk = !!hole;
+    if (hole) w.why.hopAt = w.runTime;
     if (p.meteor) {
       if (act) meteorFlap();
     } else if (!p.tow && act) {
@@ -677,7 +696,7 @@
       p.oxygen = Math.max(0, p.oxygen - dt / CFG.OXYGEN_TIME);
       if (was >= CFG.OXYGEN_LOW && p.oxygen < CFG.OXYGEN_LOW && p.oxygen > 0) E.emit('oxygen', { phase: 'low', x: p.x, y: p.y });
       if (p.oxygen <= 0 && !p.blackout && !p.meteor) {
-        p.blackout = true;
+        p.blackout = true; w.why.blackouts++;
         E.emit('oxygen', { phase: 'out', x: p.x, y: p.y });
       }
     } else {

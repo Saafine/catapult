@@ -702,6 +702,32 @@ const SCENARIOS = {
     await snap(page, 'results');
   },
 
+  async whyline(page) {
+    // UX 2: the results card says what ended the run + one tip; a run that never left the roof gets no celebration
+    const card = () => page.evaluate(() => ({ sub: (document.querySelector('.results .ending-sub') || {}).textContent || '', why: (document.querySelector('.results .why') || {}).textContent || '',
+      best: !!document.querySelector('.results .newbest'), confetti: !!document.querySelector('.results .confetti'), next: (document.querySelector('.results .next') || {}).textContent || '', r: DL.Game.world.result.why }));
+    await page.evaluate(() => DL.debug.startRun({ dog: 'maple', power: 0.6, jumpQuality: 'early' }));
+    await waitState(page, 'results', 15000);
+    await sleep(400);
+    let c = await card();
+    check(/too early/.test(c.sub) && c.r.earlyMs > 0 && /ring/.test(c.why) && !c.best && !c.confetti && !/New record/.test(c.next), 'early roof miss: why + tip, no celebration ' + JSON.stringify(c));
+    await snap(page, 'why-roof');
+    await page.evaluate(() => DL.debug.startRun({ dog: 'maple', power: 0.6, jumpQuality: 'missed' }));
+    await waitState(page, 'results', 15000);
+    c = await card();
+    check(/No jump pressed/.test(c.sub), 'missed jump: no press ' + c.sub);
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); const x = DL.Game.world.player.x + 2000; DL.debug.spawn('hole', x + 400, 0, { w: 300 }); DL.debug.teleport({ x: x, y: 0, vx: 900, vy: 0 }); DL.debug.setPlayer({ onGround: true, stamina: 0 }); });
+    await waitState(page, 'results', 15000);
+    c = await card();
+    check(/Slid/.test(c.sub) && /No stamina/.test(c.sub) && /gifts/.test(c.why), 'slide into a hole without stamina ' + JSON.stringify(c));
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.setPlayer({ stamina: 0 }); DL.debug.forceEnd('landed'); DL.debug.finishNow(); });
+    await waitState(page, 'results', 6000);
+    await sleep(500);
+    c = await card();
+    check(/Out of stamina/.test(c.sub), 'landed out of stamina ' + c.sub);
+    await snap(page, 'why-landed');
+  },
+
   async scoreboard(page) {
     await page.evaluate(() => {
       DL.debug.clearStorage();
@@ -1425,7 +1451,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

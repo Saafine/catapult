@@ -1982,6 +1982,7 @@
   E.on('results', function (e) {
     bqueue.length = 0;
     for (var i = 0; i < banners.length; i++) { if (banners[i].t < 0 || banners[i]._held) { banners.splice(i, 1); i--; } else fadeOut(banners[i], 0.3); } // no ghost text behind the card
+    if (e && e.cause === 'roof') return; // never left the roof: nothing to celebrate
     if (e && e.isBest) screenFireworks(4.5, 14);
     else if (e && e.rank && e.rank <= 10) screenFireworks(2.5, 5);
   });
