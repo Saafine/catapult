@@ -820,6 +820,21 @@ const SCENARIOS = {
   },
 
 
+  async fpsflag(page) {
+    // ?fps shows a frame-rate readout (bottom-right, no pointer events); no flag or ?fps=0 shows nothing
+    const ready = () => page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
+    check(await page.locator('#fps-meter').count() === 0, 'no FPS meter without ?fps');
+    await page.goto(URL_BASE + '?fps'); await ready();
+    await page.waitForFunction(() => /\d+ FPS/.test((document.getElementById('fps-meter') || {}).textContent || ''), null, { timeout: 3000 });
+    const m = await page.evaluate(() => { const e = document.getElementById('fps-meter'); return { t: e.textContent, pe: getComputedStyle(e).pointerEvents, fps: DL.debug.fpsMeter.fps }; });
+    check(/\d+ FPS/.test(m.t) && /ms/.test(m.t) && m.pe === 'none' && m.fps > 5, '?fps shows the meter (' + JSON.stringify(m) + ')');
+    await page.evaluate(() => DL.debug.skipTo('flight', { t: 0.3 }));
+    await sleep(600);
+    await snap(page, 'fpsflag');
+    await page.goto(URL_BASE + '?fps=0'); await ready();
+    await sleep(300);
+    check(await page.locator('#fps-meter').count() === 0, 'no FPS meter with ?fps=0');
+  },
   async chromepos(page) {
     // UX 3: mute / pause sit top-right during the HUD on every screen shape (out of the thumb zone), clear of the
     // canvas HUD panels; the results card keeps FLY AGAIN on screen at 844x390 and a tap outside the card flies again
@@ -1930,7 +1945,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
