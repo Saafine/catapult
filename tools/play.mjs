@@ -781,6 +781,33 @@ const SCENARIOS = {
     check(r === null, 'seen coach mark does not come back (' + r + ')');
   },
 
+  async chromepos(page) {
+    // UX 3: mute / pause sit top-right during the HUD on every screen shape (out of the thumb zone), clear of the
+    // canvas HUD panels; the results card keeps FLY AGAIN on screen at 844x390 and a tap outside the card flies again
+    for (const [w, h] of [[1280, 720], [390, 844], [844, 390]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 30000, y: 800, vx: 900, vy: 0 }); });
+      await sleep(450);
+      const r = await page.evaluate(() => {
+        const b = document.querySelector('.chrome').getBoundingClientRect();
+        const hit = DL.UI.hudZones().filter((z) => z.x1 > b.left && z.x0 < b.right && z.y1 > b.top && z.y0 < b.bottom && !(z.x0 <= b.left && z.y0 <= b.top && z.x1 >= b.right && z.y1 >= b.bottom));
+        return { top: b.top, right: innerWidth - b.right, bottom: b.bottom, hit: hit.map((z) => z.tag + ' ' + Math.round(z.x0) + ',' + Math.round(z.y0)) };
+      });
+      check(r.top < 20 && r.right < 20 && r.hit.length === 0, w + 'x' + h + ': mute / pause top-right, no HUD panel under them ' + JSON.stringify(r));
+      await snap(page, 'chromepos-' + w + 'x' + h);
+    }
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => DL.debug.skipTo('results', {}));
+    await sleep(900);
+    let r = await page.evaluate(() => { const b = [...document.querySelectorAll('.results .btn')].find((x) => /FLY AGAIN/.test(x.textContent)).getBoundingClientRect(); return { top: b.top, bottom: b.bottom, h: innerHeight }; });
+    check(r.bottom <= r.h && r.top >= 0, '844x390 results: FLY AGAIN on screen without scrolling ' + JSON.stringify(r));
+    await snap(page, 'chromepos-results');
+    await page.mouse.click(12, 200); // outside the card
+    await sleep(300);
+    r = await page.evaluate(() => DL.Game.state);
+    check(r === 'gauge', 'click outside the results card = fly again (' + r + ')');
+  },
+
   async scoreboard(page) {
     await page.evaluate(() => {
       DL.debug.clearStorage();
@@ -1504,7 +1531,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

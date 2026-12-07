@@ -604,12 +604,17 @@
     }
     card.appendChild(meta);
     meta.appendChild(el('div', 'today', '<span class="ico paw">' + SVG.paw + '</span>' + esc(r.dogName) + ' has flown <b>' + (r.todayFlights || 0) + '</b> time' + (r.todayFlights === 1 ? '' : 's') + ' today'));
-    var row = el('div', 'row');
+    var row = el('div', 'row actions');
     row.appendChild(btn('FLY AGAIN', 'primary', function () { G.playAgain(); }, 'Fly again'));
     row.appendChild(btn('CHANGE DOG', '', function () { G.toSelect(); }, 'Change dog'));
     row.appendChild(btn('<span class="ico">' + SVG.trophy + '</span>TOP 10', '', function () { UI.show('scores', { from: 'results' }); }, 'Top 10'));
     card.appendChild(row);
-    card.appendChild(el('div', 'hint', inputMode !== 'keys' ? '' : '<span class="kbd">SPACE</span> fly again &middot; <span class="kbd">&larr;</span> change dog &middot; <span class="kbd">&rarr;</span> top 10'));
+    row.appendChild(el('div', 'hint', inputMode === 'touch' ? 'Tap outside the card to fly again' : inputMode === 'mouse' ? 'Click outside the card to fly again' : '<span class="kbd">SPACE</span> fly again &middot; <span class="kbd">&larr;</span> change dog &middot; <span class="kbd">&rarr;</span> top 10'));
+    // tap / click anywhere outside the card = FLY AGAIN (after the same 0.75 s guard as the hotkeys)
+    s.addEventListener('click', function (e) {
+      if (e.target !== s || current !== 'results' || uiT - shownT < 0.75) return;
+      unlock(); sfx('click'); G.playAgain();
+    });
     if (r.isBest && !roof) {
       var cf = el('div', 'confetti');
       var cols = ['#ffd60a', '#ff4d6d', '#4cc9f0', '#80ed99', '#ffffff', '#c77dff'];
@@ -800,7 +805,12 @@
     hud.fade[key] = cur;
     return cur;
   }
-  /** debug / QA: current bottom-HUD opacities {stamina, timers, chrome} and the toast labels on screen */
+  /** Screen rect of the DOM mute / pause buttons (css .chrome): a row top-right, a column on narrow screens. */
+  function chromeBox(v) {
+    if (v.w <= 680) return { x0: v.w - 10 - 44, y0: 10, x1: v.w - 10, y1: 10 + 44 * 2 + 10 };
+    return { x0: v.w - 12 - 48 * 2 - 10, y0: 12, x1: v.w - 12, y1: 12 + 48 };
+  }
+  /** debug / QA: current bottom-HUD opacities {stamina, timers} and the toast labels on screen */
   UI.hudInfo = function () { return { fade: JSON.parse(JSON.stringify(hud.fade)), toasts: hud.toasts.map(function (t) { return t.label; }), pulse: Object.keys(hud.msPulse) }; };
   function panel(ctx, x, y, w, h, r, tint) {
     zone(x, y, w, h);
@@ -1021,13 +1031,8 @@
     else if (st === 'flight' || st === 'end') drawFlightHud(ctx, v, w, L, st);
     ctx.restore();
     zoneOn = false;
-    // DOM mute / pause buttons (bottom-right during the HUD): fade over hazards like the canvas panels
-    if (current === 'hud') {
-      var cz = { x0: v.w - (v.w <= 680 ? 108 : 118) - 8, y0: v.h - 14 - 48 - 8, x1: v.w, y1: v.h, tag: 'bottom' };
-      zones.push(cz);
-      var ca = st === 'flight' ? fadeFor('chrome', v, w, cz.x0, cz.y0, cz.x1, cz.y1) : 1;
-      if (chrome && Math.abs((+chrome.style.opacity || 1) - ca) > 0.01) chrome.style.opacity = ca > 0.99 ? '' : ca.toFixed(2);
-    } else if (chrome && chrome.style.opacity) chrome.style.opacity = '';
+    // DOM mute / pause buttons: top-right during the HUD too (out of the thumb zone where taps flap)
+    if (current === 'hud') { var cb = chromeBox(v); zones.push({ x0: cb.x0 - 6, y0: 0, x1: v.w, y1: cb.y1 + 6, tag: 'top' }); }
   };
 
   /* ---------------------------------------------------------- dog badge (gauge/ramp) */
@@ -1300,18 +1305,22 @@
       toastY = pad + lh + 10 * S;
       drawWarpCallout(ctx, v, L, pad + sw + 10 * S, pad + Math.min(lh, sh) / 2, 'left', t);
       // ---- top right: best / next target
-      var rw = 220 * S, rh = 74 * S, rx = v.w - pad - rw;
-      panel(ctx, rx, pad, rw, rh, 16 * S, ti.kind === 'beat' ? 'rgba(90,70,0,0.7)' : null);
-      drawTarget(ctx, ti, rx + 14 * S, pad, rw - 28 * S, rh, S, t);
-      drawAltimeter(ctx, v, w, L, v.w - pad - 12 * S, pad + rh + 30 * S, v.h - 92 * S, true);
+      // (left of the mute / pause buttons, or under them when the top row is too tight)
+      var rw = 220 * S, rh = 74 * S, cbx = chromeBox(v), rx = cbx.x0 - 10 - rw, ry = pad;
+      if (rx < cx + cw / 2 + 10) { rx = v.w - pad - rw; ry = cbx.y1 + 8; }
+      panel(ctx, rx, ry, rw, rh, 16 * S, ti.kind === 'beat' ? 'rgba(90,70,0,0.7)' : null);
+      drawTarget(ctx, ti, rx + 14 * S, ry, rw - 28 * S, rh, S, t);
+      drawAltimeter(ctx, v, w, L, v.w - pad - 12 * S, Math.max(ry + rh, cbx.y1) + 30 * S, v.h - 92 * S, true);
     } else {
       // ---- narrow / portrait: stacked plate + chip row
-      var nw = v.w - pad * 2, ph = 118 * S;
+      // the plate leaves the top-right corner to the mute / pause button column
+      var cbn = chromeBox(v), nw = cbn.x0 - 8 - pad, ph = 118 * S, ncx = pad + nw / 2;
       panel(ctx, pad, pad, nw, ph, 18 * S);
-      drawDistance(ctx, v, L, dist, v.w / 2, pad + 28 * S);
-      drawSignBar(ctx, L, dist, v.w / 2, pad + 62 * S, nw - 32 * S);
+      drawDistance(ctx, v, L, dist, ncx, pad + 28 * S);
+      drawSignBar(ctx, L, dist, ncx, pad + 62 * S, nw - 32 * S);
       drawTarget(ctx, ti, pad + 16 * S, pad + 78 * S, nw - 32 * S, 40 * S, S, t, true);
-      var cy = pad + ph + 8 * S, chw = (nw - 16 * S) / 3, chh = 34 * S;
+      nw = v.w - pad * 2;
+      var cy = Math.max(pad + ph + 8 * S, cbn.y1 + 8), chw = (nw - 16 * S) / 3, chh = 34 * S;
       chip(ctx, 'alt', U.fmtAlt(v.player.y), pad, cy, chw, chh, S);
       chip(ctx, 'speed', UI.fmtSpeed(speed), pad + chw + 8 * S, cy, chw, chh, S);
       chip(ctx, 'gift', String(w.stats.presents), pad + (chw + 8 * S) * 2, cy, chw, chh, S, '#ffd60a');

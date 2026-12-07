@@ -78,7 +78,6 @@ html, body {
 
 /* round icon buttons (mute / pause) */
 .chrome { position: absolute; top: calc(12px + var(--safe-t)); right: calc(12px + var(--safe-r)); display: flex; gap: 10px; z-index: 10; pointer-events: none; }
-.screen-hud .chrome { top: auto; bottom: calc(14px + var(--safe-b)); }
 .icon-btn { width: 48px; height: 48px; padding: 0; margin: 0; border-radius: 50%; color: #fff;
   background: rgba(12, 24, 54, 0.62); backdrop-filter: blur(8px);
   box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 2px rgba(255, 255, 255, 0.25); }
@@ -232,6 +231,9 @@ html, body {
 .results { background: radial-gradient(100% 80% at 50% 40%, rgba(8, 18, 45, 0.2), rgba(8, 18, 45, 0.65)); }
 .result-card { max-width: 600px; padding-top: 20px; }
 .result-card .row { margin-top: 10px; }
+/* the action row sticks to the bottom of the (scrolling) card: FLY AGAIN never sits below the fold (844x390) */
+.result-card .row.actions { position: sticky; bottom: -18px; z-index: 2; margin: 10px -26px -18px; padding: 18px 20px 12px;
+  background: linear-gradient(rgba(12, 23, 52, 0), rgba(12, 23, 52, 0.98) 16px); border-radius: 0 0 22px 22px; }
 .result-card .hint { margin-top: 6px; }
 .rc-head { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .rc-dog { width: 112px; height: 74px; flex: none; }
@@ -379,6 +381,9 @@ html, body {
   .today-strip { gap: 5px; }
   .tf-name { font-size: 10.5px; }
   .chrome { top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r)); }
+  .screen-hud .chrome { flex-direction: column; } /* HUD on a narrow screen: a column beside the distance plate */
+  .result-card .row.actions .hint { flex-basis: 100%; margin-top: 4px; }
+  .result-card .row.actions { bottom: -14px; margin: 8px -16px -14px; padding: 16px 10px 10px; }
   .icon-btn { width: 44px; height: 44px; }
 }
 @media (max-height: 640px) and (min-width: 681px) {
@@ -397,6 +402,8 @@ html, body {
 }
 @media (max-height: 520px) {
   .title .chips, .title .hint { display: none; }
+  .result-card .quip { display: none; }
+  .result-card .hint { margin-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
