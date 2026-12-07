@@ -666,6 +666,33 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
+  async hudlayout(page) {
+    // UX 5: one banner per slot at a time (queued, each shown >= FX.BANNER_MIN_SHOW), big crash banners jump the queue;
+    // a new milestone toast replaces the old one; air tank = a labelled bar in the stamina panel
+    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 40000, y: 2500, vx: 1400, vy: 200 }); DL.debug.setTimeScale(0.05); });
+    await sleep(2600); // the PERFECT JUMP! banner clears
+    await page.evaluate(() => { DL.FX.banner('FIRST ONE'); DL.FX.banner('SECOND ONE'); DL.FX.banner('FIRST ONE'); });
+    await sleep(250);
+    const a = await page.evaluate(() => ({ b: DL.FX.layoutInfo().banners.map((x) => x.text), q: DL.FX.bannerQueue() }));
+    await sleep(1100);
+    const b = await page.evaluate(() => ({ b: DL.FX.layoutInfo().banners.filter((x) => !x.fading).map((x) => x.text), q: DL.FX.bannerQueue() }));
+    check(a.b.join() === 'FIRST ONE' && a.q.join() === 'SECOND ONE' && b.b.join() === 'SECOND ONE' && !b.q.length, 'main banners queue one at a time ' + JSON.stringify([a, b]));
+    await page.evaluate(() => { DL.FX.banner('THIRD ONE'); DL.FX.banner('BIG ONE', { size: 104 }); });
+    await sleep(150);
+    const c = await page.evaluate(() => ({ b: DL.FX.layoutInfo().banners.filter((x) => !x.fading).map((x) => x.text), q: DL.FX.bannerQueue() }));
+    check(c.b.join() === 'BIG ONE' && !c.q.length, 'a big crash banner skips the queue ' + JSON.stringify(c));
+    await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('milestone', { id: 'highflyer', label: 'HIGH FLYER', alt: 1200, x: p.x, y: p.y }); });
+    await sleep(400);
+    await page.evaluate(() => { const p = DL.Game.world.player; DL.events.emit('milestone', { id: 'clouds', label: 'ABOVE THE CLOUDS', alt: 3600, x: p.x, y: p.y }); });
+    await sleep(500);
+    const t = await page.evaluate(() => DL.UI.hudInfo().toasts);
+    check(t.join() === 'ABOVE THE CLOUDS', 'a new milestone toast replaces the old one (' + t.join() + ')');
+    await page.evaluate(() => { DL.debug.setPlayer({ helmet: true, oxygen: 0.2 }); });
+    await sleep(500);
+    await snap(page, 'hudlayout');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async results(page) {
     await page.evaluate(() => DL.debug.skipTo('flight', { dog: 'pixel', t: 4 }));
     await page.evaluate(() => DL.debug.forceEnd('landed'));
@@ -1398,7 +1425,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

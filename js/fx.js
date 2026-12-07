@@ -438,9 +438,55 @@
   function killPopups() { for (var i = 0; i < popups.length; i++) if (!popups[i].kill) popups[i].kill = 1; }
 
   var mctx = cv(4, 4).getContext('2d');
+  // Banner queue: one banner per slot at a time. A newcomer waits until the banner showing in its slot has been up
+  // for BANNER_MIN_SHOW s (instead of cross-fading it out at once), then replaces it; queued banners expire after
+  // BANNER_MAX_WAIT s and a repeat of a queued / showing text is dropped. A big main banner (size >= 86: SPLAT /
+  // KABOOM) skips the queue and clears both queues.
+  var BANNER_MIN_SHOW = 0.9, BANNER_MAX_WAIT = 2.2, bqueue = [];
+  FX.BANNER_MIN_SHOW = BANNER_MIN_SHOW;
+  function slotBusy(slot, text) {
+    var busy = null;
+    for (var i = 0; i < banners.length; i++) {
+      var b = banners[i];
+      if (b.slot !== slot || b.fading) continue;
+      if (b.text === text) return 'same';
+      if (b.t < BANNER_MIN_SHOW && b.t < b.dur - 0.1) busy = 'busy';
+    }
+    return busy;
+  }
   FX.banner = function (text, o) {
     o = o || {};
     text = String(text);
+    var slot = o.slot || 'main';
+    if (slot === 'main' && (o.size || 64) >= 86) bqueue.length = 0;
+    else {
+      var busy = slotBusy(slot, text), waiting = bqueue.some(function (q) { return q.slot === slot; });
+      if (busy === 'same' && waiting) return null; // already up: a repeat doesn't queue a second copy
+      if (busy === 'busy' || waiting) {
+        for (var k = bqueue.length - 1; k >= 0; k--) if (bqueue[k].text === text) bqueue.splice(k, 1);
+        bqueue.push({ text: text, o: o, slot: slot, at: realT });
+        if (bqueue.length > 4) bqueue.shift();
+        return null;
+      }
+    }
+    return makeBanner(text, o);
+  };
+  function pumpBanners() {
+    for (var i = 0; i < bqueue.length; i++) {
+      var q = bqueue[i];
+      if (realT - q.at > BANNER_MAX_WAIT) { bqueue.splice(i--, 1); continue; }
+      if (slotBusy(q.slot, q.text) === 'busy') continue;
+      // the first waiting banner of each slot goes up (later ones of the same slot keep waiting)
+      var first = true;
+      for (var j = 0; j < i; j++) if (bqueue[j].slot === q.slot) first = false;
+      if (!first) continue;
+      bqueue.splice(i--, 1);
+      makeBanner(q.text, q.o);
+    }
+  }
+  /** debug: texts waiting in the banner queue */
+  FX.bannerQueue = function () { return bqueue.map(function (q) { return q.text; }); };
+  function makeBanner(text, o) {
     var slot = o.slot || 'main', replacing = false;
     // at most ONE main + ONE sub banner: a newcomer cross-fades the previous one of its slot out in ~0.15 s
     // (no dimmed ghost left behind); a big main (size >= 86: SPLAT/KABOOM) also clears the sub slot.
@@ -477,7 +523,7 @@
     banners.push(bn);
     if (banners.length > 6) banners.shift();
     return bn;
-  };
+  }
   function fadeOut(b, dur) { if (b.fading) return; b.fading = true; b.fadeStart = Math.max(0, b.t); b.fadeDur = dur || 0.15; }
 
   function bakeLetter(ch, px, dpr, st) {
@@ -793,7 +839,7 @@
     while (parts.length) pool.push(parts.pop());
     popups.length = 0; banners.length = 0; bolts.length = 0; emitters.length = 0; lens.length = 0; cracks.length = 0; trail.length = 0; shells.length = 0;
     trauma = 0; flashA = 0; slow.scale = 1; slow.t = 0; slow.dur = 0; hit = 0; kick.x = kick.y = kick.vx = kick.vy = 0;
-    resetWarp(); falk.pending = null;
+    resetWarp(); falk.pending = null; bqueue.length = 0;
   };
 
   /* ------------------------------------------------------------ real-time update */
@@ -820,6 +866,7 @@
     for (i = lens.length - 1; i >= 0; i--) { var l = lens[i]; l.t += dt; l.y += l.vy * dt * U.smoothstep(0.4, 1.5, l.t); if (l.t > l.dur) lens.splice(i, 1); }
     if (toastO) { toastO.t += dt; if (toastO.t > 1.6) toastO = null; }
     cueRing += dt;
+    pumpBanners();
     flushFalked();
     stepWarpStars(dt);
     // screen fireworks shells
@@ -1630,7 +1677,7 @@
   /* ------------------------------------------------------------ event hooks */
   E.on('state', function (e) {
     if (e.to === 'title' || e.to === 'select' || e.to === 'gauge') { trail.length = 0; cracks.length = 0; }
-    if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); shells.length = 0; sparts.length = 0; banners.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
+    if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); shells.length = 0; sparts.length = 0; banners.length = 0; bqueue.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
   });
   E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; });
   E.on('gaugeLock', function (e) {
@@ -1933,6 +1980,7 @@
     FX.banner(e.name.toUpperCase(), { color: '#b2f2bb', stroke: '#0f4a2a', size: 42, sub: e.km + ' km from Calgary', dur: 2.1, slot: 'sub', style: 'drop' });
   });
   E.on('results', function (e) {
+    bqueue.length = 0;
     for (var i = 0; i < banners.length; i++) { if (banners[i].t < 0 || banners[i]._held) { banners.splice(i, 1); i--; } else fadeOut(banners[i], 0.3); } // no ghost text behind the card
     if (e && e.isBest) screenFireworks(4.5, 14);
     else if (e && e.rank && e.rank <= 10) screenFireworks(2.5, 5);

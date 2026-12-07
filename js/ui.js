@@ -153,6 +153,8 @@
     E.on('milestone', function (m) {
       hud.msPulse[m.id] = uiT;
       if (m.id === 'space' || m.id === 'orbit') return;
+      // one toast at a time: a new milestone toast replaces the old one (it slides out) instead of stacking
+      hud.toasts.forEach(function (o) { if (!o.out) o.out = uiT; });
       hud.toasts.push({ kind: 'milestone', label: m.label, sub: U.fmtAlt(m.alt) + ' altitude', t0: uiT, id: m.id }); if (hud.toasts.length > 3) hud.toasts.shift();
     });
     window.addEventListener('resize', function () { if (current === 'select') centerSelected(false); });
@@ -1243,14 +1245,30 @@
       panel(ctx, cx - cw / 2, top, cw, 96 * S, 18 * S);
       drawDistance(ctx, v, L, dist, cx, top + 34 * S);
       drawSignBar(ctx, L, dist, cx, top + 68 * S, cw - 40 * S);
-      // ---- top left: stats
-      var lw = 206 * S, lh = 112 * S;
-      panel(ctx, pad, pad, lw, lh, 16 * S);
-      statRow(ctx, 'alt', U.fmtAlt(v.player.y), 'ALT', pad + 14 * S, pad + 22 * S, S, lw);
-      statRow(ctx, 'speed', UI.fmtSpeed(speed), 'SPEED', pad + 14 * S, pad + 56 * S, S, lw);
-      statRow(ctx, 'gift', String(w.stats.presents), 'GIFTS', pad + 14 * S, pad + 90 * S, S, lw, '#ffd60a');
-      toastY = pad + lh + 12 * S;
-      drawWarpCallout(ctx, v, L, pad + lw + 10 * S, pad + 56 * S, 'left', t);
+      // ---- top left: ALT / SPEED / GIFTS as one compact strip (survival info - stamina, air - lives bottom-left)
+      var sw = 330 * S, sh = 40 * S, lh;
+      if (sw <= cx - cw / 2 - pad - 10 * S) {
+        lh = sh;
+        panel(ctx, pad, pad, sw, sh, 14 * S);
+        var cx0 = pad, cws = [0.34, 0.40, 0.26];
+        [['alt', U.fmtAlt(v.player.y), '#fff'], ['speed', UI.fmtSpeed(speed), '#fff'], ['gift', String(w.stats.presents), '#ffd60a']].forEach(function (c, i) {
+          var cwd = sw * cws[i];
+          if (i) { ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(cx0, pad + 8 * S, 1.5, sh - 16 * S); }
+          icon(ctx, c[0], cx0 + 18 * S, pad + sh / 2, 20 * S);
+          plain(ctx, c[1], cx0 + cwd - 10 * S, pad + sh / 2 + 1, 17 * S, c[2], 'right', 900);
+          cx0 += cwd;
+        });
+      } else {
+        // not enough room left of the distance panel: a slim 3-row column
+        var lw = 170 * S; lh = 88 * S;
+        panel(ctx, pad, pad, lw, lh, 14 * S);
+        statRow(ctx, 'alt', U.fmtAlt(v.player.y), 'ALT', pad + 10 * S, pad + 16 * S, S, lw, null, 15);
+        statRow(ctx, 'speed', UI.fmtSpeed(speed), 'SPEED', pad + 10 * S, pad + 44 * S, S, lw, null, 15);
+        statRow(ctx, 'gift', String(w.stats.presents), 'GIFTS', pad + 10 * S, pad + 72 * S, S, lw, '#ffd60a', 15);
+        sw = lw;
+      }
+      toastY = pad + lh + 10 * S;
+      drawWarpCallout(ctx, v, L, pad + sw + 10 * S, pad + Math.min(lh, sh) / 2, 'left', t);
       // ---- top right: best / next target
       var rw = 220 * S, rh = 74 * S, rx = v.w - pad - rw;
       panel(ctx, rx, pad, rw, rh, 16 * S, ti.kind === 'beat' ? 'rgba(90,70,0,0.7)' : null);
@@ -1319,10 +1337,10 @@
     zoneOn = true;
   }
 
-  function statRow(ctx, ic, val, lbl, x, y, S, lw, col) {
-    icon(ctx, ic, x + 10 * S, y, 22 * S);
+  function statRow(ctx, ic, val, lbl, x, y, S, lw, col, fs) {
+    icon(ctx, ic, x + 10 * S, y, 20 * S);
     plain(ctx, lbl, x + 28 * S, y, 10 * S, '#9fb4d8', 'left', 900);
-    plain(ctx, val, x + lw - 28 * S, y + 1, 19 * S, col || '#fff', 'right', 900);
+    plain(ctx, val, x + lw - 24 * S, y + 1, (fs || 19) * S, col || '#fff', 'right', 900);
   }
   function chip(ctx, ic, val, x, y, w, h, S, col) {
     panel(ctx, x, y, w, h, h / 2);
@@ -1408,16 +1426,17 @@
     var S = L.S, list = hud.toasts, y = y0;
     for (var i = list.length - 1; i >= 0; i--) {
       var to = list[i], age = t - to.t0, life = 3.4;
-      if (age > life) { list.splice(i, 1); continue; }
+      if (age > life || (to.out && t - to.out > 0.25)) { list.splice(i, 1); continue; }
     }
-    var j0 = L.narrow ? Math.max(0, list.length - 2) : 0; // narrow screens: at most 2 toasts
-    for (var j = j0; j < list.length; j++) {
+    // one toast slot: a replaced toast slides out (0.25 s) under the new one sliding in
+    for (var j = 0; j < list.length; j++) {
       var tt = list[j], a = t - tt.t0;
       var inK = U.easeOutBack(U.clamp(a / 0.35, 0, 1)), outK = U.clamp((3.4 - a) / 0.4, 0, 1);
       var tw2 = 230 * S, th = 50 * S;
-      if (L.narrow) y = y0 - (list.length - 1 - j) * (th + 8 * S);
+      if (tt.out) outK = Math.min(outK, 1 - U.clamp((t - tt.out) / 0.25, 0, 1));
+      y = y0;
       var x = L.narrow ? (v.w - tw2) / 2 : L.pad;
-      var dx = (1 - inK) * -(tw2 + 40);
+      var dx = (1 - inK) * -(tw2 + 40) - (tt.out ? (1 - outK) * (tw2 + 40) : 0);
       zone(x + Math.min(0, dx) - 4, y - 4, tw2 + 8, th + 8, 'toast');
       ctx.save();
       ctx.globalAlpha = outK;
@@ -1431,14 +1450,17 @@
       plain(ctx, 'MILESTONE', x + 48 * S, y + 15 * S, 10 * S, '#ffd60a', 'left', 900);
       plain(ctx, tt.label, x + 48 * S, y + 33 * S, 16 * S, '#fff', 'left', 900);
       ctx.restore();
-      y += th + 8 * S;
     }
   }
 
   function drawStamina(ctx, v, w, L, t) {
     var p = w.player, S = L.S;
     var bw = (L.narrow ? Math.min(230, v.w * 0.55) : 270) * (L.narrow ? 1 : S), bh = 18 * S;
-    var x = L.pad, panelH = 54 * S, y = v.h - L.pad - panelH;
+    // survival group: the helmet air tank is a labelled bar under the stamina bar (it used to be a small ring in the
+    // power-up timers row); below CFG.OXYGEN_LOW it grows and pulses red
+    var o2 = p.oxygen != null ? p.oxygen : 1, o2show = (p.helmet || o2 < 0.999) && !p.crashed, o2low = o2show && ((p.helmet && o2 < CFG.OXYGEN_LOW) || p.blackout); // refilling below the helmet line: calm
+    var o2h = o2show ? (o2low ? 40 : 30) * S : 0;
+    var x = L.pad, panelH = 54 * S + o2h, y = v.h - L.pad - panelH;
     var max = CFG.STAMINA_MAX * w.dog.stats.stamina, k = U.clamp(p.stamina / max, 0, 1);
     var cost = CFG.FLAP_COST * w.dog.stats.flapCost;
     var wings = p.wings > 0, low = k * max < cost * 1.5 && !wings && G.state === 'flight';
@@ -1479,6 +1501,17 @@
       ctx.fillStyle = 'rgba(10,22,50,0.55)';
       for (var tt = ck; tt < 1 - ck * 0.3; tt += ck) ctx.fillRect(bx + bw * tt - 1, by + 3, 2, bh - 6);
     }
+    if (o2show) {
+      var oy = y + 54 * S + (o2low ? 6 : 2) * S, ob = (o2low ? 14 : 9) * S, pulse = o2low ? 0.5 + 0.5 * Math.sin(t * 10) : 0;
+      var ocol = p.blackout ? '#ff6b6b' : o2low ? (pulse > 0.5 ? '#ff8787' : '#ffd8a8') : '#63e6be';
+      var secs = Math.ceil(o2 * CFG.OXYGEN_TIME);
+      icon(ctx, 'o2', x + 18 * S, oy + ob / 2, (o2low ? 22 : 18) * S);
+      plain(ctx, p.blackout ? 'NO AIR' : o2low ? 'LOW AIR!' : 'AIR', x + 32 * S, oy + ob / 2, (o2low ? 13 : 11) * S, ocol, 'left', 900);
+      var obx = x + 32 * S + (o2low ? 78 : 40) * S, obw = bx + bw - 30 * S - obx;
+      bar(ctx, obx, oy, obw, ob, o2, ocol, 'rgba(0,0,0,0.35)');
+      plain(ctx, p.helmet ? secs + 's' : '+', bx + bw, oy + ob / 2 + 1, (o2low ? 14 : 12) * S, ocol, 'right', 900);
+      if (o2low && !p.blackout) { ctx.strokeStyle = 'rgba(255,107,107,' + (0.35 + 0.5 * pulse).toFixed(3) + ')'; ctx.lineWidth = 2.5 * S; rr(ctx, x, y, bw + 28 * S, panelH, 14 * S); ctx.stroke(); }
+    }
     ctx.restore();
     return y;
   }
@@ -1500,10 +1533,7 @@
     if (p.boost) add('boost', 'rocket', p.boost.t, '#ff922b', p.boost.n > 1 ? 'ROCKET x' + p.boost.n : 'ROCKET');
     else add('boost', 'rocket', 0);
     add('wings', 'wings', p.wings, '#fff3bf', p.wingsN > 1 ? 'WINGS x' + p.wingsN : 'WINGS');
-    // helmet air tank: shown while the helmet is on (and while it refills after a blackout)
-    var o2 = p.oxygen != null ? p.oxygen : 1, o2show = p.helmet || o2 < 0.999;
-    add('oxygen', 'o2', o2show ? Math.max(0.001, o2) : 0, p.blackout ? '#ff6b6b' : o2 < CFG.OXYGEN_LOW ? (Math.sin(t * 12) > 0 ? '#ff8787' : '#ffd8a8') : '#63e6be',
-        p.blackout ? 'NO AIR' : 'O2', true);
+    // (the helmet air tank is a labelled bar in the stamina panel: drawStamina)
     add('spirit', 'wings', p.spirit ? p.spirit.t : 0, '#e7f0ff', 'ANGEL BOOST');
     add('launch', 'alt', p.launch ? p.launch.t : 0, '#d9a066', 'BEAR KICK');
     if (p.tow) { var ti = towInfo(p.tow.kind); add('tow', ti.ic, p.tow.t, ti.col, ti.short); }
