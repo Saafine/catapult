@@ -39,13 +39,13 @@ const SCENARIOS = {
     await sleep(900);
     const s = await snapshot(page);
     check(s.state === 'title', 'title state, got ' + s.state);
-    // one button: before any input the how-to says ANY KEY (TAP on a touch-only device); afterwards the hints
-    // follow what the player used: a left click -> CLICK, a play key -> ANY KEY. No stomp / right-click hints.
+    // one button: before any input the how-to says TAP (also on a touch-only device); afterwards the hints
+    // follow what the player used: a left click -> CLICK, a play key -> TAP. No stomp / right-click hints.
     const h = await page.evaluate(() => ({ mode: DL.UI.inputMode(), how: document.querySelector('.howto').textContent, hint: document.querySelector('.title .hint').textContent }));
     check(!/stomp|RIGHT-CLICK/i.test(h.how + h.hint), 'no stomp / right-click hints (' + h.how + ')');
     if (MOBILE) check(h.mode === 'touch' && /TAP/.test(h.how), 'touch device shows TAP hints (' + h.mode + ')');
     else {
-      check(h.mode === 'keys' && /ANY KEY/.test(h.how) && !/SPACE/.test(h.how), 'before any input the hints say ANY KEY (' + h.mode + ': ' + h.how + ')');
+      check(h.mode === 'keys' && /TAP/.test(h.how) && !/ANY KEY|SPACE/.test(h.how), 'before any input the hints say TAP (' + h.mode + ': ' + h.how + ')');
       const m = await page.evaluate(() => {
         const out = [], fire = (type, init) => document.documentElement.dispatchEvent(new PointerEvent(type, Object.assign({ bubbles: true }, init)));
         fire('pointerdown', { pointerType: 'mouse', button: 2 }); out.push(DL.UI.inputMode());   // right click: no switch
