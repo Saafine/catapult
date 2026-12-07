@@ -1851,40 +1851,99 @@
   }
 
   /* ------------------------------------------------------------ elves */
-  function drawElf(c, t, cheer, side, hop) {
+  // Trampoline crew: chibi elves in the dogs' ink-outlined cartoon style. Local frame: feet at y = 0, hat tip ~ -140.
+  // side -1 = the elf left of the trampoline (it faces +x, toward it), +1 = right. mode: 'idle' (inner hand grips the
+  // trampoline frame, the other arm sways), 'near' (dog coming: holds on and waves it in), 'boing' (lets go, hops and
+  // cheers with both arms up). hop = lift off the ground (u).
+  var ELF = { ol: '#2a2030', skin: '#ffd3b0', skinD: '#efb08a', green: '#38a852', greenD: '#24773a', red: '#e03131', redD: '#a61e1e', shoe: '#7a4a2a', gold: '#ffcf33' };
+  function drawElf(c, t, mode, side, hop) {
+    var E = ELF, f = -side, cheer = mode === 'boing', wave = mode === 'near';
     c.save();
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    // shadow stays on the ground and shrinks as the elf hops
+    var sk = 1 - Math.min(0.5, hop / 80);
+    c.fillStyle = 'rgba(40,60,90,0.18)'; c.beginPath(); c.ellipse(0, 0, 24 * sk, 5 * sk, 0, 0, TAU); c.fill();
     c.translate(0, -hop);
-    var arm = cheer ? -2.4 + Math.sin(t * 18) * 0.3 : -0.4 + Math.sin(t * 3 + side) * 0.15;
-    // legs + curly boots
-    c.fillStyle = '#c92a2a'; c.fillRect(-11, -30, 8, 24); c.fillRect(3, -30, 8, 24);
-    c.fillStyle = '#5a3825';
-    c.beginPath(); c.ellipse(-8, -5, 10, 6, 0, 0, TAU); c.ellipse(9, -5, 10, 6, 0, 0, TAU); c.fill();
-    c.strokeStyle = '#5a3825'; c.lineWidth = 3; c.beginPath(); c.moveTo(17, -6); c.quadraticCurveTo(24, -10, 20, -15); c.stroke();
-    // tunic
-    c.fillStyle = '#2b9348';
-    c.beginPath(); c.moveTo(-16, -30); c.lineTo(16, -30); c.lineTo(12, -66); c.lineTo(-12, -66); c.closePath(); c.fill();
-    c.fillStyle = '#ffffff'; c.fillRect(-17, -34, 34, 6);
-    c.fillStyle = '#212529'; c.fillRect(-14, -48, 28, 5); c.fillStyle = '#ffd43b'; c.fillRect(-4, -49, 8, 7);
-    // arms
-    for (var s = -1; s <= 1; s += 2) {
-      c.save(); c.translate(s * 13, -62); c.rotate(s * arm * (s === side ? 1 : 0.6));
-      c.fillStyle = '#2b9348'; rr(c, -4, 0, 8, 22, 4); c.fill();
-      c.fillStyle = '#ffd6a5'; c.beginPath(); c.arc(0, 23, 5, 0, TAU); c.fill();
-      c.restore();
+    var bob = cheer ? 0 : Math.sin(t * 4 + side) * 1.2;
+    function ink(w) { c.strokeStyle = E.ol; c.lineWidth = w || 3; c.stroke(); }
+    function limb(x0, y0, x1, y1, w, col) { // outlined round-capped stroke
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.strokeStyle = E.ol; c.lineWidth = w + 5; c.stroke();
+      c.strokeStyle = col; c.lineWidth = w; c.stroke();
     }
+    function hand(x, y, r) { c.fillStyle = E.skin; c.beginPath(); c.arc(x, y, r || 5.5, 0, TAU); c.fill(); ink(2.5); }
+    // arms: shoulder points; the far (outer) arm is drawn behind the body
+    var shY = -60 + bob, inX = f * 10, outX = -f * 10;
+    var outHand = cheer ? [-f * 24, -100 + Math.sin(t * 16) * 6] : wave ? [-f * 26 + Math.sin(t * 12) * 6, -92 + Math.cos(t * 12) * 4] : [-f * 17, -38 + Math.sin(t * 3 + side) * 2];
+    var inHand = cheer ? [f * 22, -104 + Math.sin(t * 16 + 1.5) * 6] : [f * 33, -50];   // the trampoline frame top is ~ -52
+    limb(outX, shY, outHand[0], outHand[1], 8, E.greenD); hand(outHand[0], outHand[1]);
+    // legs: red-and-white striped stockings, curly bell shoes (toes point toward the trampoline)
+    for (var L = -1; L <= 1; L += 2) {
+      var lx = L * 6.5, kick = cheer ? L * 3 : 0;
+      c.save(); c.beginPath(); rr(c, lx - 4.5 + kick, -36, 9, 30, 4.5);
+      c.fillStyle = E.red; c.fill(); c.clip();
+      c.fillStyle = '#fff'; for (var st = -32; st < -6; st += 8) c.fillRect(lx - 6 + kick, st, 12, 4);
+      c.restore(); c.beginPath(); rr(c, lx - 4.5 + kick, -36, 9, 30, 4.5); ink(2.5);
+      var sx = lx + kick;
+      c.fillStyle = E.shoe; c.beginPath();
+      c.moveTo(sx - 7, -2); c.quadraticCurveTo(sx - 8, -11, sx, -10); c.quadraticCurveTo(sx + f * 12, -9, sx + f * 16, -15);
+      c.quadraticCurveTo(sx + f * 19, -6, sx + f * 10, -1); c.closePath(); c.fill(); ink(2.5);
+      c.fillStyle = E.gold; c.beginPath(); c.arc(sx + f * 16, -16, 2.8, 0, TAU); c.fill(); ink(1.8);
+    }
+    // tunic: flared, zig-zag hem, darker on the back half
+    c.beginPath(); c.moveTo(-11, -66 + bob); c.lineTo(11, -66 + bob); c.lineTo(19, -31);
+    for (var z = 0; z < 4; z++) { var zx = 19 - (z + 0.5) * 9.5; c.lineTo(zx, -24); c.lineTo(zx - 4.75, -31); }
+    c.closePath();
+    c.fillStyle = E.green; c.fill();
+    c.save(); c.clip(); c.fillStyle = E.greenD; c.fillRect(-f * 30 - 15, -70, 30, 50); c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(f * 3, -66, f * 5, 34); c.restore();
+    ink(3);
+    // belt + gold buckle
+    c.fillStyle = '#2b2530'; c.fillRect(-16, -47 + bob * 0.5, 32, 6); c.strokeStyle = E.ol; c.lineWidth = 1.5; c.strokeRect(-16, -47 + bob * 0.5, 32, 6);
+    c.fillStyle = E.gold; c.beginPath(); rr(c, f * 2 - 5, -49 + bob * 0.5, 10, 10, 2); c.fill(); ink(2);
+    c.fillStyle = '#2b2530'; c.fillRect(f * 2 - 2, -46 + bob * 0.5, 4, 4);
+    // collar: red points
+    c.fillStyle = E.red; c.beginPath(); c.moveTo(-13, -67 + bob);
+    for (var q = 0; q < 4; q++) { var qx = -13 + q * 6.5; c.lineTo(qx + 3.25, -59 + bob); c.lineTo(qx + 6.5, -67 + bob); }
+    c.closePath(); c.fill(); ink(2.2);
+    // near (inner) arm in front: grips the frame, or cheers
+    limb(inX, shY, inHand[0], inHand[1], 8, E.green);
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(inX + (inHand[0] - inX) * 0.72, shY + (inHand[1] - shY) * 0.72, 4.6, 0, TAU); c.fill(); ink(1.8); // cuff
+    hand(inHand[0], inHand[1]);
     // head
-    c.fillStyle = '#ffd6a5';
-    c.beginPath(); c.moveTo(-14, -82); c.lineTo(-26, -92); c.lineTo(-13, -76); c.fill();
-    c.beginPath(); c.moveTo(14, -82); c.lineTo(26, -92); c.lineTo(13, -76); c.fill();
-    c.beginPath(); c.arc(0, -80, 15, 0, TAU); c.fill();
-    c.fillStyle = '#ff8787'; c.beginPath(); c.arc(-8, -75, 4, 0, TAU); c.arc(8, -75, 4, 0, TAU); c.fill();
-    c.fillStyle = '#212529'; c.beginPath(); c.arc(-5, -82, 2.2, 0, TAU); c.arc(5, -82, 2.2, 0, TAU); c.fill();
-    c.strokeStyle = '#7a2e1d'; c.lineWidth = 2; c.beginPath(); c.arc(0, -78, cheer ? 6 : 4, 0.2, Math.PI - 0.2); c.stroke();
-    // hat
-    var flop = Math.sin(t * 5 + side) * 4 + (cheer ? 10 : 0);
-    c.fillStyle = '#d62828'; c.beginPath(); c.moveTo(-16, -90); c.quadraticCurveTo(-4, -130, side * 18 + flop, -128); c.quadraticCurveTo(8, -110, 16, -90); c.closePath(); c.fill();
-    c.fillStyle = '#ffffff'; c.fillRect(-17, -94, 34, 7);
-    c.beginPath(); c.arc(side * 18 + flop, -128, 6, 0, TAU); c.fill();
+    var hx = f * 2, hy = -86 + bob + (cheer ? -2 : 0);
+    function ear(e) { // e = +1 front (facing side), -1 back
+      // long and pointing out sideways (a little up), not straight up like horns
+      var ex0 = hx + e * f * 13, k = e * f;
+      c.fillStyle = E.skin; c.beginPath(); c.moveTo(ex0, hy - 5); c.quadraticCurveTo(ex0 + k * 14, hy - 8, ex0 + k * 22, hy - 12);
+      c.quadraticCurveTo(ex0 + k * 14, hy + 3, ex0 - k * 1, hy + 5); c.closePath(); c.fill(); ink(2.5);
+      c.fillStyle = E.skinD; c.beginPath(); c.moveTo(ex0 + k * 2, hy - 2); c.quadraticCurveTo(ex0 + k * 12, hy - 5, ex0 + k * 18, hy - 9); c.quadraticCurveTo(ex0 + k * 11, hy + 1, ex0 + k * 2, hy + 2); c.fill();
+    }
+    ear(-1);
+    c.fillStyle = E.skin; c.beginPath(); c.ellipse(hx, hy, 17, 16, 0, 0, TAU); c.fill(); ink(3);
+    ear(1);
+    // face (turned toward the trampoline)
+    var fx = hx + f * 4;
+    c.fillStyle = 'rgba(255,120,120,0.55)'; c.beginPath(); c.arc(fx - 9, hy + 5, 4, 0, TAU); c.arc(fx + 9, hy + 5, 4, 0, TAU); c.fill();
+    var blink = !cheer && (Math.sin(t * 1.7 + side * 2) > 0.985);
+    c.fillStyle = E.ol;
+    for (var ey = -1; ey <= 1; ey += 2) {
+      var ex = fx + ey * 6;
+      if (blink || cheer) { c.beginPath(); c.arc(ex, hy - 1, 3, Math.PI * 1.1, Math.PI * 1.9); c.strokeStyle = E.ol; c.lineWidth = 2.2; c.stroke(); }
+      else { c.beginPath(); c.ellipse(ex, hy - 2, 2.6, 3.4, 0, 0, TAU); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + 0.9, hy - 3.2, 1.1, 0, TAU); c.fill(); c.fillStyle = E.ol; }
+    }
+    c.strokeStyle = E.ol; c.lineWidth = 2; c.beginPath(); c.moveTo(fx - 9, hy - 9); c.lineTo(fx - 4, hy - 10); c.moveTo(fx + 4, hy - 10); c.lineTo(fx + 9, hy - 9); c.stroke(); // brows
+    c.fillStyle = E.skinD; c.beginPath(); c.arc(fx + f * 1.5, hy + 2, 2.6, 0, TAU); c.fill();                                                  // nose
+    if (cheer || wave) { c.fillStyle = '#8a2b2b'; c.beginPath(); c.moveTo(fx - 5, hy + 7); c.quadraticCurveTo(fx, hy + 15, fx + 5, hy + 7); c.closePath(); c.fill(); ink(1.8); }
+    else { c.strokeStyle = E.ol; c.lineWidth = 2; c.beginPath(); c.arc(fx, hy + 5, 4.5, 0.25, Math.PI - 0.25); c.stroke(); }
+    // hat: striped, floppy tip toward the back, gold bell on the end
+    var flop = Math.sin(t * 5 + side) * 3 + (cheer ? 8 : 0), tipX = -f * (20 + flop), tipY = hy - 46 + (cheer ? 6 : 0);
+    c.beginPath(); c.moveTo(hx - 16, hy - 9); c.quadraticCurveTo(hx - 6, hy - 44, hx + tipX, tipY); c.quadraticCurveTo(hx + 6, hy - 30, hx + 16, hy - 9); c.closePath();
+    c.fillStyle = E.red; c.fill();
+    c.save(); c.clip(); c.strokeStyle = '#fff'; c.lineWidth = 4;
+    for (var hs = 0; hs < 3; hs++) { var hyy = hy - 20 - hs * 9; c.beginPath(); c.moveTo(hx - 24, hyy + 6); c.lineTo(hx + 24, hyy - 6); c.stroke(); }
+    c.fillStyle = E.redD; c.fillRect(hx - f * 24 - 6, hy - 50, 12, 44); c.restore();
+    c.beginPath(); c.moveTo(hx - 16, hy - 9); c.quadraticCurveTo(hx - 6, hy - 44, hx + tipX, tipY); c.quadraticCurveTo(hx + 6, hy - 30, hx + 16, hy - 9); ink(3);
+    c.fillStyle = '#fff'; c.beginPath(); rr(c, hx - 19, hy - 14, 38, 9, 4.5); c.fill(); ink(2.5);                              // fur band
+    c.fillStyle = E.gold; c.beginPath(); c.arc(hx + tipX, tipY, 4.5, 0, TAU); c.fill(); ink(2);                                  // bell
     c.restore();
   }
 
@@ -2787,11 +2846,11 @@
       ctx.beginPath(); ctx.moveTo(-134, -60); ctx.quadraticCurveTo(0, -60 + b * 2, 134, -60); ctx.stroke();
       ctx.strokeStyle = 'rgba(255,212,59,0.9)'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(-60, -62); ctx.quadraticCurveTo(0, -62 + b * 2, 60, -62); ctx.stroke();
-      // elves either side: wave the dog in, cheer and hop on a bounce
-      var hop = boing ? Math.abs(Math.sin(bt * 9)) * 34 * Math.max(0, 1 - bt / 0.9) : (o.near ? Math.abs(Math.sin(v.t * 6 + o.seed)) * 6 : 0);
+      // elves either side hold the frame: wave the dog in, then let go, cheer and hop on a bounce
+      var hop = boing ? Math.abs(Math.sin(bt * 9)) * 34 * Math.max(0, 1 - bt / 0.9) : 0;
       for (var e = -1; e <= 1; e += 2) {
-        ctx.save(); ctx.translate(e * 192, 0);
-        drawElf(ctx, v.t + o.seed + e, boing || o.near, e, hop * (e > 0 ? 1 : 0.85));
+        ctx.save(); ctx.translate(e * 190, 0);
+        drawElf(ctx, v.t + o.seed + e, boing ? 'boing' : o.near ? 'near' : 'idle', e, hop * (e > 0 ? 1 : 0.85));
         ctx.restore();
       }
     },
