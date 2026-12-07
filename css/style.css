@@ -62,8 +62,10 @@ html, body {
 .btn.primary { background: linear-gradient(#ffe45c, #ffc300); box-shadow: 0 5px 0 var(--gold-d), 0 10px 22px rgba(0, 0, 0, 0.3), inset 0 1px 0 #fff6b0; }
 .btn.primary.focus { box-shadow: 0 5px 0 var(--gold-d), 0 10px 22px rgba(0, 0, 0, 0.3), 0 0 0 3px #fff, 0 0 26px rgba(255, 214, 10, 0.75); }
 .btn.primary:active { box-shadow: 0 1px 0 var(--gold-d); }
-.btn.ghost { background: rgba(255, 255, 255, 0.12); color: #fff; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 2px rgba(255, 255, 255, 0.35); backdrop-filter: blur(6px); }
-.btn.ghost.focus { box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 2px var(--gold), 0 0 20px rgba(255, 214, 10, 0.45); }
+/* secondary buttons: solid navy (they used to be 12% white glass, which let the factory / skyline show through and made
+   TOP 10 / SETTINGS hard to read on the title) */
+.btn.ghost { background: linear-gradient(#26386e, #17244d); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45); box-shadow: 0 4px 0 #0b1330, 0 8px 18px rgba(0, 0, 0, 0.3), inset 0 0 0 2px rgba(255, 255, 255, 0.4); }
+.btn.ghost.focus { box-shadow: 0 4px 0 #0b1330, 0 8px 18px rgba(0, 0, 0, 0.3), inset 0 0 0 2px var(--gold), 0 0 20px rgba(255, 214, 10, 0.45); }
 .btn.danger { background: linear-gradient(#ff6b6b, #d6334a); color: #fff; box-shadow: 0 5px 0 var(--red-d), 0 10px 22px rgba(0, 0, 0, 0.3); }
 .btn.small { font-size: 13px; padding: 10px 14px; }
 .btn.big { font-size: 26px; padding: 18px 44px; border-radius: 18px; }
