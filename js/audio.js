@@ -982,7 +982,6 @@
   on('meteorOut', function () { A.play('cooled'); });
   on('crash', function (e) { A.play(e.kind === 'splat' ? 'splat' : 'kaboom'); });
   on('milestone', function (e) { A.play(e.id === 'space' || e.id === 'orbit' || e.id === 'moon' ? 'fanfareBig' : 'milestone'); });
-  on('aurora', function () { A.play('sweet'); });
   on('jobsite', function (e) { if (e.phase === 'bounce') A.play('boing'); else if (e.phase === 'pass') A.play('good'); else if (e.phase === 'hook') A.play('push'); });
   on('station', function (e) { if (e.phase === 'catch') A.play('satClank'); });
   on('signpost', function (e) { if (e.km >= 1) A.play('signpost'); });

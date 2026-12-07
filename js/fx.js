@@ -1897,8 +1897,7 @@
     else if (e.phase === 'bounce') { FX.popup('PANEL BOUNCE!', e.x, e.y + 120, { color: '#ffd8a8', size: 34 }); FX.shake(0.2); FX.kick(0, -8); }
     else if (e.phase === 'hook') FX.popup('CRANE RIDE!', e.x, e.y + 130, { color: '#ffe066', size: 34 });
   });
-  // space levels (objects.js): aurora curtain, Canadarm station
-  E.on('aurora', function (e) { if (e) { FX.popup('AURORA! +stamina +air', e.x, e.y + 160, { color: '#b2f2bb', size: 34 }); FX.burst('sparkle', e.x, e.y, { n: 24, speed: 600, color: '#b2f2bb' }); } });
+  // space levels (objects.js): Canadarm station
   E.on('station', function (e) {
     if (!e) return;
     if (e.phase === 'catch') { FX.banner('CANADARM CATCH!', { color: '#ffffff', stroke: '#c92a2a', size: 62, sub: 'air tank refilled', style: 'pop', rays: true, rayColor: '#ffc9c9', dur: 1.8 }); FX.shake(0.25); }

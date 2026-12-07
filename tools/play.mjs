@@ -1105,29 +1105,25 @@ const SCENARIOS = {
   },
 
   async spacelevels(page) {
-    // space altitude levels: aurora curtains (SPACE band), the Canadarm station (ORBIT), debris above it, MOON SHOT + cap
+    // space altitude levels: the Canadarm station (ORBIT), debris above it, MOON SHOT + cap
     const r = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, C = DL.CFG, out = { ev: [] };
-      ['aurora', 'station', 'milestone'].forEach((n) => DL.events.on(n, (e) => out.ev.push(n + ':' + (e.phase || e.id || ''))));
+      ['station', 'milestone'].forEach((n) => DL.events.on(n, (e) => out.ev.push(n + ':' + (e.phase || e.id || ''))));
       DL.events.on('tow', (e) => out.ev.push('tow:' + e.kind + ':' + e.phase));
       const P = () => G.world.player;
       D.startRun({ dog: 'maple', seed: 31 });
-      // aurora: fly through -> stamina + air
-      D.teleport({ x: 96000, y: 11000, vx: 1300, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 20, oxygen: 0.4 });
-      let o = O.spawn(G.world, 'aurora', 96500, 11000);
-      D.fastForward(1.5, () => o.used); out.aurora = { used: !!o.used, stamina: Math.round(P().stamina), oxygen: +P().oxygen.toFixed(2) };
       // station: climb past ORBIT - armAt on the no-input path -> the arm catches the dog, refills the tank, throws it
       D.teleport({ x: 120000, y: C.ORBIT_Y - 700, vx: 1300, vy: 260 }); D.clearObjects(true); G.world.stationZ = null; D.setPlayer({ oxygen: 0.2 });
       D.fastForward(0.2, () => G.world.objects.some((ob) => ob.type === 'station'));
       const st = G.world.objects.find((ob) => ob.type === 'station');
       D.fastForward(5, () => P().tow && P().tow.kind === 'canadarm'); out.caught = !!(P().tow && P().tow.kind === 'canadarm'); out.oxyCaught = +P().oxygen.toFixed(2);
       const vx0 = P().vx; D.fastForward(3, () => !P().tow); out.thrown = { dvx: Math.round(P().vx - vx0), oxygen: +P().oxygen.toFixed(2), spawned: !!st };
-      // the generated mix: aurora curtains only in the SPACE band, debris only above ORBIT
-      const mix = { auroraLow: 0, auroraHigh: 0, debrisLow: 0, debrisHigh: 0 };
+      // the generated mix: debris only above ORBIT
+      const mix = { debrisLow: 0, debrisHigh: 0 };
       for (let s = 0; s < 4; s++) {
         D.startRun({ dog: 'maple', seed: 600 + s }); const w = G.world; w.objects = [];
         for (let i = 30; i < 50; i++) for (let b = 4; b <= 10; b++) O._genCell(w, i, b);
-        w.objects.forEach((ob) => { const hi = ob.y >= C.ORBIT_Y; if (ob.type === 'aurora') mix[hi ? 'auroraHigh' : 'auroraLow']++; if (ob.debris) mix[hi ? 'debrisHigh' : 'debrisLow']++; });
+        w.objects.forEach((ob) => { const hi = ob.y >= C.ORBIT_Y; if (ob.debris) mix[hi ? 'debrisHigh' : 'debrisLow']++; });
       }
       out.mix = mix;
       // MOON SHOT + the hard cap
@@ -1138,9 +1134,8 @@ const SCENARIOS = {
       return out;
     });
     console.log('   space levels:', JSON.stringify(r));
-    check(r.aurora.used && r.aurora.stamina >= 45 && r.ev.includes('aurora:'), 'aurora curtain: flying through gives stamina (' + JSON.stringify(r.aurora) + ')');
     check(r.thrown.spawned && r.caught && r.oxyCaught === 1 && r.thrown.dvx > 800 && r.ev.includes('station:catch') && r.ev.includes('tow:canadarm:end'), 'Canadarm station catches the dog at ORBIT, refills its air and throws it forward (' + JSON.stringify(r.thrown) + ')');
-    check(r.mix.auroraLow > 0 && !r.mix.auroraHigh && r.mix.debrisHigh > 0 && !r.mix.debrisLow, 'aurora curtains in the SPACE band, debris above ORBIT (' + JSON.stringify(r.mix) + ')');
+    check(r.mix.debrisHigh > 0 && !r.mix.debrisLow, 'debris above ORBIT only (' + JSON.stringify(r.mix) + ')');
     check(r.ev.includes('milestone:moon') && r.moon.maxY <= r.moon.cap && r.moon.maxY > r.moon.cap - 200, 'MOON SHOT milestone, hard altitude cap (' + JSON.stringify(r.moon) + ')');
     check(r.moon.alt === '384,400 km' && r.moon.above === '384,400 km' && r.moon.orbit === '400 km', 'altimeter: MOON SHOT reads 384,400 km and stops counting there');
     await page.evaluate(() => { const D = DL.debug, G = DL.Game, C = DL.CFG; D.teleport({ x: 130000, y: C.ORBIT_Y - 400, vx: 1300, vy: 120 }); D.clearObjects(true); G.world.stationZ = null; });
@@ -1269,7 +1264,7 @@ const SCENARIOS = {
       // they actually get generated in space cells
       const w = G.world; D.clearObjects(true); w.noSpawn = false;
       for (let i = 100; i < 160; i++) for (let bb = 4; bb < 6; bb++) DL.Objects._genCell(w, i, bb);
-      out.gen = { sat: w.objects.filter((o) => o.type === 'satellite').length, other: w.objects.filter((o) => !['present', 'rocket', 'satellite', 'aurora'].includes(o.type)).map((o) => o.type) };
+      out.gen = { sat: w.objects.filter((o) => o.type === 'satellite').length, other: w.objects.filter((o) => !['present', 'rocket', 'satellite'].includes(o.type)).map((o) => o.type) };
       DL.events.off('sat', h);
       return out;
     });

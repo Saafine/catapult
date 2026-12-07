@@ -115,11 +115,9 @@
     // afterKm: its bottom gift on the dog's predicted path, the centre `lift` u above it, placed when the sign is
     // within `lead` u of the right screen edge
     signRing: { afterKm: 116, lead: 1400, r: 200, lift: 200, minY: 420 },
-    // space levels. SPACE band (SPACE_Y..ORBIT_Y): aurora curtains to fly through (`chance` per sky cell, own stream):
-    // +stamina, +oxygen, +vx once each. ORBIT: the Canadarm station, once per run, placed on the dog's path ahead the
+    // space levels. ORBIT: the Canadarm station, once per run, placed on the dog's path ahead the
     // first time it climbs past ORBIT_Y - `armAt`; the arm catches the dog within catchR, holds it holdT s (oxygen
     // refilled) and throws it forward. Above ORBIT: debris (small satellites, `debris` chance per cell). ALT_CAP: core.
-    aurora: { chance: 0.3, w: 560, h: 1900, stamina: 30, oxygen: 0.3, vx: 350 },
     station: { armAt: 900, ahead: 1300, armY: 420, armL: 360, catchR: 330, holdT: 1.3, releaseVx: 1600, releaseVy: 300 },
     debris: { chance: 0.45, sc: 0.55 },
     // Falkbuilt jobsite set piece every `every` km from `first` (moved on by `shift` km when within `avoid` km of a town
@@ -209,7 +207,6 @@
     lake: { w: 3600, h: 40, y: 0 },
     gondola: { w: 4200, h: 1700, y: 0 },
     icecastle: { w: 760, h: 300, y: 0, n: 0 },
-    aurora: { w: 560, h: 1900 },
     jobsite: { w: 2600, h: 1300, y: 0 },
     station: { w: 1300, h: 560, r: 300 },
     satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
@@ -449,7 +446,6 @@
       // space levels (own stream: the band above is laid out exactly as before)
       var rs = cellRng(w, i, 200 + b), cs = new Cell(w, rs, x0, x1, true);
       cs.air = c.air;
-      if (y0 < CFG.ORBIT_Y && rs.chance(T.aurora.chance)) cs.place('aurora', y0 + BAND / 2 - 50, y0 + BAND / 2 + 50, 700);
       if (y0 >= CFG.ORBIT_Y && rs.chance(T.debris.chance)) cs.place('satellite', lo, hi, 200, { debris: true, sc: T.debris.sc, vx: rs.range(-320, 120), ang: rs.range(0, TAU), spin: rs.range(-1.4, 1.4), v: rs.int(0, 1) });
       return;
     }
@@ -1269,19 +1265,6 @@
           }
           break;
         }
-        case 'aurora': {
-          // fly through the curtain: +stamina, +air, a little push (once per curtain)
-          if (!o.used && flying && !p.crashed && Math.abs(p.x - o.x) < o.w / 2 && Math.abs(p.y - o.y) < o.h / 2) {
-            var AU = T.aurora;
-            o.used = true; o.t = 0;
-            p.stamina = Math.min(CFG.STAMINA_MAX * dog.stamina, p.stamina + AU.stamina);
-            if (p.helmet) p.oxygen = Math.min(1, p.oxygen + AU.oxygen);
-            p.vx += AU.vx;
-            for (var au = 0; au < 24; au++) part('snow', p.x + rnd(-120, 120), p.y + rnd(-200, 200), rnd(-200, 200), rnd(-200, 200), rnd(0.6, 1.2), rnd(8, 14), Math.random() < 0.5 ? '#b2f2bb' : '#d0bfff', { g: 0, drag: 1.2 });
-            E.emit('aurora', { x: p.x, y: p.y, obj: o });
-          }
-          break;
-        }
         case 'station': {
           // the Canadarm catches the dog (within catchR of the arm's reach below the station), refills its air and
           // throws it forward
@@ -1616,7 +1599,6 @@
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
       case 'satellite': k = o.sc || 1; return [x - 270 * k, x + 270 * k, y - 270 * k, y + 270 * k];
       case 'jobsite': return [x + T.jobsite.padX - 240, x + T.jobsite.mastX + 400, -20, T.jobsite.jibY + 200];
-      case 'aurora': return [x - o.w / 2 - 120, x + o.w / 2 + 120, y - o.h / 2 - 40, y + o.h / 2 + 90];
       case 'station': return [x - 1100, x + 680, y - 820, y + 300];
       case 'truck': return [x - 620, x + 340, -130, 300];
       case 'bear': return o.variant === 'ram' ? [x - 180, x + 200, -10, 420] : [x - 180, x + 180, -10, 400];
@@ -1642,7 +1624,7 @@
     return [x - 150, x + 150, y - 150, y + 150];
   };
 
-  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, aurora: 1, station: 1, jobsite: 1 };   // culled by O.extent
+  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, station: 1, jobsite: 1 };   // culled by O.extent
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
@@ -2781,7 +2763,6 @@
     },
     skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
     jobsite: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawJobsite(ctx, v.t, o, w); },
-    aurora: function (ctx, v, o) { at(ctx, v, o.x, o.y); drawAuroraCurtain(ctx, v.t + (o.seed || 0), o); },
     station: function (ctx, v, o, w) { at(ctx, v, o.x, o.y); drawStation(ctx, v.t, o, w); },
     lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
     gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w); },
@@ -3585,35 +3566,7 @@
       c.beginPath(); c.arc(0, -54, 8, 0, TAU); c.fill(); c.stroke();
     });
   }
-  /* ------------------------------------------------------------ space levels: aurora curtain, station, debris */
-  // aurora curtain: tall shimmering green/violet ribbons (local units, centred on the object)
-  function drawAuroraCurtain(c, t, o) {
-    var hw = o.w / 2, hh = o.h / 2, k, n = 5;
-    var fade = o.used ? Math.max(0.35, 1 - o.t * 0.8) : 1;
-    c.globalCompositeOperation = 'lighter';
-    for (k = 0; k < n; k++) {
-      var f = k / (n - 1), x = -hw + f * o.w + Math.sin(t * 0.9 + k * 1.7) * 40, bw = 70 + 40 * Math.sin(t * 1.3 + k);
-      var g = c.createLinearGradient(0, -hh, 0, hh);
-      g.addColorStop(0, 'rgba(177,151,252,0)'); g.addColorStop(0.25, 'rgba(177,151,252,' + (0.32 * fade) + ')');
-      g.addColorStop(0.6, 'rgba(105,219,124,' + (0.5 * fade) + ')'); g.addColorStop(1, 'rgba(105,219,124,0)');
-      c.fillStyle = g;
-      c.beginPath(); c.moveTo(x - bw / 2, -hh);
-      for (var s = 0; s <= 8; s++) { var yy = -hh + s * o.h / 8; c.lineTo(x - bw / 2 + Math.sin(t * 1.6 + s * 0.9 + k) * 50, yy); }
-      for (s = 8; s >= 0; s--) { var y2 = -hh + s * o.h / 8; c.lineTo(x + bw / 2 + Math.sin(t * 1.6 + s * 0.9 + k + 0.6) * 50, y2); }
-      c.closePath(); c.fill();
-    }
-    // bright lower hem
-    c.strokeStyle = 'rgba(180,255,200,' + (0.55 * fade) + ')'; c.lineWidth = 10; c.beginPath();
-    for (k = 0; k <= 16; k++) { var hx = -hw - 60 + k * (o.w + 120) / 16, hy = hh * 0.55 + Math.sin(t * 2 + k * 0.8) * 30; if (k) c.lineTo(hx, hy); else c.moveTo(hx, hy); }
-    c.stroke();
-    c.globalCompositeOperation = 'source-over';
-    if (!o.used) {
-      c.font = '900 34px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.lineWidth = 6; c.strokeStyle = '#123524'; c.strokeText('FLY THROUGH THE AURORA', 0, 0);
-      c.fillStyle = '#b2f2bb'; c.fillText('FLY THROUGH THE AURORA', 0, 0);
-    }
-  }
-  // the Canadarm space station: truss, solar wings, white modules, and a two-segment arm reaching for the dog
+  /* ------------------------------------------------------------ space levels: station, debris */
   function stationSprite() {
     return sprite('station', 1300, 560, 650, 280, function (c) {
       c.lineJoin = 'round';
