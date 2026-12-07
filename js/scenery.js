@@ -2278,14 +2278,16 @@
     if (v.right < FX0 || v.left > FX1 || v.bottom > FY1) return;
     var z = v.z;
     if (C.factoryTiles) {
-      // visible tiles only; edges snapped to device pixels so neighbouring tiles meet without seams
-      var TL = C.factoryTiles, dx = v.sx(FX0), dy = v.sy(FY1), dp = v.dpr || 1;
+      // visible tiles only, at sub-pixel positions. Not snapped to device pixels: per-tile snapping made the factory
+      // tick (0.5-1.7 px jumps, each tile on its own frame) against the slow title-camera drift while the lights /
+      // ground glided. Neighbouring tiles share the exact same float edge and Chrome draws axis-aligned drawImage
+      // without edge AA, so there are no seams (measured); the 1 px bleed covers bilinear sampling.
+      var TL = C.factoryTiles, dx = v.sx(FX0), dy = v.sy(FY1);
       for (var ti = 0; ti < TL.length; ti++) {
         var tl = TL[ti];
         var X0 = dx + tl.x * z, X1 = dx + tl.x1 * z, Y0 = dy + tl.y * z, Y1 = dy + tl.y1 * z;
         if (X1 < 0 || X0 > v.w || Y1 < 0 || Y0 > v.h) continue;
-        X0 = Math.round(X0 * dp) / dp; X1 = Math.round(X1 * dp) / dp; Y0 = Math.round(Y0 * dp) / dp; Y1 = Math.round(Y1 * dp) / dp;
-        if (X1 > X0 && Y1 > Y0) ctx.drawImage(tl.c, 1, 1, tl.px, tl.py, X0, Y0, X1 - X0, Y1 - Y0);
+        ctx.drawImage(tl.c, 1, 1, tl.px, tl.py, X0, Y0, X1 - X0, Y1 - Y0);
       }
     }
     var t = v.t;
