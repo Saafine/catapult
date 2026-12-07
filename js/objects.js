@@ -3173,13 +3173,30 @@
       ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
     }
   }
-  // mud patch (hole variant 'mud'): a churned brown bog in the snow with a muddy apron, slow bubbles, tyre ruts
-  // and a SOFT MUD sign on the near side. Two visual-only easter eggs, no text: a glass wall panel in an aluminium
-  // frame sinking in the bog, and a pair of T-shaped survey stakes on the far rim (dirt + TT)
+  // irregular outline of a mud patch: an ellipse with seeded lumps and bays (k scales it; a0..a1 = the arc, y down)
+  function mudShape(o, a) {
+    var s = (o.seed || 1) * 0.731, c = Math.cos(a);
+    var lump = 0.16 * Math.sin(2 * a + s) + 0.1 * Math.sin(3 * a + s * 1.7) + 0.07 * Math.sin(5 * a + s * 2.3) + 0.04 * Math.sin(8 * a + s * 3.1);
+    return 1 + lump * (1 - 0.6 * c * c);   // calmer at the left / right ends: the drawn edges stay close to the real hole
+  }
+  function mudPath(ctx, o, cx, cy, rx, ry, k, a0, a1, open) {
+    var n = 36, full = a1 == null;
+    if (full) { a0 = 0; a1 = TAU; }
+    if (!open) ctx.beginPath();
+    for (var i = 0; i <= n; i++) {
+      var a = a0 + (a1 - a0) * i / n, m = mudShape(o, a) * k;
+      var x = cx + Math.cos(a) * rx * m, y = cy + Math.sin(a) * ry * m * (0.85 + 0.15 * mudShape(o, a + 1.9));
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    if (full) ctx.closePath();
+  }
+  // mud patch (hole variant 'mud'): a churned, lumpy brown bog in the snow with a muddy apron, slow bubbles and
+  // tyre ruts. Two visual-only easter eggs, no text: a glass wall panel in an aluminium frame sinking in the bog,
+  // and a pair of T-shaped survey stakes on the far rim (dirt + TT)
   function drawMudPatch(ctx, v, o, z, cx, cy, rx, ry) {
     var t = v.t + (o.seed || 0) * 0.013;
     // splattered apron: brown flecks + slush on the snow around it
-    ctx.fillStyle = 'rgba(122,88,56,0.45)'; ctx.beginPath(); ctx.ellipse(cx, cy, rx * 1.3, ry * 1.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(122,88,56,0.45)'; mudPath(ctx, o, cx, cy, rx * 1.25, ry * 1.55, 1); ctx.fill();
     ctx.fillStyle = '#7a5230';
     for (var k = 0; k < 10; k++) {
       var a = k / 10 * TAU + (o.seed || 0), d = 1.18 + ((k * 7) % 5) * 0.09;
@@ -3196,7 +3213,9 @@
     // the bog: dark glossy mud
     var g = ctx.createRadialGradient(cx, cy + ry * 0.2, 2, cx, cy, rx);
     g.addColorStop(0, '#2b1a0e'); g.addColorStop(0.55, '#4a3019'); g.addColorStop(1, '#6b4a2b');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = g; mudPath(ctx, o, cx, cy, rx, ry, 1); ctx.fill();
+    // inside the bog only: ruts, sheen, bubbles
+    ctx.save(); mudPath(ctx, o, cx, cy, rx, ry, 1); ctx.clip();
     // tyre ruts across it
     ctx.strokeStyle = 'rgba(30,18,8,0.55)'; ctx.lineWidth = Math.max(1, 5 * z);
     ctx.beginPath(); ctx.ellipse(cx, cy - ry * 0.25, rx * 0.92, ry * 0.18, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
@@ -3210,6 +3229,7 @@
       ctx.strokeStyle = 'rgba(200,160,115,' + (0.8 * (1 - ph)).toFixed(3) + ')'; ctx.lineWidth = Math.max(1, 2 * z);
       ctx.beginPath(); ctx.arc(bx, by - br * 0.4, br, Math.PI, TAU); ctx.stroke();
     }
+    ctx.restore();
     // a lost hard hat half sunk in the mud
     var hx = cx + rx * 0.42, hy = cy - ry * 0.05;
     ctx.fillStyle = '#ffd43b'; ctx.strokeStyle = '#3d2a05'; ctx.lineWidth = Math.max(1, 2 * z);
@@ -3217,7 +3237,7 @@
     ctx.fillRect(hx - 20 * z, hy - 2 * z, 40 * z, 4 * z);
     // two T-shaped survey stakes with orange flagging on the far rim
     for (var st = 0; st < 2; st++) {
-      var sx = cx + rx * (0.62 + st * 0.13), sy = cy - ry * (0.55 - st * 0.1), sh = (54 - st * 8) * z;
+      var sa = -0.55 + st * 0.3, sm = mudShape(o, sa), sx = cx + Math.cos(sa) * rx * sm * 0.98, sy = cy + Math.sin(sa) * ry * sm * 0.9, sh = (54 - st * 8) * z;
       ctx.strokeStyle = '#8d6e4f'; ctx.lineWidth = Math.max(1, 4 * z); ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx, sy - sh); ctx.moveTo(sx - 11 * z, sy - sh); ctx.lineTo(sx + 11 * z, sy - sh); ctx.stroke();
       var fl = Math.sin(v.t * 5 + st * 1.3 + (o.seed || 0)) * 3 * z;
@@ -3226,24 +3246,8 @@
     }
     ctx.lineCap = 'butt';
     // dirty snow lip on the far side
-    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z);
-    ctx.beginPath(); ctx.ellipse(cx, cy - 2 * z, rx, ry, 0, Math.PI, TAU); ctx.stroke();
-    // SOFT MUD sign on the near side
-    var px = cx - rx - 50 * z, py = v.sy(0);
-    ctx.fillStyle = '#5b3a1e'; ctx.fillRect(px - 3 * z, py - 120 * z, 6 * z, 120 * z);
-    ctx.save(); ctx.translate(px, py - 128 * z); ctx.rotate(Math.PI / 4 + Math.sin(v.t * 2 + o.seed) * 0.04);
-    ctx.fillStyle = '#ffb703'; ctx.strokeStyle = '#212529'; ctx.lineWidth = Math.max(1, 4 * z);
-    ctx.fillRect(-26 * z, -26 * z, 52 * z, 52 * z); ctx.strokeRect(-26 * z, -26 * z, 52 * z, 52 * z);
-    ctx.restore();
-    // a little mud-splat glyph on the sign
-    ctx.fillStyle = '#4a3019';
-    ctx.beginPath(); ctx.ellipse(px, py - 124 * z, 13 * z, 7 * z, 0, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.arc(px - 12 * z, py - 136 * z, 4 * z, 0, TAU); ctx.arc(px + 13 * z, py - 138 * z, 3.5 * z, 0, TAU); ctx.arc(px + 2 * z, py - 142 * z, 3 * z, 0, TAU); ctx.fill();
-    if (z > 0.38) {
-      ctx.font = 'bold ' + Math.round(17 * z) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(33,37,41,0.8)'; ctx.fillText('SOFT MUD', px, py - 78 * z);
-      ctx.textBaseline = 'alphabetic';
-    }
+    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z); ctx.lineJoin = 'round';
+    mudPath(ctx, o, cx, cy - 2 * z, rx, ry, 1, Math.PI, TAU); ctx.stroke();
   }
   // front lip of a mud patch over the stuck dog: brown rim + gloopy splashes settling
   function drawMudLip(ctx, v, o) {
@@ -3251,12 +3255,12 @@
     var g = ctx.createLinearGradient(0, cy, 0, cy + ry);
     g.addColorStop(0, '#4a3019'); g.addColorStop(1, '#2b1a0e');
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI); ctx.lineTo(cx - rx, cy); ctx.closePath(); ctx.fill();
+    mudPath(ctx, o, cx, cy, rx, ry, 1, 0, Math.PI); ctx.closePath(); ctx.fill();
     // gloop where the dog went in
     ctx.fillStyle = '#6b4a2b';
     for (var k = 0; k < 7; k++) { var fx = cx + (k - 3) * 15 * z, fy = cy + 2 * z - Math.max(0, 1 - o.t * 0.8) * (6 + (k % 3) * 5) * z; ctx.beginPath(); ctx.arc(fx, fy, (8 + (k % 3) * 3) * z, 0, TAU); ctx.fill(); }
-    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z);
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0.05, Math.PI - 0.05); ctx.stroke();
+    ctx.strokeStyle = '#e9dccb'; ctx.lineWidth = Math.max(2, 9 * z); ctx.lineJoin = 'round';
+    mudPath(ctx, o, cx, cy, rx, ry, 1, 0.05, Math.PI - 0.05); ctx.stroke();
     ctx.strokeStyle = 'rgba(160,122,80,' + Math.max(0, 0.8 - o.t * 0.4) + ')'; ctx.lineWidth = Math.max(1, 3 * z);
     for (var r = 0; r < 2; r++) {
       var rk = ((o.t * 0.5 + r * 0.5) % 1);
