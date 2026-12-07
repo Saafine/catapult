@@ -1150,6 +1150,61 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
+  async jobsite(page) {
+    // Falkbuilt jobsite set piece every ~40 km (TUNE.jobsite): crew checkpoint, prefab panel bounce, crane hook ride;
+    // Falkbuilt crate golden gifts
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, J = O.TUNE.jobsite, out = { ev: [] };
+      DL.events.on('jobsite', (e) => out.ev.push(e.phase));
+      DL.events.on('tow', (e) => out.ev.push('tow:' + e.kind + ':' + e.phase));
+      const P = () => G.world.player;
+      out.kms = O._jobsites();
+      out.farFromTowns = out.kms.every((k) => O.TUNE.towns.every((t) => Math.abs(t.km - k) >= J.avoid));
+      const at = (dx, y, vx, vy) => {
+        const X = U.fromKm(out.kms[0]);
+        D.teleport({ x: X + dx, y, vx, vy }); D.clearObjects();
+        D.setPlayer({ stamina: 10, slip: null, wings: 0, boost: null, cold: 0, frozen: 0, launch: null, onGround: false });
+        return O.spawn(G.world, 'jobsite', X, 0, { n: 1 });
+      };
+      D.startRun({ dog: 'maple', seed: 41 });
+      // panel stack bounce
+      let o = at(J.padX - 300, 260, 900, -500);
+      D.fastForward(1.5, () => o.padUsed); out.pad = { used: !!o.padUsed, vy: Math.round(P().vy) };
+      // crane hook: fly into it, ride it along the jib, let go
+      o = at(J.hookX0 - 150, J.hookY - 40, 1000, 0);
+      D.fastForward(0.6, () => P().tow); out.hookTow = P().tow && P().tow.kind;
+      D.fastForward(3, () => !P().tow); out.hook = { used: !!o.hookUsed, x: Math.round(P().x - o.x), vx: Math.round(P().vx), vy: Math.round(P().vy) };
+      // fly over the site: the crew waves you through (+stamina)
+      o = at(-300, 900, 1100, 0); const s0 = P().stamina;
+      D.fastForward(1, () => o.passed); out.pass = { passed: !!o.passed, dStamina: Math.round(P().stamina - s0) };
+      // laid out by the ground cells, its stretch clear
+      let bad = 0, placed = true;
+      for (let s = 0; s < 4; s++) {
+        D.startRun({ dog: 'maple', seed: 300 + s }); const w = G.world; w.objects = [];
+        out.kms.slice(0, 4).forEach((k) => { const i = Math.floor(U.fromKm(k) / 2400); for (let c = i - 1; c <= i + 1; c++) O._genCell(w, c, 0); });
+        w.objects.forEach((ob) => { if (/^(hole|trampoline|hay|pine|avalanche|reindeer)$/.test(ob.type) && O._inTown(ob.x, 0)) bad++; });
+        placed = placed && out.kms.slice(0, 4).every((k) => w.objects.some((ob) => ob.type === 'jobsite' && Math.abs(ob.x - U.fromKm(k)) < 1));
+      }
+      out.bad = bad; out.placed = placed;
+      // crate golden gifts: by o.seed, cosmetic
+      let crates = 0, gold = 0;
+      for (let q = 0; q < 300; q++) { const g = O.spawn(G.world, 'present', 0, 500, { golden: true }); gold++; if (g.seed % J.crateEvery === 0) crates++; }
+      out.crates = crates / gold;
+      return out;
+    });
+    console.log('   jobsite:', JSON.stringify(r));
+    check(r.kms.length >= 15 && r.kms[0] === 42 && r.farFromTowns, 'a jobsite about every 40 km, never on a town (' + r.kms.join() + ')');
+    check(r.pad.used && r.pad.vy > 1400 && r.ev.includes('bounce'), 'prefab panel stack bounces (' + JSON.stringify(r.pad) + ')');
+    check(r.hookTow === 'crane' && r.hook.used && r.hook.x > 600 && r.hook.vy > 500 && r.ev.includes('tow:crane:end'), 'crane hook carries the dog along the jib and lets go (' + JSON.stringify(r.hook) + ')');
+    check(r.pass.passed && r.pass.dStamina >= 8 && r.ev.includes('pass'), 'the rooftop crew waves the dog through: checkpoint +stamina (' + JSON.stringify(r.pass) + ')');
+    check(r.placed && r.bad === 0, 'jobsites laid out by their ground cells with their stretch clear (' + r.bad + ')');
+    check(r.crates > 0.2 && r.crates < 0.5, 'about a third of golden gifts are Falkbuilt crates (' + r.crates.toFixed(2) + ')');
+    await page.evaluate(() => { const D = DL.debug, U = DL.U, O = DL.Objects, X = U.fromKm(O._jobsites()[0]); D.teleport({ x: X - 700, y: 700, vx: 1100, vy: 0 }); D.clearObjects(); O.spawn(DL.Game.world, 'jobsite', X, 0, { n: 1 }); O.spawn(DL.Game.world, 'present', X - 250, 760, { golden: true, seed: 3 }); D.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'jobsite');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async santa(page) {
     // Santa hat on the sled ride; it flies off at takeoff and lands on the roof / snow
     await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect' }); DL.debug.fastForward(15, () => DL.Game.world.ramp.cue); DL.debug.setTimeScale(0.0001); });
@@ -1895,7 +1950,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'jobsite', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

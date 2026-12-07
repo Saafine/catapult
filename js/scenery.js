@@ -1473,7 +1473,7 @@
     return p;
   }
   // ground gameplay pieces the decorative props keep clear of
-  var CLEAR_TYPES = { hole: 1, crater: 1, trampoline: 1, hay: 1, pine: 1, avalanche: 1, skijump: 1, icecastle: 1 };
+  var CLEAR_TYPES = { hole: 1, crater: 1, trampoline: 1, hay: 1, pine: 1, avalanche: 1, skijump: 1, icecastle: 1, jobsite: 1 };
   function nearHole(world, x, half) {
     var o = world && world.objects;
     if (!o) return false;
@@ -1656,6 +1656,7 @@
     x.closePath(); x.fill();
   }
   Sc.mapleLeaf = mapleLeaf;
+  Sc.drawWorker = function (ctx, w, pose, tt, look) { drawWorker(ctx, w, pose, tt, look); };   // (objects.js jobsite crew)
   function drawSignpost(ctx, v, wx, post) {
     var s = signSprite(post);
     blit(ctx, s, v.sx(wx), v.sy(-30), v.z * 0.85);

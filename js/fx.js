@@ -1890,6 +1890,13 @@
     FX.burst('puff', e.x, e.y, { n: 8, speed: 300 });
     FX.shake(0.2); FX.kick(0, -8);
   });
+  // Falkbuilt jobsite (objects.js)
+  E.on('jobsite', function (e) {
+    if (!e) return;
+    if (e.phase === 'pass') FX.banner('FALKBUILT JOBSITE', { color: '#ffd8a8', stroke: '#4a1a05', size: 46, sub: 'the crew waves you through! +stamina', slot: 'sub', style: 'drop', dur: 2 });
+    else if (e.phase === 'bounce') { FX.popup('PANEL BOUNCE!', e.x, e.y + 120, { color: '#ffd8a8', size: 34 }); FX.shake(0.2); FX.kick(0, -8); }
+    else if (e.phase === 'hook') FX.popup('CRANE RIDE!', e.x, e.y + 130, { color: '#ffe066', size: 34 });
+  });
   // space levels (objects.js): aurora curtain, Canadarm station
   E.on('aurora', function (e) { if (e) { FX.popup('AURORA! +stamina +air', e.x, e.y + 160, { color: '#b2f2bb', size: 34 }); FX.burst('sparkle', e.x, e.y, { n: 24, speed: 600, color: '#b2f2bb' }); } });
   E.on('station', function (e) {
@@ -2019,7 +2026,7 @@
     }
     if (e.phase === 'end') {
       FX.burst('sparkle', e.x, e.y, { n: 18, speed: 500, color: e.kind === 'ufo' ? '#b2f2bb' : '#ffe58a' });
-      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : e.kind === 'gondola' ? 'SUMMIT!' : e.kind === 'canadarm' ? 'THROWN FORWARD!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
+      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : e.kind === 'gondola' ? 'SUMMIT!' : e.kind === 'canadarm' ? 'THROWN FORWARD!' : e.kind === 'crane' ? 'THANKS, CREW!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
       FX.kick(-8, 0);
     }
   });
