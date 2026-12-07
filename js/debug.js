@@ -152,7 +152,9 @@
       if (w.ramp.cue && !w.ramp.jumped && !w.ramp.early && w.ramp.ttl < G.jumpPerfectMid()) Input.press('action');
     } else if (G.state === 'flight') {
       if (p.frozen > 0) { if (w.rng.next() < 0.1) Input.press('action'); return; } // seeded: same seed, same run
-      if (p.flapCd > 0 || p.tow || p.meteor) return;
+      if (p.flapCd > 0 || p.tow) return;
+      // fireball: flap it out (CFG.METEOR_FLAPS flaps at a normal flap's stamina), as the HUD tells a player to
+      if (p.meteor) { if (p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       // holes: follow the game's own hole check (p.holeRisk = the HUD "HOP!" cue): flap over it
       if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
       if (p.heat > 0.25 && p.stamina > CFG.FLAP_COST) { Input.press('action'); return; }

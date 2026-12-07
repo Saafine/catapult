@@ -1200,6 +1200,106 @@ const SCENARIOS = {
     if (flag('verbose', false)) console.table(res);
   },
 
+  async mechanics(page) {
+    // newer mechanics and how they combine: stacked rockets / wings, perks thinning out with distance, the
+    // autopilot flapping a meteor out, and an old saved score with the retired 'timeout' ending
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, C = DL.CFG, O = DL.Objects, T = O.TUNE, out = {}, ev = [];
+      const fresh = (x, y, vy) => {
+        ev.length = 0;
+        D.startRun({ dog: 'maple', seed: 5, power: 0.86, jumpQuality: 'perfect' }); D.fastForward(8, () => G.state === 'flight');
+        D.clearObjects(); D.teleport({ x, y, vx: 900, vy: vy || 0 });
+        D.setPlayer({ stamina: 100, fallT: 0, boost: null, slip: null, wings: 0, wingsN: 0, cold: 0, frozen: 0, stun: 0 });
+        return G.world.player;
+      };
+      const on = (n) => DL.events.on(n, (e) => ev.push(n + (e.stack ? ':' + e.stack : '')));
+      ['pickup', 'meteor', 'meteorOut', 'crash'].forEach(on);
+      // two rockets back to back: the second adds its own thrust while the first one burns
+      let p = fresh(20000, 1500);
+      D.spawn('rocket', 20150, 1500); D.spawn('rocket', 20200, 1500);
+      let maxN = 0, maxAx = 0, maxAy = 0;
+      D.fastForward(0.6, () => { const b = p.boost; if (b) { maxN = Math.max(maxN, b.n); maxAx = Math.max(maxAx, b.ax); maxAy = Math.max(maxAy, b.ay); } return false; });
+      out.rockets = { n: maxN, ax: maxAx, ay: maxAy, oneAx: T.rocket.ax, oneAy: T.rocket.ay };
+      // two pairs of angel wings: wingsN 2, twice the forward push, and the pickup reports the stack
+      p = fresh(30000, 1500);
+      D.spawn('wings', 30150, 1500); D.spawn('wings', 30200, 1500);
+      D.fastForward(0.3);
+      out.wings = { n: p.wingsN, t: +p.wings.toFixed(2), stackEv: ev.filter((e) => /^pickup:/.test(e)) };
+      // the push itself: vx gain over 0.5 s with 2 pairs vs 1 pair (same start state) differs by ~ax * 0.5
+      const gain = (pairs) => { const q = fresh(40000, 3000); for (let k = 0; k < pairs; k++) G.addWings(5, 0); const v0 = q.vx; D.fastForward(0.5); return q.vx - v0; };
+      out.wings.extra = +(gain(2) - gain(1)).toFixed(1); out.wings.ax = T.wings.ax;
+      // difficulty: perk chances x perkScale(km) (1 at the start, 0.8 at 20 km, 0.5 at 80 km, floor 0.3 from ~187 km)
+      out.perk = [0, 20, 80, 187, 500].map((k) => +O.perkScale(k).toFixed(3));
+      const w = G.world, sc = w.simCams, PERK = { rocket: 1, wings: 1, sleigh: 1, trampoline: 1, chinook: 1 };
+      const count = (i0) => { w.objects = []; w.simCams = null; for (let i = i0; i < i0 + 60; i++) O._genCell(w, i, 0); w.simCams = sc; return w.objects.filter((o) => PERK[o.type] && !o.lane).length; };
+      out.perkNear = count(5); out.perkFar = count(300); // ~10-70 km vs ~600-660 km
+      D.clearObjects();
+      // the autopilot puts a fireball out (it used to sit still and KABOOM every time)
+      p = fresh(60000, 6000, -1500);
+      D.setPlayer({ meteor: true, meteorFlaps: 0, fromOrbit: true, stamina: 100, flapCd: 0 });
+      ev.length = 0; D.autopilot(true);
+      D.fastForward(6, () => !p.meteor || G.state !== 'flight');
+      D.autopilot(false);
+      out.autoMeteor = ev.slice();
+      return out;
+    });
+    console.log('   mechanics:', JSON.stringify(r));
+    check(r.rockets.n === 2 && Math.abs(r.rockets.ax - 2 * r.rockets.oneAx) < 1 && Math.abs(r.rockets.ay - 2 * r.rockets.oneAy) < 1, 'two rockets stack (n 2, twice the thrust) ' + JSON.stringify(r.rockets));
+    check(r.wings.n === 2 && r.wings.stackEv.join() === 'pickup:1,pickup:2', 'two wing pairs stack (wingsN 2, pickup stack 1 then 2) ' + JSON.stringify(r.wings));
+    check(Math.abs(r.wings.extra - r.wings.ax * 0.5) < r.wings.ax * 0.5 * 0.25, 'a second wing pair adds its forward push (~' + r.wings.ax * 0.5 + ' u/s in 0.5 s, got ' + r.wings.extra + ')');
+    check(r.perk.join() === '1,0.8,0.5,0.3,0.3', 'perkScale 1 / 0.8 / 0.5 / 0.3 / 0.3 at 0 / 20 / 80 / 187 / 500 km (' + r.perk + ')');
+    check(r.perkFar < r.perkNear * 0.6, 'perks thin out with distance (' + r.perkNear + ' near vs ' + r.perkFar + ' far, 60 ground cells each)');
+    check(r.autoMeteor.includes('meteorOut') && !r.autoMeteor.includes('crash'), 'the autopilot flaps a meteor out (' + r.autoMeteor + ')');
+    // an old saved score with the retired 'timeout' ending still loads, ranks and shows (scores + results card)
+    await page.evaluate(() => {
+      localStorage.setItem('woofwest.scores.v1', JSON.stringify([{ dist: 150000, dogId: 'maple', dogName: 'Maple', name: 'OLDTIMER', alt: 9000, presents: 40, ending: 'timeout', date: '2026-11-30', ts: 1 }]));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
+    const o = await page.evaluate(() => { DL.debug.skipTo('scores'); return { best: DL.Storage.getBest(), text: document.body.innerText }; });
+    check(/OLDTIMER/.test(o.text) && o.best > 0, 'old timeout score shows on the scoreboard (best ' + o.best + ')');
+    await sleep(300);
+    await snap(page, 'mechanics-old-timeout');
+    const t = await page.evaluate(() => { DL.debug.skipTo('results', { ending: 'timeout' }); return document.body.innerText; });
+    check(/STILL FLYING/.test(t), 'results card still knows the timeout ending');
+  },
+
+  async contract(page) {
+    // CONTRACT.md must not drift from the code: every documented `CFG.NAME` value / `TUNE.path` value, the
+    // display scales (SPACE / ORBIT on the altimeter, the speedometer factor) and the scenario list
+    const doc = fs.readFileSync(path.join(ROOT, 'CONTRACT.md'), 'utf8');
+    const refs = [];
+    // `CFG.NAME` 16 | `CFG.NAME` (16 s) | `CFG.NAME` = 16 | `NAME` = 16 ... (only names that exist in DL.CFG)
+    for (const m of doc.matchAll(/`(?:DL\.)?(?:CFG\.)?([A-Z][A-Z0-9_]{2,})`\s*(?:=\s*|\(\s*)?(-?\d+(?:\.\d+)?)/g)) refs.push(['CFG', m[1], +m[2]]);
+    for (const m of doc.matchAll(/`(?:DL\.)?(?:CFG\.)?([A-Z][A-Z0-9_]{2,})\s*=\s*(-?\d+(?:\.\d+)?)(?![\d./])[^`]*`/g)) refs.push(['CFG', m[1], +m[2]]);
+    for (const m of doc.matchAll(/`(?:DL\.Objects\.)?TUNE\.([a-zA-Z.]+)`\s*(?:=\s*|\(\s*)?(-?\d+(?:\.\d+)?)/g)) refs.push(['TUNE', m[1], +m[2]]);
+    const r = await page.evaluate((refs) => {
+      const bad = [], seen = [];
+      for (const [kind, name, v] of refs) {
+        let cur = kind === 'CFG' ? DL.CFG[name] : name.split('.').reduce((o, k) => (o == null ? o : o[k]), DL.Objects.TUNE);
+        if (kind === 'CFG' && cur === undefined) continue; // not a CFG constant (e.g. a G.* zoom or a TUNE field)
+        if (typeof cur !== 'number') { bad.push(kind + '.' + name + ' documented ' + v + ', is ' + JSON.stringify(cur)); continue; }
+        seen.push(kind + '.' + name);
+        if (Math.abs(cur - v) > 1e-9) bad.push(kind + '.' + name + ' documented ' + v + ', is ' + cur);
+      }
+      const ms = {}; DL.CFG.MILESTONES.forEach((m) => { ms[m.id] = DL.U.fmtAlt ? DL.U.fmtAlt(m.y) : m.y; });
+      return { bad, n: seen.length, ms, spaceY: DL.CFG.SPACE_Y, speedK: DL.CFG.SPEED_DISPLAY_K, ui: DL.UI.fmtSpeed(1000), u: DL.U.fmtSpeed(1000) };
+    }, refs);
+    console.log('   contract: ' + r.n + ' documented constants checked; milestones ' + JSON.stringify(r.ms));
+    check(!r.bad.length, 'documented constants match the code:\n     ' + r.bad.join('\n     '));
+    check(r.n >= 20, 'found the documented constants (' + r.n + ')');
+    check(doc.includes('`CFG.SPACE_Y = ' + r.spaceY + '`'), 'SPACE_Y documented as ' + r.spaceY);
+    for (const [id, label] of [['space', 'SPACE'], ['orbit', 'ORBIT']]) {
+      const shown = String(r.ms[id]).replace(/\s+/g, ' ');
+      check(doc.includes(label + ' ' + shown), label + ' documented as it reads on the altimeter (' + shown + ')');
+    }
+    const kDoc = [...doc.matchAll(/u\/s × (?:`[^`]*` )?(\d+(?:\.\d+)?)/g)].map((m) => +m[1]);
+    check(r.ui === r.u && kDoc.length && kDoc.every((k) => k === r.speedK), 'speedometer: UI.fmtSpeed = U.fmtSpeed (' + r.ui + ' / ' + r.u + '), documented factors ' + kDoc + ' = ' + r.speedK);
+    const listed = (doc.match(/Scenarios: `([^`]+)`/) || [])[1] || '';
+    const missing = ORDER.filter((n) => !listed.split(/\s+/).includes(n));
+    check(!missing.length, 'every play.mjs scenario is listed in CONTRACT.md Testing (missing: ' + missing.join(' ') + ')');
+  },
+
   async determinism(page) {
     // same seed -> same run (daily / shared seeds rely on it): page history and a fresh load at another window
     // size must not change a single bit of the gameplay state (DL.debug.worldHash). Full check over 5 viewports:
@@ -1272,7 +1372,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
