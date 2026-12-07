@@ -45,7 +45,10 @@
   D.startRun = function (o) {
     o = o || {};
     var seed = o.seed != null ? o.seed : D.seed;
-    G.startRun(o.dog || 'maple', seed != null ? { seed: seed } : {});
+    var so = seed != null ? { seed: seed } : {};
+    if (o.player) so.player = true;   // as if started from the UI: player helpers from saved state (tests only)
+    if (o.assist) so.assist = o.assist;
+    G.startRun(o.dog || 'maple', so);
     var w = G.world;
     if (o.jumpQuality) w.debugJump = o.jumpQuality;
     if (o.autopilot != null) D.autopilot(o.autopilot);

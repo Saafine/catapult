@@ -42,6 +42,9 @@
     JUMP_LATE_TIME: 0.03,        // ttl below this = a hair late: counts as GOOD (jump event late:true), not a miss
     JUMP_GOOD_TIME: 0.42,        // s before lip counts as GOOD (else EARLY)
     CUE_SLOWMO: 0.6,             // gentle slow-mo while the cue is visible (was 0.45, which made PERFECT trivial)
+    FORGIVE_JUMPS: 2,            // a player's first N jumps ever: an EARLY press is held and becomes a WEAK jump, not a crash
+    COACH_SLOWMO: 0.35,          // brief slow-mo (x this, COACH_SLOW_T real s) when a one-time coach mark shows
+    COACH_SLOW_T: 1.1,
     // PERFECT = a real speed advantage: more takeoff speed, a flatter (forward) kick and a short slipstream
     // push after takeoff (was 1.22 / 780 kick, which spent the bonus going UP: less vx than GOOD, ~9% more distance)
     JUMP_MULT: { perfect: 1.45, good: 1.06, early: 0.94, missed: 0.55 },

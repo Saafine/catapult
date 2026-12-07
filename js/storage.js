@@ -112,12 +112,19 @@
     getSettings: function () {
       var s = read(K_SETTINGS, null);
       if (!s || typeof s !== 'object') s = {};
+      if (s.jumps === undefined) s.jumps = 0;   // jumps the player has made (first-jump forgiveness)
       if (s.muted === undefined) s.muted = false;
       if (s.volume === undefined) s.volume = 0.8;
       if (s.music === undefined) s.music = true;
       return s;
     },
     setSettings: function (s) { write(K_SETTINGS, s); },
+    /** one settings field (def if unset) / set one settings field */
+    get: function (k, def) { var v = Storage.getSettings()[k]; return v === undefined ? def : v; },
+    set: function (k, v) { var s = Storage.getSettings(); s[k] = v; Storage.setSettings(s); return v; },
+    /** coach marks already shown (settings.coach {id: 1}) */
+    coachSeen: function (id) { var c = Storage.get('coach', {}); return !!(c && c[id]); },
+    markCoach: function (id) { var c = Storage.get('coach', {}) || {}; c[id] = 1; Storage.set('coach', c); },
     getPlayerName: function () { return cleanName(Storage.getSettings().name || ''); },
     setPlayerName: function (n) { var s = Storage.getSettings(); s.name = cleanName(n); Storage.setSettings(s); return s.name; },
     getLastDog: function () { return Storage.getSettings().lastDog || null; },

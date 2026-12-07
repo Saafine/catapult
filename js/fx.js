@@ -1721,7 +1721,8 @@
         FX.burst('sparkle', e.x, e.y, { n: 32, speed: 800 });
         FX.burst('ring', e.x, e.y, { size: 340, color: 'rgba(178,242,187,0.95)', flat: 1, lw: 13, add: true });
       } else if (e.tier === 'weak') {
-        FX.banner('WEAK JUMP', { color: '#ffc078', stroke: '#4a2405', size: 56, style: 'drop', sub: pct + ' \u00b7 jump closer to the lip!' });
+        // forgiven: a first-ever jump pressed too early was held and turned into a weak jump instead of a crash
+        FX.banner('WEAK JUMP', { color: '#ffc078', stroke: '#4a2405', size: 56, style: 'drop', sub: e.forgiven ? 'too early! the crew held you back this time' : pct + ' \u00b7 jump closer to the lip!' });
         FX.shake(0.16);
         FX.burst('sparkle', e.x, e.y, { n: 8, speed: 400 });
       } else {
