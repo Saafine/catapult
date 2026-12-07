@@ -120,10 +120,20 @@
       { km: 85, name: 'Exshaw' },
       { km: 99, name: 'Canmore' },
       { km: 115, name: 'Banff' },
+      // past Banff: closer goals (the long empty stretches made the late run feel flat), each with a guaranteed
+      // prize ring (objects.js signRing)
+      { km: 141, name: 'Castle Mountain' },
       { km: 163, name: 'Lake Louise' },
+      { km: 171, name: 'British Columbia', border: true },   // Continental Divide, Kicking Horse Pass
       { km: 183, name: 'Field, BC' },
       { km: 213, name: 'Golden' },
+      { km: 251, name: 'Rogers Pass' },                      // snow sheds over the highway
       { km: 297, name: 'Revelstoke' },
+      { km: 374, name: 'Salmon Arm' },
+      { km: 448, name: 'Kamloops' },
+      { km: 491, name: 'Merritt' },
+      { km: 561, name: 'Hope' },
+      { km: 632, name: 'Abbotsford' },
       { km: 679, name: 'Vancouver' }
     ],
     // ground biomes along the route: each runs up to `to` km. Scenery props + colour script and the per-biome
@@ -133,7 +143,10 @@
       { id: 'cop', to: 25 },         // Canada Olympic Park, 22 km
       { id: 'ranch', to: 60 },       // Bearspaw / Cochrane ranchland
       { id: 'forest', to: 84 },      // Ghost Lake foothills
-      { id: 'mountain', to: 1e9 }    // the Rockies from Exshaw
+      { id: 'mountain', to: 205 },   // the Rockies from Exshaw to the Continental Divide and Field
+      { id: 'valley', to: 525 },     // Columbia / Shuswap / Thompson valleys: Golden, Rogers Pass, Revelstoke, Kamloops
+      { id: 'rainforest', to: 676 }, // coastal rainforest from the Coquihalla to the Fraser Valley
+      { id: 'ocean', to: 1e9 }       // Vancouver and the Pacific
     ]
   };
 

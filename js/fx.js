@@ -2106,6 +2106,7 @@
   });
   E.on('signpost', function (e) {
     if (e.km < 1) return;
+    if (e.border) { FX.banner('WELCOME TO B.C.!', { color: '#a5d8ff', stroke: '#0b2547', size: 46, sub: 'Continental Divide · ' + e.km + ' km from Calgary', dur: 2.4, slot: 'sub', style: 'drop' }); return; }
     FX.banner(e.name.toUpperCase(), { color: '#b2f2bb', stroke: '#0f4a2a', size: 42, sub: e.km + ' km from Calgary', dur: 2.1, slot: 'sub', style: 'drop' });
   });
   E.on('results', function (e) {

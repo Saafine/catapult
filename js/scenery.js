@@ -123,8 +123,23 @@
       hill: [224, 236, 238], hsh: [150, 190, 188], snow: [186, 210, 212], peak: [208, 236, 226], pa: 0.12 },
     { km: 96, top: [60, 90, 166], mid: [178, 166, 214], hor: [255, 184, 160], glow: [255, 168, 128], sun: [255, 214, 170], drop: 0.11,
       hill: [240, 232, 238], hsh: [186, 174, 208], snow: [206, 200, 224], peak: [255, 178, 160], pa: 0.34 },
-    { km: 1e9, top: [60, 90, 166], mid: [178, 166, 214], hor: [255, 184, 160], glow: [255, 168, 128], sun: [255, 214, 170], drop: 0.11,
-      hill: [240, 232, 238], hsh: [186, 174, 208], snow: [206, 200, 224], peak: [255, 178, 160], pa: 0.34 }
+    { km: 200, top: [60, 90, 166], mid: [178, 166, 214], hor: [255, 184, 160], glow: [255, 168, 128], sun: [255, 214, 170], drop: 0.11,
+      hill: [240, 232, 238], hsh: [186, 174, 208], snow: [206, 200, 224], peak: [255, 178, 160], pa: 0.34 },
+    // Columbia / Thompson valleys: soft golden hour
+    { km: 222, top: [56, 98, 172], mid: [156, 176, 212], hor: [250, 210, 180], glow: [255, 196, 150], sun: [255, 228, 192], drop: 0.06,
+      hill: [236, 236, 242], hsh: [172, 180, 208], snow: [202, 208, 224], peak: [255, 208, 180], pa: 0.22 },
+    { km: 505, top: [56, 98, 172], mid: [156, 176, 212], hor: [250, 210, 180], glow: [255, 196, 150], sun: [255, 228, 192], drop: 0.06,
+      hill: [236, 236, 242], hsh: [172, 180, 208], snow: [202, 208, 224], peak: [255, 208, 180], pa: 0.22 },
+    // coastal rainforest: misty grey-green
+    { km: 540, top: [86, 112, 146], mid: [160, 178, 190], hor: [214, 224, 222], glow: [236, 238, 226], sun: [246, 246, 236], drop: 0.1,
+      hill: [218, 228, 226], hsh: [138, 166, 158], snow: [180, 198, 196], peak: [222, 232, 232], pa: 0.08 },
+    { km: 662, top: [86, 112, 146], mid: [160, 178, 190], hor: [214, 224, 222], glow: [236, 238, 226], sun: [246, 246, 236], drop: 0.1,
+      hill: [218, 228, 226], hsh: [138, 166, 158], snow: [180, 198, 196], peak: [222, 232, 232], pa: 0.08 },
+    // the Pacific at Vancouver: sunset over the ocean
+    { km: 684, top: [52, 74, 152], mid: [196, 152, 188], hor: [255, 174, 124], glow: [255, 152, 98], sun: [255, 204, 152], drop: 0.12,
+      hill: [242, 228, 228], hsh: [178, 154, 188], snow: [218, 204, 208], peak: [255, 172, 142], pa: 0.3 },
+    { km: 1e9, top: [52, 74, 152], mid: [196, 152, 188], hor: [255, 174, 124], glow: [255, 152, 98], sun: [255, 204, 152], drop: 0.12,
+      hill: [242, 228, 228], hsh: [178, 154, 188], snow: [218, 204, 208], peak: [255, 172, 142], pa: 0.3 }
   ];
   var DKEYS = ['top', 'mid', 'hor', 'glow', 'sun', 'hill', 'hsh', 'snow', 'peak'];
   // the distance palette at km (cached per 0.25 km step: it only changes across the transition zones)
@@ -714,7 +729,7 @@
   /* ---------------------------------------------------------- skyline */
   var SKY_ANCHOR = 40;    // layer x of the skyline canvas' left edge (px 0.2)
   // the frozen Bow River runs alongside our flight path all the way to Banff
-  function drawRiver(ctx, v, L) {
+  function drawRiver(ctx, v, L, sea) {
     var y0 = L.base, k = L.sc;
     if (y0 > v.h) return;
     ctx.fillStyle = rgb(mixc([240, 245, 252], SKY.hor, 0.12)); ctx.fillRect(0, y0 - 1, v.w, 26 * k + 1);
@@ -730,6 +745,19 @@
       ctx.fillRect(L.X(i * cell + hash(i, 778) * 60), ry0 + (24 + hash(i, 779) * 22) * k, (20 + hash(i, 780) * 50) * k, Math.max(1, 2 * k));
     }
     ctx.fillStyle = rgb(mixc([236, 242, 250], SKY.hor, 0.12)); ctx.fillRect(0, ry1, v.w, v.h - ry1);
+    if (sea > 0.01) {
+      // past Vancouver: open Pacific water from the horizon down to the shore, catching the sunset
+      ctx.globalAlpha = sea;
+      var sy1 = y0 + 130 * k;
+      vgrad(ctx, v, y0 - 1, sy1, y0, sy1, [0, rgb(mixc([92, 128, 178], SKY.hor, 0.25)), 1, rgb(mixc([44, 82, 140], SKY.hor, 0.1))]);
+      ctx.fillStyle = rgb(mixc([255, 236, 210], SKY.hor, 0.4), 0.7);
+      for (var wv = i0; wv <= i1; wv++) {
+        if (hash(wv, 781) < 0.5) continue;
+        ctx.fillRect(L.X(wv * cell + hash(wv, 782) * 60), y0 + (8 + hash(wv, 783) * 110) * k, (24 + hash(wv, 784) * 60) * k, Math.max(1, 2 * k));
+      }
+      ctx.fillStyle = rgb(mixc([236, 226, 206], SKY.hor, 0.15)); ctx.fillRect(0, sy1, v.w, 8 * k);
+      ctx.globalAlpha = 1;
+    }
   }
   function buildSkyline() {
     var W = 2900, H = 1000, BASE = 880, SC = 1;
@@ -1191,6 +1219,57 @@
       x.fillStyle = '#fff'; rr(x, 56, -Hh - 88, 34, 10, 5); x.fill();
       x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-W / 2 - 30, 4); x.quadraticCurveTo(-W / 2 + 10, -26, -W / 2 + 60, -4); x.lineTo(W / 2 - 40, -4); x.quadraticCurveTo(W / 2 + 4, -20, W / 2 + 32, 4); x.fill();
     });
+    // ---- late-route props (pacing past Banff): coastal rainforest cedar, Pacific driftwood, a lighthouse
+    // western red cedar: tall, dark, drooping layered boughs, reddish fluted trunk
+    C.cedar = sprite(380, 660, 190, 640, S, function (x) {
+      x.lineJoin = 'round';
+      x.fillStyle = '#7a3e26'; x.beginPath(); x.moveTo(-26, 0); x.lineTo(-12, -260); x.lineTo(12, -260); x.lineTo(26, 0); x.closePath(); x.fill();
+      x.strokeStyle = 'rgba(60,24,12,0.6)'; x.lineWidth = 3; x.beginPath(); x.moveTo(-8, -4); x.lineTo(-4, -240); x.moveTo(8, -4); x.lineTo(5, -240); x.stroke();
+      for (var i = 0; i < 9; i++) {
+        var k = i / 9, by = -150 - k * 450, tw = 170 * (1 - k * 0.8) + 18, th = 120 - k * 40;
+        x.fillStyle = i % 2 ? '#1f4a3c' : '#28594a'; x.strokeStyle = '#10291f'; x.lineWidth = 3;
+        x.beginPath(); x.moveTo(-tw, by + 22);
+        x.quadraticCurveTo(-tw * 0.55, by - th * 0.55, 0, by - th);
+        x.quadraticCurveTo(tw * 0.55, by - th * 0.55, tw, by + 22);
+        // drooping bough tips
+        for (var j = 4; j >= 0; j--) { var px = -tw + 2 * tw * j / 4; x.quadraticCurveTo(px + tw / 4, by + 2, px, by + 22 - (j % 2) * 8); }
+        x.closePath(); x.fill(); x.stroke();
+        x.fillStyle = 'rgba(232,242,250,0.85)';
+        x.beginPath(); x.ellipse(-tw * 0.2, by - th * 0.62, tw * 0.38, 7, -0.25, 0, TAU); x.fill();
+      }
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-90, 4); x.quadraticCurveTo(0, -22, 90, 4); x.fill();
+    });
+    // bleached driftwood log with a root ball, half in the snow on the beach
+    C.drift = sprite(380, 120, 190, 100, S, function (x) {
+      x.lineJoin = 'round'; x.lineCap = 'round';
+      x.fillStyle = '#cdbfa9'; x.strokeStyle = '#6f5f4a'; x.lineWidth = 4;
+      x.beginPath(); x.moveTo(-150, -14); x.quadraticCurveTo(-40, -44, 110, -36); x.lineTo(118, -8); x.quadraticCurveTo(-40, -2, -150, 4); x.closePath(); x.fill(); x.stroke();
+      x.strokeStyle = 'rgba(111,95,74,0.6)'; x.lineWidth = 2;
+      for (var g = 0; g < 4; g++) { x.beginPath(); x.moveTo(-120 + g * 60, -18 - g * 2); x.lineTo(-70 + g * 60, -24 - g * 2); x.stroke(); }
+      x.strokeStyle = '#8c7a62'; x.lineWidth = 7;
+      [[-0.9, 40], [-0.3, 54], [0.3, 50], [0.9, 38], [1.5, 30]].forEach(function (r) { x.beginPath(); x.moveTo(116, -22); x.quadraticCurveTo(116 + Math.cos(r[0]) * r[1] * 0.6, -22 + Math.sin(r[0]) * r[1] * 0.4, 116 + Math.cos(r[0]) * r[1], -22 + Math.sin(r[0]) * r[1] * 0.8); x.stroke(); });
+      x.fillStyle = 'rgba(255,255,255,0.9)'; x.beginPath(); x.ellipse(-30, -32, 70, 6, -0.08, Math.PI, TAU); x.fill();
+      x.fillStyle = '#f2ead8'; x.beginPath(); x.moveTo(-180, 6); x.quadraticCurveTo(0, -18, 180, 6); x.fill();
+    });
+    // red-and-white lighthouse on the rocks
+    C.lighthouse = sprite(240, 560, 120, 540, S, function (x) {
+      x.lineJoin = 'round';
+      x.fillStyle = '#6f7787'; x.beginPath(); x.moveTo(-110, 0); x.lineTo(-80, -40); x.lineTo(-20, -56); x.lineTo(60, -48); x.lineTo(110, 0); x.closePath(); x.fill();
+      var bands = 5;
+      for (var b = 0; b < bands; b++) {
+        var y0 = -50 - b * 70, y1 = y0 - 70, w0 = 46 - b * 4, w1 = 46 - (b + 1) * 4;
+        x.fillStyle = b % 2 ? '#d62828' : '#ffffff'; x.strokeStyle = '#26324a'; x.lineWidth = 4;
+        x.beginPath(); x.moveTo(-w0, y0); x.lineTo(-w1, y1); x.lineTo(w1, y1); x.lineTo(w0, y0); x.closePath(); x.fill(); x.stroke();
+      }
+      var top = -400;
+      x.fillStyle = '#26324a'; x.fillRect(-40, top - 8, 80, 10);
+      var g = x.createRadialGradient(0, top - 34, 4, 0, top - 34, 90); g.addColorStop(0, 'rgba(255,240,170,0.9)'); g.addColorStop(1, 'rgba(255,240,170,0)');
+      x.fillStyle = g; x.fillRect(-90, top - 124, 180, 180);
+      x.fillStyle = '#ffe98a'; x.strokeStyle = '#26324a'; x.lineWidth = 4; x.fillRect(-24, top - 56, 48, 48); x.strokeRect(-24, top - 56, 48, 48);
+      x.fillStyle = '#d62828'; x.beginPath(); x.moveTo(-34, top - 56); x.lineTo(0, top - 96); x.lineTo(34, top - 56); x.closePath(); x.fill(); x.stroke();
+      x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(-34, top - 58); x.lineTo(0, top - 98); x.lineTo(16, top - 80); x.closePath(); x.fill();
+      x.fillStyle = '#f4f8ff'; x.beginPath(); x.moveTo(-120, 4); x.quadraticCurveTo(0, -30, 120, 4); x.fill();
+    });
     // highway road sign blank for kilometre posts
     C.kmPost = sprite(40, 120, 20, 116, S, function (x) {
       x.fillStyle = '#e9eef5'; x.fillRect(-4, -100, 8, 100);
@@ -1200,6 +1279,20 @@
   }
 
   /* ================================================================ BACKGROUND */
+  // terrain by distance: prox = main range size/closeness, front = front-range scale, mtn = foothill amplitude.
+  // The Rockies grow toward Banff (as before), the interior plateau around Kamloops is lower and rolling, the Coast
+  // Mountains rise again by Hope, and past Vancouver the land gives way to the Pacific.
+  function bump(km, a, b, c, d) { return ss(a, b, km) * (1 - ss(c, d, km)); }
+  function terrainAt(km) {
+    var plateau = bump(km, 330, 400, 500, 545), sea = ss(668, 700, km);
+    return {
+      prox: ss(0, 130, km) * (1 - 0.65 * plateau) * (1 - 0.75 * sea),
+      front: (0.5 + 2.0 * ss(4, 118, km)) * (1 - 0.6 * plateau) * (1 - 0.7 * sea),
+      mtn: ss(70, 125, km) * (1 - 0.65 * plateau) * (1 - 0.92 * sea),
+      sea: sea
+    };
+  }
+  Sc._terrain = terrainAt;   // (QA)
   Sc.drawBackground = function (ctx, v) {
     if (!ready) Sc.init();
     var km = Math.max(0, U.toKm(v.x)), alt = Math.max(0, v.y);
@@ -1208,15 +1301,15 @@
     if (landA > 0.01) {
       ctx.globalAlpha = landA;
       var hiHaze = ss(400, CFG.CLOUD_Y * 1.2, alt);
-      // --- main Rockies range: grows as we approach
-      var prox = ss(0, 130, km);
+      // --- main Rockies range: grows as we approach (then the interior, the Coast Mountains, the sea: terrainAt)
+      var TR = terrainAt(km), prox = TR.prox;
       var Lf = scaleLayer(layer(v, 0.016, 0.05, 0.5, 40), v, 1 + 1.0 * prox);
       var gA = 1 - hiHaze * 0.6;   // distance light on the peaks, washed out by altitude haze
       drawRange(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze, pk: DP.peak, pa: DP.pa * gA });
       plain(ctx, v, Lf, 0.3);
       hazeBand(ctx, v, Lf, MT.far.hmax * 1.2, 0.06, lerp(0.55, 0.35, prox), 0.2);
       // --- front ranges: small near Calgary, towering by Canmore/Banff
-      var gm = 0.5 + 2.0 * ss(4, 118, km);
+      var gm = TR.front;
       var Lm = scaleLayer(layer(v, MID_PX, 0.09, 0.56, 10), v, gm);
       drawRange(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox), pk: DP.peak, pa: DP.pa * 0.45 * gA });
       plain(ctx, v, Lm, 0.2);
@@ -1224,12 +1317,12 @@
       hazeBand(ctx, v, Lm, MT.mid.hmax * 1.2, 0.02, lerp(0.42, 0.18, prox) + hiHaze * 0.2, 0.12 + hiHaze * 0.2);
       // --- Calgary skyline (east, recedes behind us as we fly west)
       var Ls = layer(v, 0.2, 0.16, 0.56, -10);
-      drawRiver(ctx, v, Ls);
+      drawRiver(ctx, v, Ls, TR.sea);
       var sk = C.skyline, sx = Ls.X(SKY_ANCHOR);
       if (sx < v.w && sx + sk.w * Ls.sc > 0) ctx.drawImage(sk.canvas, sx, Ls.base - sk.ay * Ls.sc, sk.w * Ls.sc, sk.h * Ls.sc);
       hazeBand(ctx, v, Ls, 900, 0.02, 0.14 + hiHaze * 0.3, 0.08 + hiHaze * 0.3);
       // --- foothills (rolling, grow into mountain slopes later)
-      drawHills(ctx, v, km, hiHaze);
+      drawHills(ctx, v, km, hiHaze, TR.mtn, TR.sea);
     }
     ctx.globalAlpha = 1;
     // altitude haze
@@ -1244,14 +1337,15 @@
   function hillH(lx, amp, seed) {
     return amp * (0.55 + 0.25 * Math.sin(lx * 0.0021 + seed) + 0.14 * Math.sin(lx * 0.0057 + seed * 3) + 0.06 * Math.sin(lx * 0.013 + seed));
   }
-  function drawHills(ctx, v, km, hiHaze) {
-    var mtn = ss(70, 125, km);
+  function drawHills(ctx, v, km, hiHaze, mtn, sea) {
     var defs = [
       { px: 0.22, py: 0.28, k: 0.78, off: -40, amp: lerp(110, 300, mtn), seed: 1.3, col: [226, 234, 246], sh: [178, 196, 224], tree: 0.35, tA: lerp(0.5, 0.3, mtn), hz: 0.2 },
       { px: 0.42, py: 0.5, k: 0.9, off: -70, amp: lerp(70, 220, mtn), seed: 4.1, col: [238, 244, 252], sh: [190, 206, 230], tree: 0.6, tA: 0.42, hz: 0.38 }
     ];
     for (var d = 0; d < defs.length; d++) {
       var D = defs[d], L = layer(v, D.px, D.py, D.k, D.off);
+      // past Vancouver the far hill gives way to the open Pacific (drawRiver) and the near one flattens to a shore
+      if (sea > 0.01) { if (d === 0) { if (sea > 0.97) continue; ctx.globalAlpha = 1 - sea; } else D.amp *= 1 - 0.9 * sea; }
       // skip only when even the tallest hill (1.0 x amp) plus its tallest tree/house (~130 layer units) is below the screen
       if (L.Y(D.amp + 150) > v.h + 2) continue;
       var step = 10, n = Math.ceil(v.w / step) + 1;
@@ -1285,6 +1379,7 @@
       // atmospheric haze over the hill and its trees
       ctx.fillStyle = haze(D.tA * 0.35 + hiHaze * 0.25 + D.hz * 0.2);
       ctx.fill(path);
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -1355,6 +1450,21 @@
       if (r > 0.85) return null;
       p.spr = q < 0.7 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.8 ? C.moose : q < 0.9 ? C.rock : q < 0.96 ? C.cabin : C.snowman;
       p.s = p.spr === C.moose ? 0.95 + hash(j, 505) * 0.15 : p.s * 1.1;
+    } else if (b === 'valley') {
+      // Columbia / Thompson valleys: pines, bare cottonwoods, cabins and the odd barn, moose by the river
+      if (r > 0.82) return null;
+      p.spr = q < 0.46 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.64 ? C.bare[(hash(j, 507) * 3) | 0] : q < 0.74 ? C.cabin : q < 0.8 ? C.barn : q < 0.9 ? C.rock : C.moose;
+      p.s = p.spr === C.moose ? 0.95 + hash(j, 505) * 0.15 : p.s * 1.1;
+    } else if (b === 'rainforest') {
+      // coastal rainforest: towering cedars
+      if (r > 0.9) return null;
+      p.spr = q < 0.58 ? C.cedar : q < 0.74 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.88 ? C.rock : C.cabin;
+      p.s = p.spr === C.cedar ? 0.85 + hash(j, 505) * 0.3 : p.s * 1.15;
+    } else if (b === 'ocean') {
+      // the Pacific shore: driftwood, rocks, a lighthouse now and then, a few cedars
+      if (r > 0.75) return null;
+      p.spr = q < 0.45 ? C.drift : q < 0.7 ? C.rock : q < 0.8 ? C.lighthouse : C.cedar;
+      p.s = p.spr === C.lighthouse ? 1 : p.s;
     } else {
       if (r > 0.88) return null;
       p.spr = q < 0.62 ? C.pines[(hash(j, 508) * 6) | 0] : q < 0.74 ? C.bighorn : q < 0.88 ? C.rock : C.cabin;
@@ -1449,6 +1559,8 @@
       var gx = v.sx(gi * gs + hash(gi, 33) * gs), gyy = v.sy(-10 - hash(gi, 34) * 50), L = (tw - 0.6) * 10 * Math.max(0.5, z);
       ctx.fillRect(gx - L, gyy - 0.5, L * 2, 1); ctx.fillRect(gx - 0.5, gyy - L, 1, L * 2);
     }
+    // Rogers Pass: concrete snow sheds (avalanche galleries) over the highway
+    drawSnowSheds(ctx, v);
     // destination signs
     var posts = CFG.SIGNPOSTS;
     for (var i = 0; i < posts.length; i++) {
@@ -1458,6 +1570,31 @@
     }
   };
 
+  // Rogers Pass snow sheds: a row of concrete galleries over the Trans-Canada around the Rogers Pass signpost
+  var SHED_KM = [249.4, 252.8], SHED_LEN = 760, SHED_GAP = 240;
+  function drawSnowSheds(ctx, v) {
+    var a = U.fromKm(SHED_KM[0]), b = U.fromKm(SHED_KM[1]), z = v.z;
+    if (v.right < a - 200 || v.left > b + 200) return;
+    // a low gallery over the road strip in front of the snow (stays below the ground line the dog lands on)
+    var y0 = v.sy(ROAD_Y1 - 6), yTop = v.sy(-46), yRoof = v.sy(-30);
+    if (y0 < -20 || yRoof > v.h + 20) return;
+    var step = SHED_LEN + SHED_GAP;
+    for (var x = a; x < b; x += step) {
+      var X0 = v.sx(x), X1 = v.sx(x + SHED_LEN);
+      if (X1 < -40 || X0 > v.w + 40) continue;
+      // dark gallery interior + columns facing the valley
+      ctx.fillStyle = '#4d5666'; ctx.fillRect(X0, yTop, X1 - X0, y0 - yTop);
+      ctx.fillStyle = '#b9bec8';
+      for (var cx = x; cx <= x + SHED_LEN + 1; cx += 95) ctx.fillRect(v.sx(cx) - 7 * z, yTop, 14 * z, y0 - yTop);
+      ctx.fillStyle = 'rgba(20,24,34,0.35)'; ctx.fillRect(X0, yTop, X1 - X0, 16 * z);
+      // roof slab + a heavy load of snow (the sheds carry the avalanches over the road)
+      ctx.fillStyle = '#9aa1ad'; ctx.fillRect(X0 - 10 * z, yRoof, X1 - X0 + 20 * z, yTop - yRoof);
+      ctx.strokeStyle = '#26324a'; ctx.lineWidth = Math.max(1, 3 * z); ctx.strokeRect(X0 - 10 * z, yRoof, X1 - X0 + 20 * z, y0 - yRoof);
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(X0 - 16 * z, yRoof + 4 * z);
+      for (var k = 0; k <= 6; k++) { var bx = X0 + (X1 - X0) * k / 6; ctx.quadraticCurveTo(bx - (X1 - X0) / 12, yRoof - (14 + hash(k + (x / step | 0), 601) * 16) * z, bx, yRoof - 4 * z); }
+      ctx.lineTo(X1 + 16 * z, yRoof + 4 * z); ctx.closePath(); ctx.fill();
+    }
+  }
   var signCache = {};
   function signSprite(post) {
     if (signCache[post.name]) return signCache[post.name];
@@ -1470,7 +1607,9 @@
       x.fillStyle = pg; x.fillRect(-tw * 0.3 - 7, top + Hs - 10, 14, -top - Hs + 10); x.fillRect(tw * 0.3 - 7, top + Hs - 10, 14, -top - Hs + 10);
       // panel
       x.fillStyle = 'rgba(0,0,0,0.25)'; rr(x, -tw / 2 + 6, top + 8, tw, Hs, 22); x.fill();
-      var g = x.createLinearGradient(0, top, 0, top + Hs); g.addColorStop(0, '#1f8a52'); g.addColorStop(1, '#126b3d');
+      // the BC border sign at the Continental Divide is blue
+      var g = x.createLinearGradient(0, top, 0, top + Hs);
+      if (post.border) { g.addColorStop(0, '#2b6cb0'); g.addColorStop(1, '#1c4f8a'); } else { g.addColorStop(0, '#1f8a52'); g.addColorStop(1, '#126b3d'); }
       x.fillStyle = g; rr(x, -tw / 2, top, tw, Hs, 22); x.fill();
       x.strokeStyle = '#ffffff'; x.lineWidth = 7; rr(x, -tw / 2 + 10, top + 10, tw - 20, Hs - 20, 14); x.stroke();
       x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.textBaseline = 'middle';
@@ -1478,11 +1617,11 @@
       x.font = '900 64px system-ui, sans-serif'; x.fillText(label, 0, top + 98);
       // distance pill
       // the home sign gets a tagline instead (a distance makes no sense where you start)
-      var pill = post.home ? 'HOME OF THE FALKERS' : post.km + ' km';
-      x.font = post.home ? '900 26px system-ui, sans-serif' : '900 34px system-ui, sans-serif';
+      var pill = post.home ? 'HOME OF THE FALKERS' : post.border ? 'CONTINENTAL DIVIDE · ' + post.km + ' km' : post.km + ' km';
+      x.font = post.home || post.border ? '900 26px system-ui, sans-serif' : '900 34px system-ui, sans-serif';
       var pw = x.measureText(pill).width + 40;
       x.fillStyle = '#ffffff'; rr(x, -pw / 2, top + 140, pw, 46, 23); x.fill();
-      x.fillStyle = '#126b3d'; x.fillText(pill, 0, top + 164);
+      x.fillStyle = post.border ? '#1c4f8a' : '#126b3d'; x.fillText(pill, 0, top + 164);
       // maple leaf badge
       x.save(); x.translate(-tw / 2 + 40, top + 44); x.scale(0.9, 0.9); mapleLeaf(x, '#e63946'); x.restore();
       // snow on top of the panel

@@ -682,7 +682,7 @@
       var sp2 = CFG.SIGNPOSTS[j];
       if (!w.flags.signposts[sp2.name] && p.x >= U.fromKm(sp2.km)) {
         w.flags.signposts[sp2.name] = true;
-        E.emit('signpost', { name: sp2.name, km: sp2.km, x: p.x });
+        E.emit('signpost', { name: sp2.name, km: sp2.km, x: p.x, border: !!sp2.border });
       }
     }
   }

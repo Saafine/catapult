@@ -1321,6 +1321,43 @@ const SCENARIOS = {
     check(!s.flags.signposts.includes('Lake Louise'), 'future signposts not triggered');
   },
 
+  async pacing(page) {
+    // past Banff: signposts at real straight-line km, late biomes, terrain that keeps changing, and a guaranteed
+    // prize ring on the dog's path at every signpost past Banff
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, U = DL.U, S = DL.Scenery, out = {};
+      out.posts = DL.CFG.SIGNPOSTS.filter((s) => s.km > 115).map((s) => s.km).join();
+      out.biomes = [150, 300, 600, 700].map((k) => U.biome(k)).join();
+      const t = (k) => S._terrain(k);
+      out.terrain = { banff: +t(120).prox.toFixed(2), kam: +t(448).prox.toFixed(2), hope: +t(561).prox.toFixed(2), sea: +t(700).sea.toFixed(2) };
+      const ev = []; DL.events.on('signRing', (e) => ev.push(e));
+      D.startRun({ dog: 'maple', seed: 77 });
+      D.teleport({ x: U.fromKm(139.4), y: 700, vx: 1300, vy: 100 }); D.clearObjects(true);
+      G.world.signRings = {};   // (clearObjects' look-ahead pass already placed + wiped it)
+      D.setPlayer({ stamina: 0 });
+      const g0 = G.world.stats.presents;
+      D.fastForward(1.5, () => ev.length > 0);
+      const ring = ev[0], objs = ring ? G.world.objects.filter((o) => Math.hypot(o.x - ring.x, o.y - ring.y) < 260) : [];
+      out.ring = ring && { name: ring.name, dx: Math.round(ring.x - U.fromKm(141)), gifts: objs.filter((o) => o.type === 'present').length, gold: objs.some((o) => o.golden), rocket: objs.some((o) => o.type === 'rocket') };
+      D.fastForward(6, () => G.world.player.x > (ring ? ring.x + 400 : 0));
+      out.got = G.world.stats.presents - g0;
+      out.ev = ev.map((e) => e.name).join();
+      return out;
+    });
+    console.log('   pacing:', JSON.stringify(r));
+    check(r.posts === '141,163,171,183,213,251,297,374,448,491,561,632,679', 'signposts past Banff at real km (' + r.posts + ')');
+    check(r.biomes === 'mountain,valley,rainforest,ocean', 'late biomes (' + r.biomes + ')');
+    check(r.terrain.kam < r.terrain.banff - 0.3 && r.terrain.hope > r.terrain.kam && r.terrain.sea > 0.9, 'terrain keeps changing past Banff (' + JSON.stringify(r.terrain) + ')');
+    check(r.ring && r.ring.name === 'Castle Mountain' && r.ring.gifts === 8 && r.ring.gold && r.ring.rocket && r.ring.dx >= 0, 'prize ring at the Castle Mountain signpost (' + JSON.stringify(r.ring) + ')');
+    check(r.got >= 1, 'the prize ring sits on the no-input path (' + r.got + ' gifts flying through)');
+    await page.evaluate(() => { const D = DL.debug, U = DL.U; D.teleport({ x: U.fromKm(170.4), y: 500, vx: 1300, vy: 60 }); D.clearObjects(true); D.setPlayer({ stamina: 100 }); });
+    await waitFor(page, () => DL.Game.world.flags.signposts['British Columbia'], 6000);
+    await sleep(150);
+    await page.evaluate(() => DL.debug.setTimeScale(0.0001)); await sleep(250);
+    await snap(page, 'pacing-bc');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async leaving(page) {
     // first sign is WELCOME TO CALGARY with a tagline instead of a km pill; the HUD never targets it
     await page.evaluate(() => { DL.debug.startRun({ dog: 'maple' }); DL.debug.teleport({ x: 300, y: 420, vx: 0, vy: 0 }); DL.debug.clearObjects(); DL.debug.setTimeScale(0.0001); });
@@ -1755,7 +1792,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

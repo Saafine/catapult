@@ -63,7 +63,11 @@
       cop: { storm: 0.8, wind: 0.7 },
       ranch: { storm: 0.85, wind: 1.6, hay: 0.4 },
       forest: { storm: 1.0, wind: 0.9, moose: 1, pine: 0.34 },
-      mountain: { storm: 1.25, wind: 1.15, avalanche: 0.2, ridge: 0.22 }
+      mountain: { storm: 1.25, wind: 1.15, avalanche: 0.2, ridge: 0.22 },
+      // late biomes (pacing past Banff): Selkirks + interior valleys keep avalanches and moose, the coast is calmer
+      valley: { storm: 1.1, wind: 1.0, moose: 1, pine: 0.25, avalanche: 0.12, ridge: 0.15 },
+      rainforest: { storm: 1.15, wind: 0.6, pine: 0.4, ridge: 0.1 },
+      ocean: { storm: 0.9, wind: 0.8, ridge: 0.2 }
     },
     hay: { vy: 1350, vx: 520, slideVy: 1050 },           // bounce off a hay bale stack (land on it or slide into it)
     pine: { vy: 1300, vx: 450 },                          // bounce off a springy pine's snow-pillow top
@@ -106,7 +110,11 @@
     heli: { scale: 1.2, chance: 0.22, km: [4, 36], deadlineKm: 58, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
             ride: { t: 2.6, vx: 2300, rise: 950, releaseVy: 650, releaseVx: 420 }, grabT: 0.45, dumpT: 1.5 },
     // hole warnings: holes in the landing path pulse once the dog is this low (and descending) or sliding
-    holeWarn: { alt: 470, slideT: 1.3 }
+    holeWarn: { alt: 470, slideT: 1.3 },
+    // pacing past Banff: a guaranteed prize ring (8 gifts, one golden, around a rocket) at every signpost past
+    // afterKm: its bottom gift on the dog's predicted path, the centre `lift` u above it, placed when the sign is
+    // within `lead` u of the right screen edge
+    signRing: { afterKm: 116, lead: 1400, r: 200, lift: 200, minY: 420 }
   });
   function RM() { return (T.spawn && T.spawn.rocket) || 1; }
   /** Perk spawn-chance multiplier at km (1 at the start, falling with distance: TUNE.difficulty). */
@@ -128,6 +136,7 @@
     w.heli = null;
     w.srocket = null; w.ufoZ = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
     w.dirtPiles = [];
+    w.signRings = {};
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
   };
@@ -402,6 +411,30 @@
     }
     laneDirector(w, p);
     heliDirector(w, p);
+    signRingDirector(w, p);
+  }
+
+  /* ------------------------------------------------------------ signpost prize rings (pacing past Banff) */
+  // Every signpost past TUNE.signRing.afterKm gets a guaranteed ring of gifts around a prize (a rocket), placed just
+  // beyond the right screen edge on the dog's predicted no-input path as the dog nears the town, so it is reachable.
+  function signRingDirector(w, p) {
+    var SR = T.signRing, posts = CFG.SIGNPOSTS, done = w.signRings || (w.signRings = {});
+    if (!SR || p.tow || p.crashed) return;
+    var view = viewRect(w, 0);
+    for (var i = 0; i < posts.length; i++) {
+      var sp = posts[i];
+      if (sp.km <= SR.afterKm || done[sp.name]) continue;
+      var sx = U.fromKm(sp.km), edge = view ? view.r : p.x + 2000;
+      if (sx - SR.r - 120 > edge + SR.lead) continue;     // not near yet
+      done[sp.name] = true;
+      if (p.x > sx + 300) continue;                        // already past it (teleport / tow)
+      // the bottom of the ring sits on the no-input path (free gifts), the rocket in its middle takes a flap
+      var x = Math.max(sx, edge + SR.r + 220), y = Math.max(SR.minY, predictPath(w, p, [x])[0] + SR.lift);
+      var c = new Cell(w, cellRng(w, 930 + i, 99), x - 400, x + 400, false);
+      c.gifts('ring', x, y, 1);   // (goldChance 1: the third gift is golden)
+      O.spawn(w, 'rocket', x, y, { townPrize: true });
+      E.emit('signRing', { name: sp.name, x: x, y: y });
+    }
   }
 
   /* ------------------------------------------------------------ helicopter */
