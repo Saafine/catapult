@@ -222,7 +222,9 @@
   /* ------------------------------------------------------------ particles */
   // type: spr | fire | streak | conf | shard | debris | ring | drop
   function spawn(list, type, x, y, vx, vy, life, s0, s1, o) {
-    if (list.length >= (list === sparts ? SMAX : MAX)) return null;
+    var cap = list === sparts ? SMAX : MAX;
+    if (DL.Render && DL.Render.low) cap = (cap * 0.4) | 0; // low render tier: fewer particles
+    if (list.length >= cap) return null;
     var p = pool.pop() || {};
     p.type = type; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = life; p.max = life;
     p.s0 = s0; p.s1 = s1 == null ? s0 : s1;
@@ -1505,8 +1507,8 @@
     ctx.save();
     ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
     ctx.strokeStyle = '#ffffff'; ctx.lineCap = 'round';
-    var baseA = which === 'far' ? 0.55 : 0.85;
-    for (var i = 0; i < arr.length; i++) {
+    var baseA = which === 'far' ? 0.55 : 0.85, sstep = DL.Render && DL.Render.low ? 2 : 1; // low tier: half the flakes
+    for (var i = 0; i < arr.length; i += sstep) {
       var f = arr[i], m = Math.abs(f.mx) + Math.abs(f.my);
       var ws = U.smoothstep(2.5, 5, m);          // dot -> streak crossfade (no hard switch)
       if (ws < 0.999) {

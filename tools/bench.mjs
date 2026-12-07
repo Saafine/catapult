@@ -7,6 +7,7 @@
 //
 // Options: --runs N (default 5; pairs in A/B mode)  --frames N (measured frames per scene, 240)
 //          --warmup N (20)  --scenes title,city,...  --size 1280x720  --dpr 1  --cpu 4 (CDP CPU throttle)
+//          --quality auto|high|low (render-quality setting, DL.Render)
 //          --breakdown (per-layer ms; adds a little overhead)  --no-flush (JS time only)  --headed (real window/GPU)
 //          --inject-ms X (busy-wait X ms per frame on side B: checks the bench can detect a slowdown)
 //          --sites (cost of every canvas draw call by source line: finds what to optimize; slow)
@@ -55,6 +56,7 @@ const cfg = {
   size: opt('size', '1280x720').split('x').map(Number),
   dpr: +opt('dpr', 1),
   cpu: +opt('cpu', 1),
+  quality: opt('quality', ''),
   breakdown: flag('breakdown'),
   flush: !flag('no-flush'),
   injectMs: +opt('inject-ms', 0),
@@ -177,6 +179,8 @@ async function runOnce(browser, dir, side) {
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await page.addInitScript(INIT);
+  // --quality auto|high|low: the saved render-quality setting (DL.Render; builds without it just ignore it)
+  if (cfg.quality) await page.addInitScript((q) => { try { const k = 'woofwest.settings.v1', s = JSON.parse(localStorage.getItem(k) || '{}'); s.quality = q; localStorage.setItem(k, JSON.stringify(s)); } catch (e) {} }, cfg.quality);
   if (cfg.cpu > 1) { const cdp = await ctx.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: cfg.cpu }); }
   await page.goto(pathToFileURL(path.join(dir, 'index.html')).href);
   await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && window.__bench.cb);
@@ -334,7 +338,7 @@ function save(res, file) {
 const meta = () => ({ date: new Date().toISOString(), cpu: os.cpus()[0].model, cores: os.cpus().length, load: os.loadavg()[0] });
 
 /* ------------------------------------------------------------------ main */
-console.log(`bench: ${cfg.scenes.length} scenes x ${cfg.frames} frames, ${cfg.size.join('x')} @${cfg.dpr}x${cfg.cpu > 1 ? `, CPU throttled ${cfg.cpu}x` : ''}${cfg.flush ? '' : ', JS only (no raster flush)'}`);
+console.log(`bench: ${cfg.scenes.length} scenes x ${cfg.frames} frames, ${cfg.size.join('x')} @${cfg.dpr}x${cfg.cpu > 1 ? `, CPU throttled ${cfg.cpu}x` : ''}${cfg.quality ? `, quality ${cfg.quality}` : ''}${cfg.flush ? '' : ', JS only (no raster flush)'}`);
 if (os.loadavg()[0] > os.cpus().length * 0.5) console.log(`warning: machine is busy (load ${os.loadavg()[0].toFixed(1)}); results will be noisier`);
 
 if (flag('compare')) {

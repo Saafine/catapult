@@ -149,5 +149,7 @@ uploads on GPU canvases.
   smaller than measured here. The direction of the change is the same. JS improvements carry
   over roughly 1:1. Run headed (`--headed`) to try the real GPU path, if the machine has one.
 * `--cpu 4` throttles the CPU 4× (Chrome DevTools emulation) to approximate a slow laptop or phone.
+* `--quality auto|high|low` sets the saved render-quality setting (`DL.Render`, see CONTRACT.md). The bench
+  drives a virtual 60 fps clock, so Auto never adapts during a bench: use `--quality low` to measure the low tier.
 * `--size 1920x1080 --dpr 2` measures a HiDPI screen. Raster cost grows with pixel count.
 * Audio is muted and not measured. It runs on its own thread.

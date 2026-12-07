@@ -116,6 +116,7 @@
       if (s.muted === undefined) s.muted = false;
       if (s.volume === undefined) s.volume = 0.8;
       if (s.music === undefined) s.music = true;
+      if (s.quality !== 'high' && s.quality !== 'low') s.quality = 'auto'; // render quality (DL.Render)
       return s;
     },
     setSettings: function (s) { write(K_SETTINGS, s); },

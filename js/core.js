@@ -224,10 +224,10 @@
     ArrowDown: 'down', KeyS: 'down',
     Escape: 'pause', KeyP: 'pause',
     ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
-    Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute'
+    Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute', KeyQ: 'quality'
   };
   var down = {}, pending = {};
-  var RESERVED = /^(Escape|KeyP|KeyM|Minus|Equal|NumpadSubtract|NumpadAdd|Tab|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|ContextMenu|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|OS(Left|Right)|F\d+|Audio.*|Media.*|Browser.*|Launch.*|Volume.*|Power|Sleep|WakeUp|Unidentified|)$/;
+  var RESERVED = /^(Escape|KeyP|KeyM|KeyQ|Minus|Equal|NumpadSubtract|NumpadAdd|Tab|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|ContextMenu|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|OS(Left|Right)|F\d+|Audio.*|Media.*|Browser.*|Launch.*|Volume.*|Power|Sleep|WakeUp|Unidentified|)$/;
   function inRun() { var G = DL.Game; return !!(G && !G.paused && (G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight')); }
   function typingIn(t) { return !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)); }
   /** true when this key press counts as the one button: mapped to 'action', or any other non-reserved key mid-run */
@@ -244,8 +244,9 @@
   });
   window.addEventListener('keydown', function (e) {
     var b = KEYMAP[e.code];
-    if (b !== 'action' && b !== 'pause' && b !== 'mute' && anyKeyAction(e)) b = 'action';
+    if (b !== 'action' && b !== 'pause' && b !== 'mute' && b !== 'quality' && anyKeyAction(e)) b = 'action';
     if (!b) return;
+    if (b === 'quality') { if (!e.repeat && !typingIn(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey) Render.cycleQuality(); return; }
     if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
     if (e.repeat) return;
     down[b] = true;
@@ -315,14 +316,95 @@
     if (!stage || stage.contains(t)) e.preventDefault();
   });
 
+  /* -------------------------------------------------------- render quality */
+  // DL.Render: the render scale (canvas backing px per CSS px, may go BELOW 1: the canvas is then upscaled by
+  // CSS) and the detail tier. quality setting (persisted in settings.quality):
+  //   'auto' (default): adapts to the frame rate along a ladder: full device DPR -> ... -> 1x (high tier) ->
+  //                     1x low tier -> 0.85x -> 0.72x -> 0.6x (low tier). Steps down after ~2 s under 42 fps,
+  //                     back up after ~10 s at >= 55 fps; an up-step that has to step down again within 20 s
+  //                     blocks that level for 30 s, doubling each time (max 8 min): no oscillation.
+  //   'high': full device DPR (max 2.5), high tier, no adaptation.
+  //   'low':  low tier at <= 1x, adapting between 1x and 0.5x.
+  // Low tier (DL.Render.low): sky + background drawn into a half-resolution buffer and upscaled once
+  // (game.js), FX particle caps x0.4 and half the ambient snow (fx.js), no blurred glow stamp on the dog's
+  // contrast rim (dogs.js). Purely cosmetic: the simulation never reads any of this.
+  var RQ = ['auto', 'high', 'low'];
+  var Render = (DL.Render = {
+    quality: 'auto', tier: 'high', low: false, level: 0, levels: [],
+    QUALITIES: RQ,
+    getQuality: function () { return Render.quality; },
+    /** set + persist the quality ('auto' | 'high' | 'low'); emits 'renderQuality' */
+    setQuality: function (q, noSave) {
+      if (RQ.indexOf(q) < 0) q = 'auto';
+      Render.quality = q;
+      if (!noSave && DL.Storage && DL.Storage.getSettings) { var s = DL.Storage.getSettings(); s.quality = q; DL.Storage.setSettings(s); }
+      Render.rebuild();
+      DL.events.emit('renderQuality', Render.info());
+      return q;
+    },
+    /** cycle auto -> high -> low (the Q key) */
+    cycleQuality: function () {
+      var q = Render.setQuality(RQ[(RQ.indexOf(Render.quality) + 1) % RQ.length]);
+      if (DL.FX && DL.FX.toast) DL.FX.toast('QUALITY: ' + q.toUpperCase() + (q === 'auto' ? ' (adapts to the frame rate)' : q === 'low' ? ' (faster)' : ' (sharpest)'));
+      return q;
+    },
+    info: function () { return { quality: Render.quality, tier: Render.tier, dpr: DL.screen.dpr, deviceDpr: deviceDpr(), level: Render.level, levels: Render.levels.length, changes: ad.changes || 0 }; },
+    deviceDpr: function () { return deviceDpr(); },
+    /** rebuild the ladder for the current quality / device DPR and jump to its top */
+    rebuild: function () {
+      var base = Render.base = deviceDpr(), L = [], d;
+      if (Render.quality === 'high') L.push({ dpr: base, low: false });
+      else if (Render.quality === 'low') { d = Math.min(1, base); L.push({ dpr: d, low: true }); [0.85, 0.72, 0.6, 0.5].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); }); }
+      else {
+        for (d = base; d > 1.1; d *= 0.8) L.push({ dpr: d, low: false });
+        d = Math.min(1, base); L.push({ dpr: d, low: false }); L.push({ dpr: d, low: true });
+        [0.85, 0.72, 0.6].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); });
+      }
+      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0;
+      Render.setLevel(0);
+    },
+    setLevel: function (i) {
+      var L = Render.levels; i = Math.max(0, Math.min(L.length - 1, i));
+      Render.level = i; Render.low = L[i].low; Render.tier = Render.low ? 'low' : 'high';
+      var S = DL.screen;
+      if (S.resize && (Math.abs(S.dpr - L[i].dpr) > 0.001 || !S.sized)) S.resize(); else S.dpr = L[i].dpr;
+    }
+  });
+  function deviceDpr() { return Math.min(window.devicePixelRatio || 1, 2.5); }
+  // adaptive state: half-second fps samples below / above the thresholds, blocked (failed) levels
+  var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1 };
+  Render._adapt = function (fps, now) {
+    var L = Render.levels;
+    if (ad.t0 == null) ad.t0 = now;
+    // (not while the tab is hidden, nor in the first 3 s after load: script parsing and sprite caches make
+    //  the first frames slow on every machine)
+    if (L.length < 2 || document.hidden || now - ad.t0 < 3) { ad.low = ad.high = 0; return; }
+    ad.changes = ad.changes || 0;
+    var capped30 = fps > 28.5 && fps < 31.5; // a steady 30 is a throttled display, not overload
+    if (fps < 42 && !capped30) { ad.low++; ad.high = 0; } else if (fps >= 55) { ad.high++; ad.low = 0; } else { ad.low = 0; ad.high = 0; }
+    if (ad.low >= 4 && Render.level < L.length - 1) {
+      // an up-step that didn't hold: block that level for a while (30 s, 60 s, ... max 8 min)
+      if (Render.level === ad.upTo && now - ad.upAt < 20) { ad.fails++; ad.blocked[Render.level] = now + Math.min(480, 30 * Math.pow(2, ad.fails - 1)); }
+      ad.low = 0; ad.high = 0; ad.changes++;
+      Render.setLevel(Render.level + 1);
+    } else if (ad.high >= 20 && Render.level > 0) {
+      ad.high = 0;
+      if ((ad.blocked[Render.level - 1] || 0) > now) return;
+      ad.upAt = now; ad.upTo = Render.level - 1; ad.changes++;
+      Render.setLevel(Render.level - 1);
+    }
+  };
+
   /* -------------------------------------------------------- canvas & viewport */
-  DL.screen = { w: 960, h: 540, dpr: 1, canvas: null, ctx: null, dprScale: 1 };
+  DL.screen = { w: 960, h: 540, dpr: 1, canvas: null, ctx: null };
   DL.initCanvas = function (canvas) {
     var S = DL.screen;
     S.canvas = canvas;
     S.ctx = canvas.getContext('2d', { alpha: false });
     function resize() {
-      S.dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2.5) * S.dprScale);
+      if (Render.levels.length && Math.abs(deviceDpr() - Render.base) > 0.01) { Render.rebuild(); return; } // moved to another screen / zoomed
+      var lv = Render.levels[Render.level];
+      S.dpr = lv ? lv.dpr : deviceDpr(); S.sized = true;
       S.w = Math.max(320, window.innerWidth);
       S.h = Math.max(240, window.innerHeight);
       canvas.width = Math.round(S.w * S.dpr);
@@ -333,7 +415,8 @@
     }
     window.addEventListener('resize', resize);
     S.resize = resize;
-    resize();
+    var q0 = DL.Storage && DL.Storage.getSettings ? DL.Storage.getSettings().quality : 'auto';
+    Render.setQuality(q0, true); // builds the ladder and sizes the canvas
     return S;
   };
 
@@ -355,7 +438,7 @@
     fps: 60,
     simTime: 0,
     start: function (opts) {
-      var acc = 0, last = performance.now(), STEP = DL.CFG.STEP, fpsAcc = 0, fpsN = 0, lowFps = 0;
+      var acc = 0, last = performance.now(), STEP = DL.CFG.STEP, fpsAcc = 0, fpsN = 0;
       DL.Loop.running = true;
       function frame(now) {
         if (!DL.Loop.running) return;
@@ -364,12 +447,8 @@
         fpsAcc += real; fpsN++;
         if (fpsAcc > 0.5) {
           DL.Loop.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
-          // adaptive resolution: a slow (e.g. software-rendered) HiDPI canvas steps its backing
-          // store down toward 1x instead of running at 20 fps. Needs ~2 s of sustained low fps.
-          var S = DL.screen;
-          var f = DL.Loop.fps, capped30 = f > 28.5 && f < 31.5; // a steady 30 is a throttled display, not overload
-          if (f < 42 && !capped30 && S.dpr > 1.01 && !document.hidden) lowFps++; else lowFps = 0;
-          if (lowFps >= 4) { lowFps = 0; S.dprScale *= 0.72; if (S.resize) S.resize(); }
+          // adaptive render scale / detail tier (DL.Render, quality 'auto' / 'low')
+          Render._adapt(DL.Loop.fps, now / 1000);
         }
         if (Input.pollPads) Input.pollPads();
         var ts = opts.timeScale ? opts.timeScale() : 1;

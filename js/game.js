@@ -1046,6 +1046,27 @@
     }
   }
 
+  // Low render tier: the sky and the far background (the biggest raster cost, all soft gradients and haze) are
+  // drawn into a buffer at half the canvas resolution and upscaled in one copy; ground, objects, dog, FX and
+  // HUD stay at full resolution. view.dpr is the buffer's scale while it draws (scenery snaps to it).
+  var bdC = null, bdX = null;
+  function drawBackdropLow(v, S, ctx) {
+    var bs = S.dpr * 0.5, W = Math.ceil(S.w * bs), H = Math.ceil(S.h * bs);
+    if (!bdC || bdC.width !== W || bdC.height !== H) {
+      bdC = bdC || document.createElement('canvas'); bdC.width = W; bdC.height = H;
+      bdX = bdC.getContext('2d', { alpha: false });
+    }
+    var dpr0 = v.dpr;
+    bdX.setTransform(bs, 0, 0, bs, 0, 0); bdX.globalAlpha = 1; bdX.globalCompositeOperation = 'source-over';
+    if (v.shakeA) { bdX.translate(S.w / 2, S.h / 2); bdX.rotate(v.shakeA); bdX.translate(-S.w / 2, -S.h / 2); }
+    v.dpr = bs;
+    try {
+      safe(function () { DL.Scenery.drawSky(bdX, v); }, 'sky');
+      safe(function () { DL.Scenery.drawBackground(bdX, v); }, 'background');
+    } finally { v.dpr = dpr0; }
+    ctx.drawImage(bdC, 0, 0, W, H, 0, 0, S.w, S.h);
+  }
+
   function render(alpha, realDt) {
     var S = DL.screen, ctx = S.ctx, w = G.world;
     if (!w) return;
@@ -1054,10 +1075,13 @@
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    if (v.shakeA) { ctx.translate(S.w / 2, S.h / 2); ctx.rotate(v.shakeA); ctx.translate(-S.w / 2, -S.h / 2); }
     var Sc = DL.Scenery, O = DL.Objects, D = DL.Dogs, FX = DL.FX, UI = DL.UI;
-    safe(function () { Sc.drawSky(ctx, v); }, 'sky');
-    safe(function () { Sc.drawBackground(ctx, v); }, 'background');
+    if (DL.Render && DL.Render.low) drawBackdropLow(v, S, ctx);
+    if (v.shakeA) { ctx.translate(S.w / 2, S.h / 2); ctx.rotate(v.shakeA); ctx.translate(-S.w / 2, -S.h / 2); }
+    if (!(DL.Render && DL.Render.low)) {
+      safe(function () { Sc.drawSky(ctx, v); }, 'sky');
+      safe(function () { Sc.drawBackground(ctx, v); }, 'background');
+    }
     safe(function () { Sc.drawGround(ctx, v); }, 'ground');
     safe(function () { O.draw(ctx, v, 'back'); }, 'objects-back');
     safe(function () { Sc.drawFactory(ctx, v); }, 'factory');

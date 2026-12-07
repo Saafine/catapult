@@ -1637,6 +1637,52 @@ const SCENARIOS = {
     await snap(page, 'full-results');
   },
 
+  async quality(page) {
+    // render quality (DL.Render): Auto / High / Low, persisted; the Auto ladder steps down after 2 s under
+    // 42 fps, up after 10 s at >= 55, and a failed up-step blocks that level for 30 s (no oscillation)
+    const r = await page.evaluate(() => {
+      const R = DL.Render, out = { def: R.getQuality(), levels: R.levels.length };
+      R.setQuality('low'); out.low = { low: R.low, dpr: DL.screen.dpr, saved: DL.Storage.getSettings().quality };
+      R.setQuality('high'); out.high = { low: R.low, dpr: DL.screen.dpr, dev: R.deviceDpr(), levels: R.levels.length };
+      R.setQuality('auto');
+      let t = 100; const tick = (f, n) => { for (let i = 0; i < n; i++) { t += 0.5; R._adapt(f, t); } };
+      tick(60, 8); // (past the 3 s start-up grace)
+      tick(20, 4); out.down1 = R.level;
+      tick(20, 4); out.down2 = R.level;
+      tick(60, 20); out.up = R.level;
+      tick(20, 4); out.fail = R.level;
+      tick(60, 20); out.blocked = R.level;
+      tick(60, 60); out.later = R.level;
+      tick(30, 20); out.capped30 = R.level;
+      tick(20, 40); out.bottom = { level: R.level, dpr: DL.screen.dpr, low: R.low };
+      R.setQuality('auto');
+      return out;
+    });
+    check(r.def === 'auto', 'default quality is auto (' + r.def + ')');
+    check(r.low.low && r.low.dpr <= 1 && r.low.saved === 'low', 'Low: low tier at <= 1x, saved (' + JSON.stringify(r.low) + ')');
+    check(!r.high.low && Math.abs(r.high.dpr - r.high.dev) < 0.01 && r.high.levels === 1, 'High: full device DPR, no adaptation (' + JSON.stringify(r.high) + ')');
+    check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 2 s of low fps and back up after 10 s of headroom (' + [r.down1, r.down2, r.up] + ')');
+    check(r.fail === 2 && r.blocked === 2 && r.later < 2, 'a failed up-step blocks that level for a while, then it may retry (' + [r.fail, r.blocked, r.later] + ')');
+    check(r.capped30 === r.later, 'a steady 30 fps (throttled display) does not step down');
+    check(r.bottom.low && r.bottom.dpr < 0.65 && r.bottom.dpr >= 0.59, 'auto bottoms out at 0.6x, low tier (' + JSON.stringify(r.bottom) + ')');
+    // low tier draws a flight without errors; Q cycles the quality and is not a flap key
+    await page.evaluate(() => { DL.Render.setQuality('low'); DL.debug.skipTo('flight', { dog: 'maple', jumpQuality: 'good' }); DL.debug.teleport({ x: 30000, y: 1400, vx: 1500, vy: 150 }); });
+    await sleep(900);
+    await snap(page, 'quality-low');
+    const fl0 = await page.evaluate(() => DL.Game.world.stats.flaps);
+    await page.keyboard.press('KeyQ');
+    await sleep(150);
+    const q = await page.evaluate(() => ({ q: DL.Render.getQuality(), flaps: DL.Game.world.stats.flaps, err: DL.Game.renderErrors || 0 }));
+    check(q.q === 'auto' && q.flaps === fl0, 'Q cycles low -> auto and does not flap (' + JSON.stringify(q) + ', flaps before ' + fl0 + ')');
+    check(!q.err, 'low tier renders without errors');
+    await page.evaluate(() => DL.Render.setQuality('low'));
+    await page.reload();
+    await waitFor(page, () => window.DL && DL.Game && DL.Game.state === 'title');
+    const kept = await page.evaluate(() => ({ q: DL.Render.getQuality(), low: DL.Render.low }));
+    check(kept.q === 'low' && kept.low, 'quality setting survives a reload (' + JSON.stringify(kept) + ')');
+    await page.evaluate(() => DL.Render.setQuality('auto'));
+  },
+
   async perf(page) {
     await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.5 }); DL.debug.autopilot(true); });
     await sleep(DPR > 1 || MOBILE ? 7000 : 3000); // HiDPI: give adaptive resolution time to settle
@@ -1648,7 +1694,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

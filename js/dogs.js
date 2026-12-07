@@ -1341,12 +1341,14 @@
     ctx.save();
     // whole device pixels and a 1:1 size keep the stamps on the fast copy path
     var X = Math.round((SX - R) * dpr) / dpr, Y = Math.round((SY - R) * dpr) / dpr, W = n / dpr;
-    // soft glow (one blurred stamp)
+    // soft glow (one blurred stamp; skipped in the low render tier: shadowBlur is costly on software canvases)
+    if (!(DL.Render && DL.Render.low)) {
     ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',' + (lerp(0.55, 0.9, sp) * need).toFixed(3) + ')';
     ctx.shadowBlur = lerp(10, 18, sp) * dpr;
     ctx.globalAlpha = 0.35 * need;
     ctx.drawImage(c, 0, 0, n, n, X, Y, W, W);
     ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0;
+    }
     // crisp rim: 8 offset stamps
     ctx.globalAlpha = lerp(0.78, 0.85, sp) * need;
     var o = Math.max(1.5, Math.min(2.6, 2.4 * zk / 0.6));
