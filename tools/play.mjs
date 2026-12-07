@@ -368,6 +368,8 @@ const SCENARIOS = {
     await snap(page, 'kaboom');
     const s = await snapshot(page);
     check(s.result && s.result.ending === 'kaboom', 'kaboom ending');
+    check(!s.renderErrors, 'meteor + KABOOM draw without render errors');
+    check(await page.evaluate(() => DL.FX.stats().emitters > 0), 'KABOOM leaves a lingering smoke column (emitter alive)');
     // with stamina for METEOR_FLAPS flaps, that many flaps put the meteor out (no kaboom)
     const m = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, C = DL.CFG;

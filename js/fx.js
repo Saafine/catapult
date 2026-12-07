@@ -822,6 +822,7 @@
   // gift pickup -> a small gift icon flies from the dog to the HUD GIFTS counter (DL.UI.giftAnchor()), which pops
   // when it lands: FX.giftPulse() 0..1 (the HUD scales its gift icon by it)
   var gflies = [], giftPulseK = 0, GFLY_T = 0.55;
+  var impact = null, scorches = [], scorchC = null; // KABOOM impact frame (real time) + scorch decals on the snow
   function giftFly(e) { if (gflies.length >= 6) gflies.shift(); gflies.push({ wx: e.x, wy: e.y, t: 0, sx: null, sy: null, golden: !!e.golden, bend: R(0.15, 0.35) }); }
   FX.giftPulse = function () { return giftPulseK; };
   function slowScale() {
@@ -884,6 +885,7 @@
     for (i = lens.length - 1; i >= 0; i--) { var l = lens[i]; l.t += dt; l.y += l.vy * dt * U.smoothstep(0.4, 1.5, l.t); if (l.t > l.dur) lens.splice(i, 1); }
     if (toastO) { toastO.t += dt; if (toastO.t > 1.6) toastO = null; }
     giftPulseK = Math.max(0, giftPulseK - dt / 0.32);
+    if (impact) { impact.t += dt; if (impact.t >= impact.dur) { impact = null; FX.flash('#ffe2b8', 0.65, 1.5); } }
     for (i = gflies.length - 1; i >= 0; i--) { var gf = gflies[i]; gf.t += dt; if (gf.t >= GFLY_T) { gflies.splice(i, 1); giftPulseK = 1; } }
     cueRing += dt;
     pumpBanners();
@@ -1293,29 +1295,31 @@
     }
     ctx.restore();
   }
+  // heat / meteor glow BEHIND the dog (back layer)
+  function drawHeatGlow(ctx, v) {
+    var w = v.world, p = w && w.player, st = v.state;
+    if (!p || !v.player || !(st === 'flight' || st === 'end') || p.crashed || !(p.meteor || (p.heat > 0.15 && !(p.frozen > 0)))) return;
+    var hk = p.meteor ? 1 : p.heat, z = v.z * (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1);
+    var x = v.sx(v.player.x), y = v.sy(v.player.y), gs = (p.meteor ? 300 : 170 * hk) * z * (0.85 + Math.random() * 0.15);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.6 * hk;
+    ctx.drawImage(glowSpr('#ff8a2a'), x - gs / 2, y - gs / 2, gs, gs);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
   function drawPlayerFx(ctx, v) {
     var w = v.world, p = w && w.player;
     if (!p) return;
     var x = v.sx(v.player.x), y = v.sy(v.player.y), z = v.z;
     var st = v.state;
     drawZzz(ctx, v, x, y);
-    if ((st === 'flight' || st === 'end') && (p.meteor || (p.heat > 0.15 && !(p.frozen > 0))) && !p.crashed) {
-      var hk = p.meteor ? 1 : p.heat;
-      ctx.globalCompositeOperation = 'lighter';
-      var fl = 0.85 + Math.random() * 0.15, gs = (p.meteor ? 300 : 170 * hk) * z * fl;
-      ctx.globalAlpha = 0.7 * hk;
-      ctx.drawImage(glowSpr('#ff8a2a'), x - gs / 2, y - gs / 2, gs, gs);
-      if (p.meteor) {
-        ctx.globalAlpha = 0.9;
-        ctx.drawImage(SPR.fire[0], x - gs * 0.25, y - gs * 0.25, gs * 0.5, gs * 0.5);
-        // bow shock in front of the fireball
-        var ang = Math.atan2(-p.vy, p.vx);
-        ctx.strokeStyle = 'rgba(255,236,170,0.85)'; ctx.lineWidth = 9 * z; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.arc(x - Math.cos(ang) * 20 * z, y - Math.sin(ang) * 20 * z, 78 * z, ang - 1.05, ang + 1.05); ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,170,80,0.5)'; ctx.lineWidth = 22 * z;
-        ctx.beginPath(); ctx.arc(x - Math.cos(ang) * 30 * z, y - Math.sin(ang) * 30 * z, 92 * z, ang - 0.9, ang + 0.9); ctx.stroke();
-      }
-      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    if ((st === 'flight' || st === 'end') && p.meteor && !p.crashed) {
+      // bow shock in front of the fireball (normal blend: an additive glow over the dog used to bleach it white;
+      // the heat glow is drawn behind the dog now, drawHeatGlow)
+      var ang = Math.atan2(-p.vy, p.vx);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255,120,40,0.55)'; ctx.lineWidth = 22 * z;
+      ctx.beginPath(); ctx.arc(x - Math.cos(ang) * 30 * z, y - Math.sin(ang) * 30 * z, 92 * z, ang - 0.9, ang + 0.9); ctx.stroke();
+      ctx.strokeStyle = '#ffd66b'; ctx.lineWidth = 8 * z;
+      ctx.beginPath(); ctx.arc(x - Math.cos(ang) * 20 * z, y - Math.sin(ang) * 20 * z, 78 * z, ang - 1.05, ang + 1.05); ctx.stroke();
     }
     if (p.stun > 0 && st === 'flight') {
       ctx.globalCompositeOperation = 'lighter';
@@ -1349,8 +1353,10 @@
   FX.draw = function (ctx, v, layer) {
     initSprites();
     if (layer === 'back') {
+      if (scorches.length) drawScorches(ctx, v);
       drawSnow(ctx, v, flakesFar, 'far');
       drawTrail(ctx, v);
+      drawHeatGlow(ctx, v);
     }
     drawParts(ctx, v, parts, layer, false);
     if (layer !== 'front') return;
@@ -1554,6 +1560,14 @@
     }
     return c;
   }
+  var heatC = null, heatKey = '';
+  function buildHeatVignette(w, h) {
+    var c = cv(w / 2, h / 2), x = c.getContext('2d');
+    var g = x.createRadialGradient(w / 4, h / 4, Math.min(w, h) * 0.14, w / 4, h / 4, Math.hypot(w, h) * 0.28);
+    g.addColorStop(0, 'rgba(120,24,4,0)'); g.addColorStop(0.55, 'rgba(140,30,6,0.28)'); g.addColorStop(1, 'rgba(48,6,2,0.82)');
+    x.fillStyle = g; x.fillRect(0, 0, w / 2, h / 2);
+    return c;
+  }
   function buildVignette(w, h) {
     var c = cv(w / 2, h / 2), x = c.getContext('2d');
     var g = x.createRadialGradient(w / 4, h / 4, Math.min(w, h) * 0.16, w / 4, h / 4, Math.hypot(w, h) * 0.3);
@@ -1617,10 +1631,13 @@
     if (p) {
       // heat / meteor vignette (never together with frost: frozen hides heat, heat > 0.3 hides frost)
       if (p.meteor || (p.heat > 0.08 && !(p.frozen > 0))) {
-        var h = p.meteor ? 1 : p.heat, pulse = 0.85 + 0.15 * Math.sin(realT * (p.meteor ? 18 : 9));
-        var g2 = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.32, v.w / 2, v.h / 2, Math.max(v.w, v.h) * 0.72);
-        g2.addColorStop(0, 'rgba(255,90,20,0)'); g2.addColorStop(0.7, 'rgba(255,110,30,' + (0.22 * h * pulse) + ')'); g2.addColorStop(1, 'rgba(255,60,10,' + (0.55 * h * pulse) + ')');
-        ctx.fillStyle = g2; ctx.fillRect(0, 0, v.w, v.h);
+        // heat-graded screen: the whole frame darkens + reddens with the heat (a solid wash) and a cached dark
+        // ember vignette closes in, so the fireball is the brightest thing on screen (no per-frame gradient)
+        var h = p.meteor ? 1 : p.heat, pulse = 0.88 + 0.12 * Math.sin(realT * (p.meteor ? 14 : 8));
+        ctx.fillStyle = 'rgba(70,14,4,' + (0.2 * h).toFixed(3) + ')'; ctx.fillRect(0, 0, v.w, v.h);
+        var hk = v.w + 'x' + v.h;
+        if (heatKey !== hk) { heatC = buildHeatVignette(v.w, v.h); heatKey = hk; }
+        ctx.globalAlpha = Math.min(1, h * pulse); ctx.drawImage(heatC, 0, 0, v.w, v.h); ctx.globalAlpha = 1;
         if (p.meteor && st === 'flight' && Math.random() < 0.7) spart('streak', R(0, v.w), v.h + 10, R(-80, 80), -R(300, 700), R(0.6, 1.2), R(2, 4), 1, { col: pick(['#ffd166', '#ff9f1c', '#ff6b35']), add: true, drag: 0.3, len: 0.03 });
       }
       // frost
@@ -1668,6 +1685,7 @@
       ctx.fillRect(0, 0, v.w, bh); ctx.fillRect(0, v.h - bh, v.w, bh);
     }
     drawRedAlert(ctx, v);
+    if (impact) drawImpactFrame(ctx, v);
     // flash
     if (flashA > 0.01) { ctx.globalAlpha = Math.min(1, flashA); ctx.fillStyle = flashC; ctx.fillRect(0, 0, v.w, v.h); ctx.globalAlpha = 1; }
     // banners
@@ -1692,6 +1710,36 @@
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   };
+
+  function drawImpactFrame(ctx, v) {
+    ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(52,6,4,0.86)'; ctx.fillRect(0, 0, v.w, v.h);
+    var r = Math.max(120, 260 * v.z), g = glowSpr('#ffd27a');
+    ctx.globalAlpha = 0.95; ctx.drawImage(g, v.sx(impact.x) - r, v.sy(impact.y) - r, r * 2, r * 2);
+    ctx.globalAlpha = 1;
+  }
+  // scorch decal: a flat sooty ring on the snow around the crater (the crater itself shows through the hole)
+  function scorchSprite() {
+    if (scorchC) return scorchC;
+    var c = cv(512, 128), x = c.getContext('2d');
+    x.translate(256, 64); x.scale(1, 0.25);
+    var g = x.createRadialGradient(0, 0, 70, 0, 0, 256);
+    g.addColorStop(0, 'rgba(34,24,22,0)'); g.addColorStop(0.08, 'rgba(34,24,22,0.75)'); g.addColorStop(0.45, 'rgba(46,34,30,0.5)'); g.addColorStop(1, 'rgba(60,46,40,0)');
+    x.fillStyle = g; x.beginPath(); x.arc(0, 0, 256, 0, TAU); x.fill();
+    x.strokeStyle = 'rgba(30,20,18,0.32)'; x.lineCap = 'round';
+    for (var i = 0; i < 22; i++) {
+      var a = i / 22 * TAU + Math.sin(i * 7.3) * 0.12, r0 = 80, r1 = 150 + (Math.sin(i * 3.7) * 0.5 + 0.5) * 90;
+      x.lineWidth = 6 + (i % 3) * 3; x.beginPath(); x.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); x.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); x.stroke();
+    }
+    return (scorchC = c);
+  }
+  function drawScorches(ctx, v) {
+    var s = scorchSprite(), gy = v.sy(0) + 4 * v.z;
+    for (var i = 0; i < scorches.length; i++) {
+      var rx = 540 * v.z, cx = v.sx(scorches[i].x);
+      if (cx + rx < 0 || cx - rx > v.w || gy - rx * 0.25 > v.h || gy + rx * 0.25 < 0) continue;
+      ctx.drawImage(s, cx - rx, gy - rx * 0.25, rx * 2, rx * 0.5);
+    }
+  }
 
   function drawGiftFlies(ctx, v) {
     var an = DL.UI && DL.UI.giftAnchor ? DL.UI.giftAnchor() : null;
@@ -1735,7 +1783,7 @@
     if (e.to === 'title' || e.to === 'select' || e.to === 'gauge') { trail.length = 0; cracks.length = 0; }
     if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); shells.length = 0; sparts.length = 0; banners.length = 0; bqueue.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
   });
-  E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; gflies.length = 0; giftPulseK = 0; });
+  E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; gflies.length = 0; giftPulseK = 0; impact = null; scorches.length = 0; });
   E.on('gaugeLock', function (e) {
     var p = P(); if (!p) return;
     if (e.sweet) {
@@ -2005,7 +2053,11 @@
       FX.hitstop(0.14);
       FX.slowmo(0.22, 1.7);
       FX.banner('KABOOM!', { color: '#ffa94d', stroke: '#3d1206', size: 112, dur: 2.5, style: 'slam', rays: true, rayColor: '#ff6b35', sub: 'meteor impact!' });
-      FX.shake(1); FX.kick(0, 34); FX.flash('#fff1d6', 0.95, 1.6);
+      // a ~3-frame dark-red impact frame (scene as a silhouette, bright core at the impact) THEN one warm flash
+      // (0.65, was a 0.95 near-white wash-out); a single flash, no strobing
+      impact = { t: 0, dur: 0.055, x: e.x, y: 40 };
+      FX.shake(1); FX.kick(0, 34);
+      scorches.push({ x: e.x }); if (scorches.length > 3) scorches.shift();
       FX.burst('fire', e.x, 60, { n: 80, speed: 1000, layer: 'front' });
       FX.burst('debris', e.x, 10, { n: 46, speed: 1450 });
       FX.burst('snow', e.x, 0, { n: 50, speed: 1200 });
@@ -2014,6 +2066,11 @@
       FX.burst('ring', e.x, 20, { size: 1000, color: 'rgba(255,200,120,0.95)', life: 0.9, lw: 26 });
       FX.burst('ring', e.x, 20, { size: 620, color: 'rgba(255,255,255,0.9)', life: 0.55, lw: 16 });
       FX.burst('ring', e.x, 200, { size: 700, color: 'rgba(255,150,60,0.8)', life: 0.7, lw: 20, flat: 1, add: true });
+      // lingering smoke column: a slow dark plume that keeps rising from the crater behind the results card
+      emitter(8, function (em, dt) {
+        var k = 1 - em.t / em.dur, n = rate('smokeColumn', 7 * k + 2, dt), i;
+        for (i = 0; i < n; i++) part('spr', em.x + R(-50, 50), R(60, 140), R(-20, 30), R(260, 380), R(3.2, 4.6), R(70, 110), R(300, 460), { spr: tint(SPR.smoke, Math.random() < 0.6 ? '#2e2729' : '#4a403e', 'smk'), a0: 0.6 * (0.45 + 0.55 * k), drag: 0.25, layer: 'back', fadeIn: 0.12, wob: R(20, 50), wf: R(0.6, 1.2) });
+      }, { x: e.x });
       emitter(3.2, function (em, dt) {
         var k = 1 - em.t / em.dur, n = rate('craterSmoke', 22 * k + 4, dt), i;
         for (i = 0; i < n; i++) part('spr', em.x + R(-70, 70), R(20, 80), R(-40, 40), R(220, 420) * (0.5 + k), R(1.6, 2.6), R(60, 100), R(220, 360), { spr: tint(SPR.smoke, Math.random() < 0.5 ? '#3a3133' : '#5a4e4c', 'smk'), a0: 0.65 * (0.4 + k), drag: 0.9, layer: 'back', fadeIn: 0.1 });

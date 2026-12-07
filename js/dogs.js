@@ -158,10 +158,13 @@
   }
   Dogs.shade = shade;
   var tintC = null, tintA = 0, tintKey = '', tcache = {};
+  var tintKeep = false; // tint.keep: eyes, teeth and goggles stay untinted (the face still reads inside a fireball)
   function setTint(t) {
+    tintKeep = !!(t && t.keep);
     if (!t || !(t.a > 0.02)) { tintC = null; return; }
     tintC = t.c; tintA = Math.round(t.a * 20) / 20; tintKey = tintC.join(',') + ':' + tintA;
   }
+  function TK(hex) { return tintKeep ? hex : T(hex); }
   // every colour of the dog passes through T() so states can tint the whole dog
   function T(hex) {
     if (!tintC) return hex;
@@ -452,11 +455,11 @@
       }
       default: {
         var big = ex2 === 'wide' ? 1.25 : 1, pupil = ex2 === 'wide' ? 0.36 : 0.62;
-        ell(ctx, ex, ey, er * 0.85 * big, er * big); fillStroke(ctx, T('#ffffff'), 2);
+        ell(ctx, ex, ey, er * 0.85 * big, er * big); fillStroke(ctx, TK('#ffffff'), 2);
         var look = P.look || 0;
         var irisCol = lk.eye || '#3a2416';
         ell(ctx, ex + er * 0.25 + look, ey + er * 0.05, er * 0.55 * pupil / 0.62, er * 0.68 * pupil / 0.62);
-        ctx.fillStyle = T(irisCol); ctx.fill();
+        ctx.fillStyle = TK(irisCol); ctx.fill();
         if (lk.eye && lk.eye !== '#3a2416' && lk.eye !== '#2b1a0e') { ell(ctx, ex + er * 0.3 + look, ey + er * 0.08, er * 0.28 * pupil / 0.62, er * 0.36 * pupil / 0.62); ctx.fillStyle = T('#14181f'); ctx.fill(); }
         ell(ctx, ex + er * 0.05 + look, ey - er * 0.35, er * 0.22, er * 0.22); ctx.fillStyle = '#ffffff'; ctx.fill();
         if (ex2 === 'squint') {
@@ -508,7 +511,7 @@
       ctx.stroke();
     } else if (m === 'grit') {
       ctx.beginPath(); ctx.moveTo(mx - rx * 0.1, my + ry * 0.62); ctx.lineTo(mx + rx * 0.75, my + ry * 0.55); ctx.lineTo(mx + rx * 0.7, my + ry * 1.05); ctx.lineTo(mx - rx * 0.05, my + ry * 1.05); ctx.closePath();
-      fillStroke(ctx, T('#ffffff'), 2);
+      fillStroke(ctx, TK('#ffffff'), 2);
       ctx.beginPath(); for (var k = 1; k < 4; k++) { var xx = lerp(mx - rx * 0.05, mx + rx * 0.72, k / 4); ctx.moveTo(xx, my + ry * 0.6); ctx.lineTo(xx, my + ry * 1.03); } ctx.strokeStyle = T(OL); ctx.lineWidth = 1.2; ctx.stroke();
     } else {
       ctx.beginPath(); ctx.moveTo(mx - rx * 0.05, my + ry * 0.6); ctx.quadraticCurveTo(mx + rx * 0.35, my + ry * 1.0, mx + rx * 0.72, my + ry * 0.5);
@@ -623,13 +626,13 @@
     ctx.beginPath();
     if (up) { ctx.moveTo(-R * 0.95, -R * 0.35); ctx.quadraticCurveTo(-R * 0.6, -R * 0.95, gx - gr, gy); }
     else { ctx.moveTo(-R * 0.98, -R * 0.05); ctx.quadraticCurveTo(-R * 0.3, -R * 0.42, gx - gr, gy - gr * 0.1); }
-    ctx.strokeStyle = T(OL); ctx.lineWidth = 7.5; ctx.stroke();
-    ctx.strokeStyle = T(shade(dog.scarf, -0.1)); ctx.lineWidth = 4.5; ctx.stroke();
+    ctx.strokeStyle = TK(OL); ctx.lineWidth = 7.5; ctx.stroke();
+    ctx.strokeStyle = TK(shade(dog.scarf, -0.1)); ctx.lineWidth = 4.5; ctx.stroke();
     // lens
     ell(ctx, gx, gy, gr, gr * 1.02);
-    ctx.fillStyle = up ? T('#8fd0ff') : 'rgba(150,215,255,0.28)'; ctx.fill();
-    ctx.lineWidth = R * 0.13; ctx.strokeStyle = T('#3b4252'); ctx.stroke();
-    ctx.lineWidth = 1.6; ctx.strokeStyle = T(OL); ell(ctx, gx, gy, gr + R * 0.07, gr * 1.02 + R * 0.07); ctx.stroke();
+    ctx.fillStyle = up ? TK('#8fd0ff') : 'rgba(150,215,255,0.28)'; ctx.fill();
+    ctx.lineWidth = R * 0.13; ctx.strokeStyle = TK('#3b4252'); ctx.stroke();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = TK(OL); ell(ctx, gx, gy, gr + R * 0.07, gr * 1.02 + R * 0.07); ctx.stroke();
     ctx.beginPath(); ctx.arc(gx, gy, gr * 0.7, -2.6, -1.6); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.stroke();
   }
 
@@ -1223,7 +1226,7 @@
 
     var angle = a, lift = 0, squash = p.squash || 0;
     if (p.meteor) {
-      P.mode = 'curl'; P.expr = 'squeeze'; P.mouth = 'grit'; P.tint = { c: [70, 20, 10], a: 0.55 }; P.cape = true; P.capeLen = 0.7; P.goggles = 'on';
+      P.mode = 'curl'; P.expr = 'squeeze'; P.mouth = 'grit'; P.tint = { c: [70, 20, 10], a: 0.25, keep: true }; P.cape = true; P.capeLen = 0.7; P.goggles = 'on';
     } else if (p.mode === 'crater') {
       P.mode = 'sit'; P.expr = 'dizzy'; P.mouth = 'o'; P.tint = { c: [40, 34, 34], a: 0.62 }; P.frazzle = true; P.goggles = 'up'; P.capeHang = 0; P.capeLen = 0.5; P.speed = 0;
       angle = 0.55; lift = dog.look.dep * 0.5 + 8;
@@ -1298,7 +1301,7 @@
     xf(ctx);
     if (p.meteor) {
       // smoky dark backing so the additive fireball doesn't wash out to white over the cloud deck
-      var nm = contrastNeed(y) * (1 - (DL.Scenery && DL.Scenery.spaceFactor ? DL.Scenery.spaceFactor(y) : 0));
+      var nm = 1 - (DL.Scenery && DL.Scenery.spaceFactor ? DL.Scenery.spaceFactor(y) : 0);
       if (nm > 0.02) {
         var mg = ctx.createRadialGradient(-10, 0, 20, -10, 0, 135);
         mg.addColorStop(0, 'rgba(70,20,8,' + (0.6 * nm).toFixed(3) + ')'); mg.addColorStop(0.6, 'rgba(60,24,14,' + (0.3 * nm).toFixed(3) + ')'); mg.addColorStop(1, 'rgba(50,30,30,0)');
@@ -1355,10 +1358,11 @@
   }
 
   function drawFireShell(ctx, t, speed) {
-    // flame tongues trailing behind (local -x) + bright core
+    // flame tongues trailing behind (local -x = against the velocity), stretched ~2.5x into a comet tail, + core.
+    // Normal blending with saturated, ink-edged colours: the old additive shell washed out to a pale smudge on
+    // a bright sky.
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    var cols = ['rgba(255,70,20,0.55)', 'rgba(255,140,30,0.6)', 'rgba(255,220,120,0.7)'];
+    var cols = ['#c2260c', '#ff7417', '#ffcf3a'], st = 2 + 0.4 * clamp(speed / 2500, 0, 1);
     for (var layer = 0; layer < 3; layer++) {
       var s = 1 - layer * 0.28;
       ctx.fillStyle = cols[layer];
@@ -1371,11 +1375,13 @@
       }
       // tongues behind
       for (var k = 4; k >= 0; k--) {
-        var yy = lerp(52, -52, k / 4) * s, len = (120 + Math.sin(t * 24 + k * 1.7 + layer) * 30) * s * (k === 2 ? 1.3 : 1);
+        var yy = lerp(52, -52, k / 4) * s, len = (120 + Math.sin(t * 24 + k * 1.7 + layer) * 30) * s * (k === 2 ? 1.3 : 1) * (k === 0 || k === 4 ? st * 0.75 : st);
         ctx.quadraticCurveTo(-30 * s, yy + 10 * s, -len, yy * 0.4);
         ctx.quadraticCurveTo(-30 * s, yy - 4 * s, -10 * s, yy - 10 * s);
       }
-      ctx.closePath(); ctx.fill();
+      ctx.closePath();
+      if (layer === 0) { ctx.lineJoin = 'round'; ctx.lineWidth = 6; ctx.strokeStyle = '#3a0d06'; ctx.stroke(); }
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1383,7 +1389,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     var g = ctx.createRadialGradient(30, 0, 4, 20, 0, 70);
-    g.addColorStop(0, 'rgba(255,240,180,0.55)'); g.addColorStop(0.5, 'rgba(255,150,40,0.25)'); g.addColorStop(1, 'rgba(255,80,0,0)');
+    g.addColorStop(0, 'rgba(255,240,180,0.28)'); g.addColorStop(0.5, 'rgba(255,150,40,0.14)'); g.addColorStop(1, 'rgba(255,80,0,0)'); // light: the face stays readable
     ctx.fillStyle = g; ctx.fillRect(-50, -70, 140, 140);
     ctx.restore();
   }
