@@ -1882,7 +1882,7 @@
   });
   E.on('land', function (e) { FX.burst('snow', e.x, 0, { n: 16, speed: 380, vx: e.vx }); });
   E.on('stop', function (e) { FX.burst('puff', e.x, 20, { n: 8, speed: 160 }); });
-  // biome bounce pads (objects.js): hay bales, springy pine tops; the avalanche powder cloud
+  // biome bounce pads (objects.js): hay bales, springy pine tops
   E.on('propBounce', function (e) {
     if (!e) return;
     var L = { hay: ['HAY BOUNCE!', '#ffd43b'], pine: ['PINE BOING!', '#8ce99a'] }[e.kind] || ['BOING!', '#ffd60a'];
@@ -1904,7 +1904,6 @@
     else if (e.kind === 'gondola') { FX.banner('GONDOLA RIDE!', { color: '#ffc9c9', stroke: '#5c0d0d', size: 58, sub: 'up to the summit', style: 'pop', dur: 1.6 }); FX.kick(0, -8); }
     else if (e.kind === 'castle') { FX.popup(e.n > 1 ? 'BOING x' + e.n + '!' : 'CASTLE BOUNCE!', e.x, e.y + 120, { color: '#a5d8ff', size: 38 }); FX.burst('ring', e.x, e.y, { size: 300, color: 'rgba(165,216,255,0.9)', lw: 12 }); FX.shake(0.25); FX.kick(0, -10); }
   });
-  E.on('avalanche', function (e) { if (e) FX.popup('AVALANCHE! fly over it', e.x, e.y + 140, { color: '#a5d8ff', size: 30 }); });
   E.on('trampoline', function (e) {
     FX.popup('BOING!', e.x, 220, { color: '#ffd60a', size: 46 });
     FX.burst('confetti', e.x, 90, { n: 40, speed: 760 });

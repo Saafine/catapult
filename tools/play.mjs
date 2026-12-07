@@ -969,11 +969,11 @@ const SCENARIOS = {
   },
 
   async biomes(page) {
-    // per-biome content mix (TUNE.biome): hay bales (ranch), springy pine tops + moose (forest), avalanche chute,
+    // per-biome content mix (TUNE.biome): hay bales (ranch), springy pine tops + moose (forest),
     // ridge updraft + bighorn ram (mountains), and the generated mix per biome
     const r = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, out = { ev: [] };
-      ['propBounce', 'avalanche', 'bearKick', 'pickup'].forEach((n) => DL.events.on(n, (e) => out.ev.push(n + ':' + (e.kind || e.type || ''))));
+      ['propBounce', 'bearKick', 'pickup'].forEach((n) => DL.events.on(n, (e) => out.ev.push(n + ':' + (e.kind || e.type || ''))));
       const at = (km, y, vx, vy, type, dx, opts) => {
         D.teleport({ x: U.fromKm(km), y, vx, vy }); D.clearObjects();
         D.setPlayer({ stamina: 100, slip: null, wings: 0, boost: null, cold: 0, frozen: 0, launch: null });
@@ -990,8 +990,6 @@ const SCENARIOS = {
       o = at(70, 200, 900, 0, 'pine', 300); D.fastForward(0.6, () => o.used); out.pineLow = o.used;
       o = at(70, 250, 800, -200, 'reindeer', 150, { variant: 'moose' }); D.fastForward(2, () => o.used); out.moose = { used: o.used, vy: Math.round(P().vy) };
       o = at(100, 300, 800, -200, 'bear', 300, { variant: 'ram' }); D.fastForward(3, () => o.used); out.ram = { used: o.used, launch: !!P().launch };
-      o = at(100, 200, 1200, 0, 'avalanche', 700); D.fastForward(1.1, () => P().frozen > 0);
-      out.aval = { cold: +P().cold.toFixed(2), frozen: P().frozen > 0, vx: Math.round(P().vx) };
       o = at(100, 1000, 900, 0, 'chinook', 300, { variant: 'ridge' }); o.y = 1000; D.fastForward(0.6, () => P().updraft); out.ridge = P().updraft;
       // the generated mix: lay out ground cells of each biome for a few seeds and count what appeared
       const mix = {};
@@ -1010,12 +1008,11 @@ const SCENARIOS = {
     check(r.pine.used && r.pine.vy > 1000 && !r.pineLow, 'springy pine top bounces, its trunk does not (' + JSON.stringify(r.pine) + ' low ' + r.pineLow + ')');
     check(r.moose.used && r.moose.vy > 1200 && r.ev.includes('pickup:moose'), 'moose kick (' + JSON.stringify(r.moose) + ')');
     check(r.ram.used && r.ram.launch && r.ev.includes('bearKick:ram'), 'bighorn ram kick launches like the bear (' + JSON.stringify(r.ram) + ')');
-    check((r.aval.cold > 0.8 || r.aval.frozen) && r.aval.vx < 1150 && r.ev.includes('avalanche:'), 'avalanche slows + chills (' + JSON.stringify(r.aval) + ')');
     check(r.ridge === 1, 'ridge updraft lifts');
     const m = r.mix;
     check((m.ranch || {}).hay > 0 && !(m.forest || {}).hay && !(m.mountain || {}).hay, 'hay bales only on the ranch');
     check((m.forest || {})['reindeer:moose'] > 0 && !(m.forest || {}).reindeer, 'moose instead of reindeer in the forest');
-    check((m.forest || {}).pine > 0 && (m.mountain || {}).avalanche > 0 && (m.mountain || {})['chinook:ridge'] > 0, 'pines in the forest, avalanches + ridge lift in the mountains');
+    check((m.forest || {}).pine > 0 && (m.mountain || {})['chinook:ridge'] > 0 && !(m.mountain || {}).avalanche, 'pines in the forest, ridge lift (no avalanches) in the mountains');
     await page.evaluate(() => { const D = DL.debug, U = DL.U; D.teleport({ x: U.fromKm(70), y: 380, vx: 1200, vy: 0 }); D.clearObjects(); ['pine', 'reindeer'].forEach((t, k) => DL.Objects.spawn(DL.Game.world, t, U.fromKm(70) + 300 + k * 600, 0, t === 'reindeer' ? { variant: 'moose' } : null)); D.setTimeScale(0.0001); });
     await sleep(250);
     await snap(page, 'biomes-forest');
@@ -1057,7 +1054,7 @@ const SCENARIOS = {
       for (let s = 0; s < 6; s++) {
         D.startRun({ dog: 'maple', seed: 900 + s }); const w = G.world; w.objects = []; w.genCells = {};
         T.towns.forEach((t) => { const i = Math.floor(U.fromKm(t.km) / 2400); for (let k = i - 2; k <= i + 3; k++) O._genCell(w, k, 0); });
-        w.objects.forEach((ob) => { if (/^(hole|trampoline|hay|pine|avalanche|reindeer)$/.test(ob.type) && O._inTown(ob.x, 0)) bad++; });
+        w.objects.forEach((ob) => { if (/^(hole|trampoline|hay|pine|reindeer)$/.test(ob.type) && O._inTown(ob.x, 0)) bad++; });
         out.placed = T.towns.every((t) => w.objects.some((ob) => ob.type === t.type && Math.abs(ob.x - U.fromKm(t.km)) < 1));
       }
       out.bad = bad;

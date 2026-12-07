@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite', 'hay', 'pine', 'avalanche'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite', 'hay', 'pine'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -56,23 +56,22 @@
     ram: { chance: 0.3, km: [86, 200], maxY: 1700 },
     // per-biome content mix (DL.U.biome): multipliers on the storm / arctic-wind rolls (ground cell + sky cells
     // below space) and chances per ground cell of the biome's own set pieces (x perkScale for the perks): ranch hay
-    // bales to bounce on, forest moose (instead of reindeer) and springy pine tops, mountain avalanche chutes (hazard)
-    // and ridge updrafts (a cool Chinook-style lift pocket)
+    // bales to bounce on, forest moose (instead of reindeer) and springy pine tops, mountain ridge
+    // updrafts (a cool Chinook-style lift pocket)
     biome: {
       city: { storm: 0.8, wind: 0.7 },
       cop: { storm: 0.8, wind: 0.7 },
       ranch: { storm: 0.85, wind: 1.6, hay: 0.4 },
       forest: { storm: 1.0, wind: 0.9, moose: 1, pine: 0.34 },
-      mountain: { storm: 1.25, wind: 1.15, avalanche: 0.2, ridge: 0.22 },
-      // late biomes (pacing past Banff): Selkirks + interior valleys keep avalanches and moose, the coast is calmer
-      valley: { storm: 1.1, wind: 1.0, moose: 1, pine: 0.25, avalanche: 0.12, ridge: 0.15 },
+      mountain: { storm: 1.25, wind: 1.15, ridge: 0.22 },
+      // late biomes (pacing past Banff): Selkirks + interior valleys keep ridge lifts and moose, the coast is calmer
+      valley: { storm: 1.1, wind: 1.0, moose: 1, pine: 0.25, ridge: 0.15 },
       rainforest: { storm: 1.15, wind: 0.6, pine: 0.4, ridge: 0.1 },
       ocean: { storm: 0.9, wind: 0.8, ridge: 0.2 }
     },
     hay: { vy: 1350, vx: 520, slideVy: 1050 },           // bounce off a hay bale stack (land on it or slide into it)
     pine: { vy: 1300, vx: 450 },                          // bounce off a springy pine's snow-pillow top
     moose: { vx: 480, vy: 1500 },                         // moose kick: higher, less forward than a reindeer
-    avalanche: { push: 900, coldRate: 2.2 },              // powder cloud: slows (u/s^2) and chills fast
     ghostDog: { chance: 0.15, minY: 4300, maxY: CFG.SPACE_Y - 600, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
@@ -194,7 +193,6 @@
     bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' },
     hay: { w: 240, h: 116, y: 0, n: 2 },
     pine: { w: 220, h: 560, y: 0, sway: 0 },
-    avalanche: { w: 900, h: 560, y: 0 },
     skijump: { w: 2000, h: 600, y: 0 },
     lake: { w: 3600, h: 40, y: 0 },
     gondola: { w: 4200, h: 1700, y: 0 },
@@ -384,7 +382,7 @@
   // the biome's content mix (TUNE.biome[DL.U.biome(km)]), with defaults for any missing multiplier
   function biomeMix(km) {
     var B = (T.biome && T.biome[U.biome(km)]) || {};
-    return { storm: B.storm != null ? B.storm : 1, wind: B.wind != null ? B.wind : 1, moose: !!B.moose, hay: B.hay || 0, pine: B.pine || 0, avalanche: B.avalanche || 0, ridge: B.ridge || 0 };
+    return { storm: B.storm != null ? B.storm : 1, wind: B.wind != null ? B.wind : 1, moose: !!B.moose, hay: B.hay || 0, pine: B.pine || 0, ridge: B.ridge || 0 };
   }
   // the biome's own set pieces, from their own random stream (the rest of the cell stays laid out as before)
   function biomePieces(w, i, c, BI, PK) {
@@ -394,7 +392,6 @@
       if (c.freeGround(hx, 150)) O.spawn(w, 'hay', hx, 0, { n: n, h: n === 3 ? 214 : 116 });
     }
     if (BI.pine && r.chance(BI.pine * PK)) { var px = r.range(x0 + 200, x1 - 200); if (c.freeGround(px, 120)) O.spawn(w, 'pine', px, 0); }
-    if (BI.avalanche && r.chance(BI.avalanche)) { var ax = r.range(x0 + 500, x1 - 500); if (c.freeGround(ax, 560)) O.spawn(w, 'avalanche', ax, 0); }
     if (BI.ridge && r.chance(BI.ridge * PK)) {
       var rg = c.place('chinook', 600, 1900, 380, { variant: 'ridge' });
       if (rg && r.chance(0.5)) c.gifts('rise', rg.x + 330, rg.y + 330, 0.2, 4);
@@ -613,7 +610,7 @@
     var l = w.objects || [];
     for (var i = 0; i < l.length; i++) {
       var o = l[i];
-      if ((o.type === 'hole' || o.type === 'crater' || o.type === 'trampoline' || o.type === 'reindeer' || o.type === 'bear' || o.type === 'hay' || o.type === 'pine' || o.type === 'avalanche') && o.y < 200 && Math.abs(o.x - x) < half + (o.w || 200) / 2) return false;
+      if ((o.type === 'hole' || o.type === 'crater' || o.type === 'trampoline' || o.type === 'reindeer' || o.type === 'bear' || o.type === 'hay' || o.type === 'pine') && o.y < 200 && Math.abs(o.x - x) < half + (o.w || 200) / 2) return false;
     }
     return true;
   }
@@ -926,7 +923,7 @@
       }
     }
 
-    var inWind = false, inUpdraft = false, inAval = false;
+    var inWind = false, inUpdraft = false;
     var list = w.objects;
     for (var i = list.length - 1; i >= 0; i--) {
       var o = list[i];
@@ -1292,20 +1289,6 @@
           }
           break;
         }
-        case 'avalanche': {
-          // rolling powder cloud across the road: slows you down and chills you fast (fly over it)
-          if (flying && !p.meteor && !p.tow && Math.abs(p.x - o.x) < o.w / 2 && p.y < o.h) {
-            inAval = true;
-            p.vx -= T.avalanche.push * dt;
-            if (p.frozen <= 0) {
-              p.cold = Math.min(1, p.cold + dt * T.avalanche.coldRate / dog.freezeRes);
-              if (p.cold >= 1) DL.Game.freeze(T.wind.freeze);
-            }
-            if (!o.hit) { o.hit = true; E.emit('avalanche', { x: p.x, y: p.y, obj: o }); }
-            if (Math.random() < dt * 30) part('snow', p.x + rnd(-80, 80), p.y + rnd(-40, 60), rnd(-200, 100), rnd(-60, 200), rnd(0.4, 0.8), rnd(8, 14), '#ffffff', { g: 300, drag: 1.5 });
-          }
-          break;
-        }
         case 'ghostDog': {
           var GD = T.ghostDog;
           if (o.phase === 'drift') {
@@ -1428,7 +1411,7 @@
     if (inUpdraft !== !!w.inUpdraft) { w.inUpdraft = inUpdraft; E.emit('updraft', { phase: inUpdraft ? 'enter' : 'exit', x: p.x, y: p.y }); }
     if (inWind !== !!w.inWind) { w.inWind = inWind; E.emit('wind', { phase: inWind ? 'enter' : 'exit', x: p.x, y: p.y }); }
     p.updraft = inUpdraft ? 1 : 0;
-    if (!inWind && !inAval && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
+    if (!inWind && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
     // hard altitude cap (CFG.ALT_CAP, just above MOON SHOT): the climb eases off over the last 1500 u and stops there
     var CAP = CFG.ALT_CAP;
     if (CAP && p.y > CAP - 1500 && p.vy > 0) p.vy = Math.min(p.vy, Math.max(0, CAP - p.y) * 2.2);
@@ -1544,7 +1527,6 @@
       case 'bear': return o.variant === 'ram' ? [x - 180, x + 200, -10, 420] : [x - 180, x + 180, -10, 400];
       case 'hay': return [x - 150, x + 150, -20, 270];
       case 'pine': return [x - 150, x + 150, -20, 620];
-      case 'avalanche': return [x - o.w / 2 - 880, x + o.w / 2 + 120, -20, 1520];
       case 'skijump': return [x + T.skijump.x0 - 190, x + T.skijump.x1 + 1040, -20, T.skijump.y0 + 300];
       case 'lake': return [x - o.w / 2 - 20, x + o.w / 2 + 20, -70, 230];
       case 'gondola': return [x - 200, x + T.gondola.len + 700, -20, T.gondola.top + 240];
@@ -1564,7 +1546,7 @@
     return [x - 150, x + 150, y - 150, y + 150];
   };
 
-  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, station: 1 };   // culled by O.extent
+  var EXT_DRAW = { spaceRocket: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, station: 1 };   // culled by O.extent
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
@@ -2729,10 +2711,6 @@
       ctx.scale(1 + sq * 0.05, 1 - sq * 0.06);
       blit(ctx, pineSprite());
     },
-    avalanche: function (ctx, v, o) {
-      at(ctx, v, o.x, 0);
-      drawAvalanche(ctx, v.t + (o.seed || 0) * 0.01, o);
-    },
     skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
     station: function (ctx, v, o, w) { at(ctx, v, o.x, o.y); drawStation(ctx, v.t, o, w); },
     lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
@@ -3392,7 +3370,7 @@
     c.restore();
   }
 
-  /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain avalanche + ram */
+  /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain ram */
   var INK = '#26324a';
   /* ------------------------------------------------------------ space levels: station, debris */
   function stationSprite() {
@@ -3823,46 +3801,6 @@
     c.beginPath(); c.moveTo(56, -132); c.lineTo(48, -104); c.lineTo(60, -108); c.closePath(); c.fill(); c.stroke();
     c.restore();
   }
-  // avalanche chute: a cleared gully streaking down the slope behind the road and a rolling, churning powder cloud
-  // across the road (the gameplay zone: o.w wide, o.h tall from the snow), plus a yellow AVALANCHE AREA sign
-  function drawAvalanche(c, t, o) {
-    var hw = o.w / 2, H = o.h;
-    c.lineJoin = 'round';
-    // the chute: a pale snow gully coming down from the mountainside
-    c.fillStyle = 'rgba(214,228,246,0.85)'; c.strokeStyle = 'rgba(120,150,190,0.5)'; c.lineWidth = 4;
-    c.beginPath(); c.moveTo(-hw - 520, -1500); c.lineTo(-hw - 220, -1500); c.quadraticCurveTo(-hw * 0.2, -560, hw * 0.7, -40); c.lineTo(-hw * 0.9, -40); c.quadraticCurveTo(-hw - 300, -700, -hw - 520, -1500); c.closePath(); c.fill(); c.stroke();
-    c.strokeStyle = 'rgba(150,175,210,0.55)'; c.lineWidth = 3;
-    for (var s = 0; s < 4; s++) { var o0 = s * 70 - 100, ph = (t * 1.6 + s * 0.3) % 1; c.beginPath(); c.moveTo(-hw - 360 + o0, -1400 + ph * 200); c.quadraticCurveTo(-hw * 0.4 + o0 * 0.6, -560 + ph * 80, o0 * 0.5, -120); c.stroke(); }
-    // churning powder cloud: big flat-shaded puffs rolling forward, ink-blue outline
-    var n = 13;
-    for (var pass = 0; pass < 2; pass++) {
-      for (var i = 0; i < n; i++) {
-        var u = i / (n - 1), roll = t * 1.7 + i * 0.9, R = (110 + 60 * Math.sin(i * 2.3)) * (0.75 + 0.25 * Math.sin(roll));
-        var x = -hw + u * o.w * 0.95 + Math.sin(roll) * 26, y = -R * 0.8 - Math.sin(u * Math.PI) * (H - 260) - Math.cos(roll * 0.7) * 18;
-        if (pass === 0) { c.fillStyle = 'rgba(90,120,170,0.55)'; c.beginPath(); c.arc(x, y, R + 6, 0, TAU); c.fill(); }
-        else {
-          c.fillStyle = i % 3 ? '#f4f8ff' : '#e2ecf8'; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
-          c.fillStyle = 'rgba(255,255,255,0.95)'; c.beginPath(); c.arc(x - R * 0.25, y - R * 0.3, R * 0.45, 0, TAU); c.fill();
-        }
-      }
-    }
-    // tumbling snowballs
-    for (var b = 0; b < 5; b++) {
-      var bp = (t * 0.55 + b / 5) % 1, bx = -hw + bp * o.w, by = -30 - Math.abs(Math.sin(bp * Math.PI * 3 + b)) * 70, br = 16 + (b % 3) * 7;
-      c.fillStyle = '#ffffff'; c.strokeStyle = 'rgba(90,120,170,0.8)'; c.lineWidth = 3;
-      c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill(); c.stroke();
-    }
-    // AVALANCHE AREA sign on the near side of the road
-    c.save(); c.translate(-hw - 120, 0);
-    c.fillStyle = '#495057'; c.fillRect(-5, -230, 10, 230);
-    c.save(); c.translate(0, -270); c.rotate(Math.PI / 4);
-    c.fillStyle = '#ffd43b'; c.strokeStyle = '#1d1d1d'; c.lineWidth = 5; rr(c, -52, -52, 104, 104, 10); c.fill(); c.stroke();
-    c.restore();
-    c.fillStyle = '#1d1d1d'; c.font = '900 19px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText('AVALANCHE', 0, -282); c.fillText('AREA', 0, -256);
-    c.restore();
-  }
-
   var ghostB = null;
   function ghostBuf() {
     if (!ghostB) { var c = document.createElement('canvas'); c.width = 460; c.height = 380; ghostB = { c: c, ctx: c.getContext('2d') }; }
