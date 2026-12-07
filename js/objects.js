@@ -120,14 +120,6 @@
     // refilled) and throws it forward. Above ORBIT: debris (small satellites, `debris` chance per cell). ALT_CAP: core.
     station: { armAt: 900, ahead: 1300, armY: 420, armL: 360, catchR: 330, holdT: 1.3, releaseVx: 1600, releaseVy: 300 },
     debris: { chance: 0.45, sc: 0.55 },
-    // Falkbuilt jobsite set piece every `every` km from `first` (moved on by `shift` km when within `avoid` km of a town
-    // set piece): a building going up with a rooftop crew that waves the dog through (passing = +stamina, checkpoint
-    // banner), a stack of prefab panels to bounce on (padX, vy padVy / slide 1300), and a tower crane whose hook carries
-    // the dog forward along the jib (hookX0 -> hookX1 at `speed`, then +releaseVx / +releaseVy). crateEvery: every n-th
-    // golden gift (by o.seed, cosmetic) is drawn as a Falkbuilt crate.
-    jobsite: { every: 40, first: 42, avoid: 6, shift: 7, maxKm: 700, clear: [-1050, 1450], stamina: 10,
-               padX: -760, padVy: 1600, padVx: 1000, mastX: 900, jibY: 1250, hookX0: -560, hookX1: 760, hookY: 820, grab: 130,
-               speed: 1200, releaseVx: 700, releaseVy: 800, crateEvery: 3 },
     // towns as arrival set pieces (fixed places, laid out by the ground cell that holds them; `clear` = the stretch
     // [x + clear[0], x + clear[1]] kept free of holes, trampolines and other ground pieces)
     towns: [
@@ -207,7 +199,6 @@
     lake: { w: 3600, h: 40, y: 0 },
     gondola: { w: 4200, h: 1700, y: 0 },
     icecastle: { w: 760, h: 300, y: 0, n: 0 },
-    jobsite: { w: 2600, h: 1300, y: 0 },
     station: { w: 1300, h: 560, r: 300 },
     satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
   };
@@ -244,26 +235,9 @@
     if (this.inView(x, y, rad || 80)) return null;
     return O.spawn(this.w, type, x, y, opts);
   };
-  // Falkbuilt jobsite places (km), cached per TUNE.jobsite: every `every` km, moved on past town set pieces
-  var jobKm = null, jobKey = '';
-  function jobsites() {
-    var J = T.jobsite, key = J ? [J.every, J.first, J.avoid, J.shift, J.maxKm].join() : '';
-    if (jobKm && key === jobKey) return jobKm;
-    jobKey = key; jobKm = [];
-    if (!J) return jobKm;
-    for (var km = J.first; km <= J.maxKm; km += J.every) {
-      var k = km;
-      for (var tries = 0; tries < 4 && (T.towns || []).some(function (t) { return Math.abs(t.km - k) < J.avoid; }); tries++) k += J.shift;
-      jobKm.push(k);
-    }
-    return jobKm;
-  }
-  O._jobsites = function () { return jobsites().slice(); };
   function inTown(x, half) {
-    var TW = T.towns || [], i, tx;
-    for (i = 0; i < TW.length; i++) { tx = U.fromKm(TW[i].km); if (x + half > tx + TW[i].clear[0] && x - half < tx + TW[i].clear[1]) return true; }
-    var JS = jobsites(), J = T.jobsite;
-    for (i = 0; i < JS.length; i++) { tx = U.fromKm(JS[i]); if (x + half > tx + J.clear[0] && x - half < tx + J.clear[1]) return true; }
+    var TW = T.towns || [];
+    for (var i = 0; i < TW.length; i++) { var tx = U.fromKm(TW[i].km); if (x + half > tx + TW[i].clear[0] && x - half < tx + TW[i].clear[1]) return true; }
     return false;
   }
   O._inTown = inTown;
@@ -339,8 +313,6 @@
     var c = new Cell(w, r, x0, x1, false);
     var TW = T.towns || [];
     for (var ti = 0; ti < TW.length; ti++) { var tx = U.fromKm(TW[ti].km); if (tx >= x0 && tx < x1) O.spawn(w, TW[ti].type, tx, 0, TW[ti].opts ? Object.assign({ town: TW[ti].name }, TW[ti].opts) : { town: TW[ti].name }); }
-    var JS = jobsites();
-    for (var ji = 0; ji < JS.length; ji++) { var jx = U.fromKm(JS[ji]); if (jx >= x0 && jx < x1) O.spawn(w, 'jobsite', jx, 0, { n: ji + 1 }); }
     if (i === 0) {
       // tutorial: gifts right after the lip, a rising line inviting the first flaps
       for (var a = 0; a < 5; a++) O.spawn(w, 'present', 700 + a * 170, 700 + Math.sin(a / 4 * Math.PI) * 180);
@@ -1234,37 +1206,6 @@
           }
           break;
         }
-        case 'jobsite': {
-          var J = T.jobsite;
-          if (o.padPhase === 'boing') { o.padT += dt; if (o.padT > 0.6) o.padPhase = 'done'; }
-          // the crew waves you through: checkpoint
-          if (!o.passed && flying && !p.crashed && p.x > o.x) {
-            o.passed = true;
-            p.stamina = Math.min(CFG.STAMINA_MAX * dog.stamina, p.stamina + J.stamina);
-            E.emit('jobsite', { phase: 'pass', n: o.n, x: p.x, y: p.y, obj: o });
-          }
-          // prefab panel stack: bounce
-          if (!o.padUsed && flying && !p.meteor && !p.tow && Math.abs(p.x - (o.x + J.padX)) < 170 && p.y < 150 && (p.vy < 0 || p.onGround)) {
-            o.padUsed = true; o.padPhase = 'boing'; o.padT = 0;
-            p.vy = (p.onGround ? 1300 : Math.max(J.padVy, -p.vy * 0.7)) * dog.bounce; p.vx = Math.max(p.vx, J.padVx); p.onGround = false; p.squash = 0.8;
-            if (p.frozen > 0) DL.Game.thaw(true);
-            w.stats.bounces++;
-            E.emit('jobsite', { phase: 'bounce', n: o.n, x: p.x, y: p.y, obj: o });
-          }
-          // crane hook: ride it forward along the jib
-          if (p.tow && p.tow.obj === o) {
-            o.hx = Math.min(J.hookX1, o.hx + J.speed * dt);
-            p.vx = J.speed + (o.x + o.hx - p.x) * 5; p.vy = (J.hookY - 90 - p.y) * 5; p.fallT = 0;
-          } else if (!o.hookUsed && flying && !p.meteor && !p.tow && !p.launch && Math.hypot(p.x - (o.x + J.hookX0), p.y - (J.hookY - 40)) < J.grab) {
-            o.hookUsed = true; o.hx = J.hookX0;
-            if (p.frozen > 0) DL.Game.thaw(true);
-            p.boost = null; p.slip = null; p.onGround = false;
-            p.tow = { kind: 'crane', t: (J.hookX1 - J.hookX0) / J.speed, vx: J.speed, vy: 0, releaseVx: J.releaseVx, releaseVy: J.releaseVy, obj: o };
-            E.emit('tow', { kind: 'crane', phase: 'start', x: p.x, y: p.y });
-            E.emit('jobsite', { phase: 'hook', n: o.n, x: p.x, y: p.y, obj: o });
-          }
-          break;
-        }
         case 'station': {
           // the Canadarm catches the dog (within catchR of the arm's reach below the station), refills its air and
           // throws it forward
@@ -1598,7 +1539,6 @@
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
       case 'satellite': k = o.sc || 1; return [x - 270 * k, x + 270 * k, y - 270 * k, y + 270 * k];
-      case 'jobsite': return [x + T.jobsite.padX - 240, x + T.jobsite.mastX + 400, -20, T.jobsite.jibY + 200];
       case 'station': return [x - 1100, x + 680, y - 820, y + 300];
       case 'truck': return [x - 620, x + 340, -130, 300];
       case 'bear': return o.variant === 'ram' ? [x - 180, x + 200, -10, 420] : [x - 180, x + 180, -10, 400];
@@ -1624,7 +1564,7 @@
     return [x - 150, x + 150, y - 150, y + 150];
   };
 
-  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, station: 1, jobsite: 1 };   // culled by O.extent
+  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, station: 1 };   // culled by O.extent
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
@@ -2486,7 +2426,7 @@
       at(ctx, v, P[0], P[1] + bob, s * (o.golden ? 1.3 : 1));
       ctx.globalAlpha = a;
       ctx.rotate(Math.sin(v.t * 2 + o.seed) * 0.14);
-      blit(ctx, o.golden && T.jobsite && o.seed % T.jobsite.crateEvery === 0 ? crateSprite() : presentSprite(o.golden ? 5 : o.seed % 5));
+      blit(ctx, presentSprite(o.golden ? 5 : o.seed % 5));
       if (o.golden) {
         ctx.fillStyle = '#fffbe0';
         var tw = v.t * 3 + o.seed;
@@ -2762,7 +2702,6 @@
       drawAvalanche(ctx, v.t + (o.seed || 0) * 0.01, o);
     },
     skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
-    jobsite: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawJobsite(ctx, v.t, o, w); },
     station: function (ctx, v, o, w) { at(ctx, v, o.x, o.y); drawStation(ctx, v.t, o, w); },
     lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
     gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w); },
@@ -3429,143 +3368,6 @@
 
   /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain avalanche + ram */
   var INK = '#26324a';
-  /* ------------------------------------------------------------ Falkbuilt jobsite + crate gift */
-  var FALK = '#e8590c';
-  // the building under construction (static part, cached): steel frame, prefab panels, scaffolding, netting, banner
-  function jobsiteSprite() {
-    return sprite('jobsite', 1000, 560, 500, 540, function (c) {
-      c.lineJoin = 'round';
-      var cols = [-420, -140, 140, 420], k;
-      // ground-floor prefab wall panels (white, aluminium frames), a doorway
-      for (k = 0; k < 6; k++) {
-        var px = -410 + k * 136;
-        c.fillStyle = k === 3 ? '#3b2a1e' : '#f8f9fa'; c.fillRect(px, -200, 128, 200);
-        c.strokeStyle = '#adb5bd'; c.lineWidth = 6; c.strokeRect(px + 3, -197, 122, 194);
-        if (k !== 3) { c.fillStyle = 'rgba(116,192,252,0.55)'; c.fillRect(px + 22, -170, 84, 70); c.strokeStyle = '#868e96'; c.lineWidth = 3; c.strokeRect(px + 22, -170, 84, 70); }
-      }
-      // first floor: half clad, half open with scaffolding + orange netting
-      c.fillStyle = '#f8f9fa'; c.fillRect(-410, -410, 400, 200); c.strokeStyle = '#adb5bd'; c.lineWidth = 6;
-      for (k = 0; k < 3; k++) c.strokeRect(-407 + k * 134, -407, 128, 194);
-      c.fillStyle = 'rgba(255,146,43,0.35)'; c.fillRect(10, -410, 400, 200);
-      c.strokeStyle = 'rgba(232,89,12,0.55)'; c.lineWidth = 2;
-      for (k = 0; k <= 400; k += 24) { c.beginPath(); c.moveTo(10 + k, -410); c.lineTo(10 + k, -210); c.stroke(); }
-      for (k = 0; k <= 200; k += 24) { c.beginPath(); c.moveTo(10, -410 + k); c.lineTo(410, -410 + k); c.stroke(); }
-      // steel frame (columns + floor beams)
-      c.fillStyle = '#495057'; c.strokeStyle = '#26324a'; c.lineWidth = 3;
-      cols.forEach(function (x) { c.fillRect(x - 12, -430, 24, 430); c.strokeRect(x - 12, -430, 24, 430); });
-      [-210, -420].forEach(function (y) { c.fillRect(-440, y - 12, 880, 22); c.strokeRect(-440, y - 12, 880, 22); });
-      // scaffolding on the left side
-      c.strokeStyle = '#adb5bd'; c.lineWidth = 7;
-      for (k = 0; k < 3; k++) { var sx = -490 + k * 40; c.beginPath(); c.moveTo(sx, 0); c.lineTo(sx, -440); c.stroke(); }
-      for (var sy = -60; sy > -440; sy -= 95) { c.beginPath(); c.moveTo(-500, sy); c.lineTo(-400, sy); c.stroke(); }
-      c.strokeStyle = '#26324a'; c.lineWidth = 2;
-      for (k = 0; k < 3; k++) { c.beginPath(); c.moveTo(-490 + k * 40, 0); c.lineTo(-490 + k * 40, -440); c.stroke(); }
-      c.fillStyle = '#c08a4a'; for (sy = -60; sy > -440; sy -= 95) { c.fillRect(-500, sy - 8, 100, 10); }
-      // roof deck with snow
-      c.fillStyle = '#c08a4a'; c.fillRect(-450, -446, 900, 18); c.strokeStyle = '#26324a'; c.lineWidth = 3; c.strokeRect(-450, -446, 900, 18);
-      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-456, -444); c.quadraticCurveTo(0, -470, 456, -444); c.closePath(); c.fill();
-      // FALKBUILT banner on the netting
-      c.fillStyle = '#ffffff'; c.strokeStyle = '#26324a'; c.lineWidth = 4; rr(c, 40, -370, 340, 110, 12); c.fill(); c.stroke();
-      c.fillStyle = FALK; c.font = '900 52px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FALKBUILT', 210, -330);
-      c.fillStyle = '#495057'; c.font = '800 22px system-ui, sans-serif'; c.fillText('JOBSITE · DOGS WELCOME', 210, -288);
-      // site fence along the front
-      c.strokeStyle = FALK; c.lineWidth = 6; c.beginPath(); c.moveTo(-500, -40); c.lineTo(500, -40); c.stroke();
-      c.strokeStyle = '#26324a'; c.lineWidth = 4; for (k = -500; k <= 500; k += 100) { c.beginPath(); c.moveTo(k, 0); c.lineTo(k, -56); c.stroke(); }
-    });
-  }
-  // a stack of prefab wall panels on two sawhorses: the bounce pad
-  function panelStack(c, b) {
-    c.save(); c.scale(1 + b * 0.06, 1 - b * 0.14);
-    c.strokeStyle = '#26324a'; c.lineWidth = 5;
-    [-110, 110].forEach(function (x) { c.beginPath(); c.moveTo(x - 30, 0); c.lineTo(x, -50); c.lineTo(x + 30, 0); c.stroke(); });
-    for (var k = 0; k < 4; k++) {
-      var y = -56 - k * 20;
-      c.fillStyle = k % 2 ? '#f1f3f5' : '#ffffff'; c.fillRect(-150, y - 18, 300, 18);
-      c.strokeStyle = '#adb5bd'; c.lineWidth = 3; c.strokeRect(-150, y - 18, 300, 18);
-    }
-    c.fillStyle = FALK; c.fillRect(-60, -138, 18, 84); c.fillRect(44, -138, 18, 84);
-    c.fillStyle = '#26324a'; c.font = '900 20px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('BOUNCY PANELS', 0, -160);
-    c.restore();
-  }
-  // tower crane: yellow lattice mast, a jib reaching back over the site, a trolley + hook to ride
-  function drawCrane(c, t, o, hx, hy) {
-    var J = T.jobsite, mx = J.mastX, top = -J.jibY;
-    c.lineJoin = 'round';
-    // mast
-    c.strokeStyle = '#26324a'; c.lineWidth = 9; c.beginPath(); c.moveTo(mx - 40, 0); c.lineTo(mx - 40, top); c.moveTo(mx + 40, 0); c.lineTo(mx + 40, top); c.stroke();
-    c.strokeStyle = '#fcc419'; c.lineWidth = 5; c.stroke();
-    c.lineWidth = 3; c.beginPath();
-    for (var y = 0; y > top + 40; y -= 80) { c.moveTo(mx - 40, y); c.lineTo(mx + 40, y - 80); c.moveTo(mx - 40, y - 80); c.lineTo(mx + 40, y - 80); }
-    c.stroke();
-    // cab + jib + counter-jib with the counterweight
-    c.fillStyle = '#fcc419'; c.strokeStyle = '#26324a'; c.lineWidth = 4; rr(c, mx - 50, top - 10, 100, 70, 8); c.fill(); c.stroke();
-    c.fillStyle = '#cfe8ff'; c.fillRect(mx - 34, top + 6, 40, 30); c.strokeRect(mx - 34, top + 6, 40, 30);
-    var jx0 = J.hookX0 - 160, jx1 = mx + 340;
-    c.fillStyle = '#fcc419'; c.fillRect(jx0, top - 40, jx1 - jx0, 30); c.strokeRect(jx0, top - 40, jx1 - jx0, 30);
-    c.strokeStyle = '#26324a'; c.lineWidth = 2; c.beginPath();
-    for (var x = jx0; x < jx1 - 30; x += 40) { c.moveTo(x, top - 10); c.lineTo(x + 20, top - 40); c.lineTo(x + 40, top - 10); }
-    c.stroke();
-    c.fillStyle = '#495057'; c.fillRect(mx + 220, top - 10, 110, 80); c.strokeStyle = '#26324a'; c.lineWidth = 3; c.strokeRect(mx + 220, top - 10, 110, 80);
-    c.lineWidth = 3; c.beginPath(); c.moveTo(mx, top - 130); c.lineTo(jx0 + 40, top - 40); c.moveTo(mx, top - 130); c.lineTo(jx1 - 20, top - 40); c.stroke();
-    c.strokeStyle = '#26324a'; c.lineWidth = 8; c.beginPath(); c.moveTo(mx, top - 40); c.lineTo(mx, top - 140); c.stroke();
-    // FALKBUILT on the jib
-    c.fillStyle = FALK; c.font = '900 26px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = '#ffffff'; c.fillRect(mx - 340, top - 38, 200, 26); c.fillStyle = FALK; c.fillText('FALKBUILT', mx - 240, top - 24);
-    // trolley, rope, hook block + hook
-    c.fillStyle = '#495057'; c.fillRect(hx - 26, top - 12, 52, 20);
-    c.strokeStyle = '#26324a'; c.lineWidth = 3; c.beginPath(); c.moveTo(hx - 6, top + 6); c.lineTo(hx - 6, hy - 40); c.moveTo(hx + 6, top + 6); c.lineTo(hx + 6, hy - 40); c.stroke();
-    c.fillStyle = FALK; c.strokeStyle = '#26324a'; c.lineWidth = 4; rr(c, hx - 26, hy - 60, 52, 44, 8); c.fill(); c.stroke();
-    c.strokeStyle = '#343a40'; c.lineWidth = 10; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(hx, hy - 16); c.lineTo(hx, hy + 14); c.arc(hx - 18, hy + 14, 18, 0, Math.PI * 0.95); c.stroke();
-  }
-  function drawJobsite(c, t, o, w) {
-    var J = T.jobsite, p = w && w.player;
-    drawCrane(c, t, o, o.hx != null ? o.hx : J.hookX0, -(o.hy != null ? o.hy : J.hookY) + Math.sin(t * 1.4) * (o.hookUsed ? 0 : 10));
-    blit(c, jobsiteSprite());
-    // the rooftop crew: waves the dog in, cheers once it is through
-    var dx = p ? p.x - o.x : 1e9, near = Math.abs(dx) < 1800, pose = o.passed ? 'cheer' : near ? 'wave' : 'idle';
-    if (DL.Scenery && DL.Scenery.drawWorker) {
-      for (var k = 0; k < 3; k++) {
-        c.save(); c.translate(-260 + k * 240, -446); c.scale(1.6, 1.6);
-        DL.Scenery.drawWorker(c, JOB_CREW[k], pose, t, dx / 600);
-        c.restore();
-      }
-    }
-    // the bounce pad in front of the site
-    c.save(); c.translate(J.padX, 0);
-    panelStack(c, o.padPhase === 'boing' ? Math.sin(o.padT * 26) * Math.max(0, 1 - o.padT * 1.8) : 0);
-    c.restore();
-    if (!o.hookUsed) {
-      var ly = -J.hookY - 170 + Math.sin(t * 5) * 10;
-      c.font = '900 30px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.lineWidth = 6; c.strokeStyle = '#3d2a05'; c.strokeText('GRAB THE HOOK!', J.hookX0, ly);
-      c.fillStyle = '#ffd43b'; c.fillText('GRAB THE HOOK!', J.hookX0, ly);
-    }
-  }
-  var JOB_CREW = [
-    { ph: 0.3, prop: 'radio', vest: '#ff7a1a', hat: '#ffd60a', skin: '#f1c27d', hair: '#4a3020', beard: false },
-    { ph: 1.9, prop: null, vest: '#d4ff2a', hat: '#ffffff', skin: '#8d5524', hair: '#1d1d1d', beard: true },
-    { ph: 3.1, prop: 'clipboard', vest: '#ff7a1a', hat: '#ff7a1a', skin: '#e0ac69', hair: '#a0522d', beard: false }
-  ];
-  // golden gift as a Falkbuilt shipping crate (picked by o.seed: cosmetic, no rng)
-  function crateSprite() {
-    return sprite('crate', 150, 160, 75, 85, function (c) {
-      c.lineJoin = 'round';
-      c.fillStyle = '#c8915a'; c.strokeStyle = '#5c3b14'; c.lineWidth = 4; rr(c, -54, -46, 108, 96, 6); c.fill(); c.stroke();
-      c.strokeStyle = 'rgba(92,59,20,0.55)'; c.lineWidth = 2;
-      for (var k = -24; k <= 26; k += 25) { c.beginPath(); c.moveTo(-54, k); c.lineTo(54, k); c.stroke(); }
-      c.strokeStyle = '#8a5a2b'; c.lineWidth = 8; c.beginPath(); c.moveTo(-46, 42); c.lineTo(46, -38); c.stroke();
-      c.fillStyle = '#ffd43b'; c.strokeStyle = '#8a5a0b'; c.lineWidth = 2;
-      [[-54, -46], [40, -46], [-54, 36], [40, 36]].forEach(function (q) { c.fillRect(q[0], q[1], 14, 14); c.strokeRect(q[0], q[1], 14, 14); });
-      c.fillStyle = 'rgba(255,255,255,0.88)'; c.fillRect(-48, -12, 96, 24);
-      c.fillStyle = FALK; c.font = '900 19px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FALKBUILT', 0, 1);
-      // gold bow on top: it's still a present
-      c.fillStyle = '#ffd43b'; c.strokeStyle = '#8a5a0b'; c.lineWidth = 3;
-      c.beginPath(); c.ellipse(-18, -58, 18, 11, -0.4, 0, TAU); c.fill(); c.stroke();
-      c.beginPath(); c.ellipse(18, -58, 18, 11, 0.4, 0, TAU); c.fill(); c.stroke();
-      c.beginPath(); c.arc(0, -54, 8, 0, TAU); c.fill(); c.stroke();
-    });
-  }
   /* ------------------------------------------------------------ space levels: station, debris */
   function stationSprite() {
     return sprite('station', 1300, 560, 650, 280, function (c) {
