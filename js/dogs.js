@@ -1123,6 +1123,28 @@
   };
   // contrast need: 0 low in the sky, → 1 over the bright cloud deck and in space
   function contrastNeed(y) { var a = (y - 1700) / 1100; a = a < 0 ? 0 : a > 1 ? 1 : a; return a * a * (3 - 2 * a); }
+  // ...and in the pale-hazard states at any altitude: frozen in the ice block, inside an arctic wind or a storm
+  // cloud (pale blue-white behind a pale dog). Eased (rimK) so the rim fades in/out instead of popping. Read-only:
+  // rendering never writes to the simulation.
+  var rimK = 0, rimT = null;
+  function hazardNeed(p, world) {
+    if (p.frozen > 0 || world.inWind) return 1;
+    var L = world.objects || [];
+    for (var i = 0; i < L.length; i++) {
+      var o = L[i];
+      if (o.type !== 'storm') continue;
+      var ex = (p.x - o.x) / (o.r * 1.25 + 60), ey = (p.y - o.y) / (o.r * 0.8 + 60);
+      if (ex * ex + ey * ey < 1) return 1;
+    }
+    return 0;
+  }
+  function stateRim(p, world) {
+    var t = performance.now() / 1000, dt = rimT == null ? 1 : clamp(t - rimT, 0, 0.1); rimT = t; // real time: eases through hit-stop / slow-mo too
+    var target = hazardNeed(p, world);
+    rimK = target + (rimK - target) * Math.exp(-(target > rimK ? 10 : 4) * dt);
+    return rimK < 0.01 ? 0 : rimK;
+  }
+  Dogs.rimNeed = function () { return rimK; }; // (tests)
   var sil = null;
   function silCanvas(n) {
     if (!sil) { sil = document.createElement('canvas'); sil.ctx = sil.getContext('2d'); }
@@ -1268,7 +1290,8 @@
     }
     var SX = view.sx(x), SY = view.sy(y + lift);
     // contrast rim + glow over the cloud deck / in space (dark ink over bright clouds, pale glow against space)
-    var need = (view.state === 'flight' || view.state === 'end') && !p.meteor ? contrastNeed(y) : 0;
+    var sr = view.state === 'flight' || view.state === 'end' ? stateRim(p, world) : (rimK = 0);
+    var need = (view.state === 'flight' || view.state === 'end') && !p.meteor ? Math.max(contrastNeed(y), sr) : 0;
     if (need > 0.02) drawRim(ctx, view, dog, P, xf, SX, SY, zk, need);
     ctx.save();
     ctx.translate(SX, SY);
@@ -1369,20 +1392,21 @@
     ctx.save();
     // back/top/right faces for a chunky 3D cube
     ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + d, y0 - d); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w, y0); ctx.closePath();
-    ctx.fillStyle = 'rgba(230,248,255,0.75)'; ctx.fill();
+    ctx.fillStyle = 'rgba(176,222,250,0.82)'; ctx.fill();
     ctx.beginPath(); ctx.moveTo(x0 + w, y0); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w + d, y0 + h - d); ctx.lineTo(x0 + w, y0 + h); ctx.closePath();
-    ctx.fillStyle = 'rgba(120,180,230,0.6)'; ctx.fill();
-    // front face
+    ctx.fillStyle = 'rgba(40,92,160,0.78)'; ctx.fill();
+    // front face: a darker blue core (the dog shows through as a deep-blue silhouette instead of washing out to
+    // white), lighter toward the edges; a hazard is the darkest, most saturated thing on screen
     var g = ctx.createLinearGradient(x0, y0, x0 + w, y0 + h);
-    g.addColorStop(0, 'rgba(210,242,255,0.62)'); g.addColorStop(0.5, 'rgba(150,210,245,0.42)'); g.addColorStop(1, 'rgba(110,175,230,0.62)');
+    g.addColorStop(0, 'rgba(150,205,245,0.5)'); g.addColorStop(0.45, 'rgba(48,104,178,0.34)'); g.addColorStop(1, 'rgba(26,70,140,0.55)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.fill();
-    // dark contour so the block still reads against pale sky / the cloud deck
-    ctx.strokeStyle = 'rgba(22,52,104,0.7)'; ctx.lineWidth = 10; ctx.lineJoin = 'round';
+    // navy ink contour so the block reads against pale sky / the cloud deck / an arctic wind
+    ctx.strokeStyle = '#10234a'; ctx.lineWidth = 9; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(x0, y0 + h); ctx.lineTo(x0, y0); ctx.lineTo(x0 + d, y0 - d); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w + d, y0 + h - d); ctx.lineTo(x0 + w, y0 + h); ctx.closePath(); ctx.stroke();
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.moveTo(x0, y0); ctx.lineTo(x0 + d, y0 - d); ctx.lineTo(x0 + w + d, y0 - d); ctx.lineTo(x0 + w + d, y0 + h - d); ctx.lineTo(x0 + w, y0 + h); ctx.moveTo(x0 + w, y0); ctx.lineTo(x0 + w + d, y0 - d); ctx.stroke();
-    ctx.strokeStyle = 'rgba(60,120,180,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(16,35,74,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.stroke();
     // shine streaks
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
     ctx.beginPath(); ctx.moveTo(x0 + 12, y0 + 8); ctx.lineTo(x0 + 34, y0 + 8); ctx.lineTo(x0 + 12, y0 + 40); ctx.closePath(); ctx.fill();

@@ -341,6 +341,12 @@ const SCENARIOS = {
       await sleep(700);
       await snap(page, c.n);
     }
+    // value rule: inside the (pale) wind the dog gets its contrast rim at any altitude; out of it, low down, it doesn't
+    const rimIn = await page.evaluate(() => DL.Dogs.rimNeed());
+    await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.clearObjects(); D.teleport({ x: 30000, y: 1200, vx: 1200, vy: 0 }); D.setPlayer({ cold: 0, frozen: 0 }); });
+    await sleep(900);
+    const rimOut = await page.evaluate(() => DL.Dogs.rimNeed());
+    check(rimIn > 0.8 && rimOut < 0.05, 'contrast rim on inside the arctic wind, off outside (' + rimIn.toFixed(2) + ' / ' + rimOut.toFixed(2) + ')');
     await page.evaluate(() => { const D = DL.debug; D.setTimeScale(1); D.teleport({ x: 40000, y: 2500, vx: 1200, vy: 0 }); D.clearObjects(); const c = DL.Game.world.cam; D.spawn('wind', c.x + DL.screen.w / 2 / c.zoom + 1500, 2500, { w: 2200, h: 1400 }); D.setTimeScale(0.0001); });
     await sleep(200);
     await snap(page, 'wind-cue');
