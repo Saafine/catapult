@@ -1795,6 +1795,12 @@ const SCENARIOS = {
     // CONTRACT.md must not drift from the code: every documented `CFG.NAME` value / `TUNE.path` value, the
     // display scales (SPACE / ORBIT on the altimeter, the speedometer factor) and the scenario list
     const doc = fs.readFileSync(path.join(ROOT, 'CONTRACT.md'), 'utf8');
+    // index.html cache-busting stamps (tools/stamp.mjs) match the files, and DL.Update reads the build
+    const idx = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const { stamp } = await import('./stamp.mjs');
+    check(stamp(idx, (rel) => fs.readFileSync(path.join(ROOT, rel))).html === idx, 'index.html ?v= stamps are current (run node tools/stamp.mjs)');
+    const up = await page.evaluate((h) => ({ b: DL.Update.build, same: DL.Update.isNewer(h), newer: DL.Update.isNewer(h.replace(/content="[0-9a-f]+"/, 'content="0badf00d"')) }), idx.match(/<meta name="build"[^>]*>/)[0]);
+    check(up.b && !up.same && up.newer, 'DL.Update: build ' + up.b + ', a different build is newer, the same one is not');
     const refs = [];
     // `CFG.NAME` 16 | `CFG.NAME` (16 s) | `CFG.NAME` = 16 | `NAME` = 16 ... (only names that exist in DL.CFG)
     for (const m of doc.matchAll(/`(?:DL\.)?(?:CFG\.)?([A-Z][A-Z0-9_]{2,})`\s*(?:=\s*|\(\s*)?(-?\d+(?:\.\d+)?)/g)) refs.push(['CFG', m[1], +m[2]]);

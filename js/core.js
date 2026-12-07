@@ -496,3 +496,48 @@
     }
   };
 })();
+
+/* ------------------------------------------------------------ update check */
+// DL.Update: GitHub Pages caches files for 10 min and a phone tab can stay open for days. index.html carries
+// <meta name="build"> and ?v=<hash> on every script (tools/stamp.mjs, run by the pre-commit hook), so loading
+// the current index.html always gets current scripts. Here an open page re-fetches index.html (revalidating:
+// a cheap 304 when nothing changed) shortly after start and whenever the tab comes back to the front; on a newer
+// build it reloads, but only on the title screen with no settings card open (never mid-run or on the results),
+// and at most once per build per tab session (sessionStorage), so a lagging CDN can't cause a reload loop.
+// Off on file:// (tests).
+(function () {
+  'use strict';
+  var DL = window.DL;
+  function buildOf(html) { var m = /<meta name="build" content="([0-9a-f]+)"/.exec(html || ''); return m ? m[1] : null; }
+  var meta = document.querySelector('meta[name="build"]');
+  var U = DL.Update = { build: meta ? meta.content : null, latest: null, pending: false, buildOf: buildOf };
+  U.isNewer = function (html) { var b = buildOf(html); return !!(b && U.build && b !== U.build); };
+  function canReload() {
+    var G = DL.Game;
+    return !!(G && G.state === 'title' && !(DL.UI && DL.UI.modalOpen && DL.UI.modalOpen()));
+  }
+  U.tryReload = function () {
+    if (!U.pending || !canReload()) return false;
+    try {
+      if (sessionStorage.getItem('dl-reloaded-for') === U.latest) return false;
+      sessionStorage.setItem('dl-reloaded-for', U.latest);
+    } catch (e) { return false; }
+    location.reload();
+    return true;
+  };
+  var lastCheck = 0;
+  U.check = function () {
+    if (!/^https?:$/.test(location.protocol) || !U.build || !window.fetch) return;
+    lastCheck = Date.now();
+    fetch(location.pathname, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      if (!U.isNewer(t)) return;
+      U.latest = buildOf(t); U.pending = true;
+      U.tryReload();
+    }).catch(function () { /* offline: keep playing */ });
+  };
+  window.addEventListener('load', function () { setTimeout(U.check, 1500); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && Date.now() - lastCheck > 60000) U.check();
+  });
+  setInterval(function () { if (U.pending) U.tryReload(); }, 1000);
+})();

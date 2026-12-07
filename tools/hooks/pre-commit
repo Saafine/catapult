@@ -1,0 +1,5 @@
+#!/bin/sh
+# Re-stamp index.html (?v=<hash> on scripts / stylesheet, <meta name="build">) from the staged files, so a push
+# to GitHub Pages never leaves phones running cached JS. Enabled with: git config core.hooksPath tools/hooks
+node tools/stamp.mjs --staged || exit 1
+git add index.html
