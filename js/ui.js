@@ -249,10 +249,10 @@
     E.on('flap', function () { hud.tutFlapUntil = -1; });
     E.on('gaugeLock', function () { hud.lockFlash = 1; });
     // milestone channels: every milestone pulses its altimeter tick; the small ones (HIGH FLYER, ABOVE THE CLOUDS)
-    // also get a HUD toast, SPACE / ORBIT get FX's big main banner instead (no toast on top of it)
+    // also get a HUD toast, SPACE / ORBIT / MOON SHOT get FX's big main banner instead (no toast on top of it)
     E.on('milestone', function (m) {
       hud.msPulse[m.id] = uiT;
-      if (m.id === 'space' || m.id === 'orbit') return;
+      if (m.id === 'space' || m.id === 'orbit' || m.id === 'moon') return;
       // one toast at a time: a new milestone toast replaces the old one (it slides out) instead of stacking
       hud.toasts.forEach(function (o) { if (!o.out) o.out = uiT; });
       hud.toasts.push({ kind: 'milestone', label: m.label, sub: U.fmtAlt(m.alt) + ' altitude', t0: uiT, id: m.id }); if (hud.toasts.length > 3) hud.toasts.shift();
@@ -1728,6 +1728,7 @@
   function towInfo(kind) {
     if (kind === 'ufo') return { ic: 'ufo', col: '#8ce99a', light: '#8ce99a', short: 'UFO', long: 'UFO TOW' };
     if (kind === 'heli') return { ic: 'updraft', col: '#ff922b', light: '#ffc078', short: 'CHOPPER', long: 'CHOPPER RIDE' };
+    if (kind === 'canadarm') return { ic: 'updraft', col: '#e9ecef', light: '#f8f9fa', short: 'CANADARM', long: 'CANADARM' };
     if (kind === 'gondola') return { ic: 'updraft', col: '#ff6b6b', light: '#ffc9c9', short: 'GONDOLA', long: 'GONDOLA RIDE' };
     if (/rocket/i.test(kind || '')) return { ic: 'rocket', col: '#ced4da', light: '#e9ecef', short: 'MARS', long: 'MARS RIDE' };
     return { ic: 'sleigh', col: '#ff6b6b', light: '#ffc9c9', short: 'SLEIGH', long: 'SLEIGH RIDE' };

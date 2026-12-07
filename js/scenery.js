@@ -254,10 +254,10 @@
     var au = ss(CFG.CLOUD_Y * 1.1, CFG.SPACE_Y * 0.75, alt) * (1 - ss(CFG.SPACE_Y * 1.15, CFG.SPACE_Y * 1.7, alt));
     if (au > 0.02) drawAurora(ctx, v, au);
     // moon
-    var mk = Math.min(v.w, v.h) / 720;
-    var mx = v.w * 0.16, my = v.h * (0.2 - 0.06 * sp);
+    var mk = Math.min(v.w, v.h) / 720, mg = ss(CFG.ORBIT_Y, CFG.MILESTONES[CFG.MILESTONES.length - 1].y, alt);   // MOON SHOT: it looms
+    var mx = v.w * lerp(0.16, 0.3, mg), my = v.h * lerp(0.2 - 0.06 * sp, 0.3, mg);
     ctx.globalAlpha = lerp(0.55, 1, sp);
-    var ms = mk * lerp(0.55, 0.8, sp);
+    var ms = mk * lerp(0.55, 0.8, sp) * (1 + 3.5 * mg);
     ctx.drawImage(C.moon.canvas, mx - 60 * ms, my - 60 * ms, 120 * ms, 120 * ms);
     ctx.globalAlpha = 1;
     // sun: low winter sun to the west. Its glow goes over the stars, aurora and moon (washes them out
@@ -410,7 +410,7 @@
   }
 
   function buildMoon() {
-    C.moon = sprite(120, 120, 60, 60, 1, function (x) {
+    C.moon = sprite(120, 120, 60, 60, 4, function (x) {
       var g = x.createRadialGradient(-14, -14, 4, 0, 0, 44);
       g.addColorStop(0, '#fbfbf6'); g.addColorStop(0.7, '#dcdcd2'); g.addColorStop(1, '#b8bab4');
       x.fillStyle = g; x.beginPath(); x.arc(0, 0, 42, 0, TAU); x.fill();

@@ -1239,7 +1239,7 @@
     } else if (p.tow && p.tow.kind === 'ufo') {
       P.mode = 'ufo'; P.expr = 'wide'; P.mouth = 'o'; P.brow = -0.8; P.speed = 500; P.earLift = -0.6;
       angle = Math.sin(t * 1.5) * 0.35;
-    } else if (p.tow && p.tow.kind === 'heli') {
+    } else if (p.tow && (p.tow.kind === 'heli' || p.tow.kind === 'canadarm')) {
       P.mode = 'ufo'; P.expr = 'happy'; P.mouth = 'grin'; P.speed = 700;      // dangling from the skids, loving it
       angle = Math.sin(t * 2.2) * 0.2;
     } else if (p.tow && (p.tow.kind === 'sleigh' || p.tow.kind === 'gondola')) {

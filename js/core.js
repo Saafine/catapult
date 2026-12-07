@@ -92,11 +92,14 @@
       { id: 'highflyer', label: 'HIGH FLYER', y: 1200 },
       { id: 'clouds', label: 'ABOVE THE CLOUDS', y: 3600 },
       { id: 'space', label: 'SPACE', y: 9600 },
-      { id: 'orbit', label: 'ORBIT', y: 16800 }
+      { id: 'orbit', label: 'ORBIT', y: 16800 },
+      { id: 'moon', label: 'MOON SHOT', y: 30000 }   // shown as 384,400 km (the Moon's distance); ALT_CAP just above
     ],
+    ALT_CAP: 31000,              // hard ceiling (u): the climb eases off from ALT_CAP - 1500 and stops here
     CLOUD_Y: 3000,               // cloud deck altitude for scenery
-    // altimeter display: [world u, shown metres] knots (U.altM): true scale to 3 km, then SPACE = 100 km, ORBIT = 400 km
-    ALT_DISPLAY: [[3600, 3000], [9600, 100000], [16800, 400000]],
+    // altimeter display: [world u, shown metres] knots (U.altM): true scale to 3 km, then SPACE = 100 km, ORBIT = 400 km,
+    // MOON SHOT = 384,400 km; it stops counting there
+    ALT_DISPLAY: [[3600, 3000], [9600, 100000], [16800, 400000], [30000, 384400000]],
 
     // oxygen: the helmet's air tank (helmet on at SPACE_Y, off below 0.84 * SPACE_Y). Drains in space;
     // empty = the dog blacks out (no flaps / dashes) and drops until it is back in breathable air.
@@ -172,18 +175,19 @@
     fromKm: function (km) { return km * 1000 * DL.CFG.UNITS_PER_M; },
     fmtKm: function (u) { var km = U.toKm(Math.max(0, u)); return (km < 100 ? km.toFixed(2) : km.toFixed(1)) + ' km'; },
     // Displayed altitude (m). The world is squashed vertically, so the altimeter is stylised: true scale up to
-    // the cloud milestone (3 km), then geometric so SPACE_Y reads 100 km (Karman line) and ORBIT 400 km (ISS
-    // height), carrying on at the orbit rate above that. Gameplay always uses raw u.
+    // the cloud milestone (3 km), then geometric so SPACE_Y reads 100 km (Karman line), ORBIT 400 km (ISS
+    // height) and MOON SHOT 384,400 km, where it stops counting. Gameplay always uses raw u.
     altM: function (u) {
       var C = DL.CFG, A = C.ALT_DISPLAY, y = Math.max(0, u);
       if (y <= A[0][0]) return y / C.UNITS_PER_M;
+      if (y >= A[A.length - 1][0]) return A[A.length - 1][1];
       for (var i = 1; i < A.length; i++) {
         var a = A[i - 1], b = A[i];
         if (y <= b[0] || i === A.length - 1) return a[1] * Math.pow(b[1] / a[1], (y - a[0]) / (b[0] - a[0]));
       }
       return y / C.UNITS_PER_M;
     },
-    fmtAlt: function (u) { var m = U.altM(u); return m >= 100000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : Math.round(m) + ' m'; },
+    fmtAlt: function (u) { var m = U.altM(u); return m >= 100000 ? String(Math.round(m / 1000)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' km' : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : Math.round(m) + ' m'; },
     // stylised speedometer (CFG.SPEED_DISPLAY_K), not the distance scale: see ui.js SPEED_K
     fmtSpeed: function (uPerS) { return Math.round(Math.max(0, uPerS) * DL.CFG.SPEED_DISPLAY_K) + ' km/h'; },
     /** ground biome id at km (DL.CFG.BIOMES) */

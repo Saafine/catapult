@@ -115,6 +115,13 @@
     // afterKm: its bottom gift on the dog's predicted path, the centre `lift` u above it, placed when the sign is
     // within `lead` u of the right screen edge
     signRing: { afterKm: 116, lead: 1400, r: 200, lift: 200, minY: 420 },
+    // space levels. SPACE band (SPACE_Y..ORBIT_Y): aurora curtains to fly through (`chance` per sky cell, own stream):
+    // +stamina, +oxygen, +vx once each. ORBIT: the Canadarm station, once per run, placed on the dog's path ahead the
+    // first time it climbs past ORBIT_Y - `armAt`; the arm catches the dog within catchR, holds it holdT s (oxygen
+    // refilled) and throws it forward. Above ORBIT: debris (small satellites, `debris` chance per cell). ALT_CAP: core.
+    aurora: { chance: 0.3, w: 560, h: 1900, stamina: 30, oxygen: 0.3, vx: 350 },
+    station: { armAt: 900, ahead: 1300, armY: 420, armL: 360, catchR: 330, holdT: 1.3, releaseVx: 1600, releaseVy: 300 },
+    debris: { chance: 0.45, sc: 0.55 },
     // towns as arrival set pieces (fixed places, laid out by the ground cell that holds them; `clear` = the stretch
     // [x + clear[0], x + clear[1]] kept free of holes, trampolines and other ground pieces)
     towns: [
@@ -156,7 +163,7 @@
     w.heli = null;
     w.srocket = null; w.ufoZ = null; w.ghost = null; w.truckZ = null; w.bearZ = null; w.satCd = 0;
     w.dirtPiles = [];
-    w.signRings = {};
+    w.signRings = {}; w.stationZ = null;
     if (w.player) w.player.dirty = 0;
     parts.length = 0;
   };
@@ -194,6 +201,8 @@
     lake: { w: 3600, h: 40, y: 0 },
     gondola: { w: 4200, h: 1700, y: 0 },
     icecastle: { w: 760, h: 300, y: 0, n: 0 },
+    aurora: { w: 560, h: 1900 },
+    station: { w: 1300, h: 560, r: 300 },
     satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
@@ -409,6 +418,11 @@
       // space traffic to dodge (placed last: keeps the gifts/rockets of older seeds where they were)
       var SA = T.sat;
       if (r.chance(SA.chance)) c.place('satellite', lo, hi, 300, { vx: r.range(-260, 160), ang: r.range(0, TAU), spin: r.range(-0.5, 0.5), v: r.int(0, 1) });
+      // space levels (own stream: the band above is laid out exactly as before)
+      var rs = cellRng(w, i, 200 + b), cs = new Cell(w, rs, x0, x1, true);
+      cs.air = c.air;
+      if (y0 < CFG.ORBIT_Y && rs.chance(T.aurora.chance)) cs.place('aurora', y0 + BAND / 2 - 50, y0 + BAND / 2 + 50, 700);
+      if (y0 >= CFG.ORBIT_Y && rs.chance(T.debris.chance)) cs.place('satellite', lo, hi, 200, { debris: true, sc: T.debris.sc, vx: rs.range(-320, 120), ang: rs.range(0, TAU), spin: rs.range(-1.4, 1.4), v: rs.int(0, 1) });
       return;
     }
     var low = b === 1, BI = biomeMix(km);
@@ -445,6 +459,18 @@
     laneDirector(w, p);
     heliDirector(w, p);
     signRingDirector(w, p);
+    stationDirector(w, p);
+  }
+
+  /* ------------------------------------------------------------ the Canadarm station (once per run, at ORBIT) */
+  function stationDirector(w, p) {
+    var ST = T.station, z = w.stationZ || (w.stationZ = { done: false });
+    if (z.done || p.tow || p.meteor || p.crashed || p.y < CFG.ORBIT_Y - ST.armAt || p.vy < -300) return;
+    z.done = true;
+    var view = viewRect(w, 0), x = Math.max(view ? view.r + ST.ahead : p.x + 3000, p.x + 2400);
+    var y = predictPath(w, p, [x])[0];
+    O.spawn(w, 'station', x, Math.max(CFG.SPACE_Y + 600, y) + ST.armY);
+    E.emit('station', { phase: 'spot', x: x, y: y });
   }
 
   /* ------------------------------------------------------------ signpost prize rings (pacing past Banff) */
@@ -837,24 +863,24 @@
     o.warn = U.approach(o.warn || 0, flying && satThreat(p, o.x, o.y, 260) ? 1 : 0, 4, dt);
     if (!flying || p.crashed) return false;
     var dx = p.x - o.x, dy = p.y - o.y, c = Math.cos(o.ang), s = Math.sin(o.ang);
-    var lx = dx * c + dy * s, ly = -dx * s + dy * c;
-    var e = Math.sqrt((lx / SA.hitA) * (lx / SA.hitA) + (ly / SA.hitB) * (ly / SA.hitB));
+    var lx = dx * c + dy * s, ly = -dx * s + dy * c, hA = SA.hitA * (o.sc || 1), hB = SA.hitB * (o.sc || 1);
+    var e = Math.sqrt((lx / hA) * (lx / hA) + (ly / hB) * (ly / hB));
     if (e < 1) {
       if (satCanHit(w, p, flying)) {
         o.phase = 'knocked'; o.t = 0; o.hit = true; o.warn = 0;
         o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * w.rng.range(250, 450); o.spin = (lx > 0 ? -1 : 1) * w.rng.range(4, 7);
-        satHit(w, p, o, 'satellite');
+        satHit(w, p, o, o.debris ? 'debris' : 'satellite');
         return false;
       }
       // flew straight through it while immune (towed, launched, hit grace): not a CLOSE CALL
       o.through = true;
     }
     // distance outside the hitbox, roughly in world units across the thin side
-    var gap = (e - 1) * SA.hitB * 1.6;
+    var gap = (e - 1) * hB * 1.6;
     o.gap = Math.min(o.gap == null ? 1e9 : o.gap, gap);
-    if (!o.passed && dx > SA.hitA + 60) {
+    if (!o.passed && dx > hA + 60) {
       o.passed = true;
-      if (!o.hit && !o.through && o.gap < SA.nearPad) satNear(w, p, o, 'satellite');
+      if (!o.hit && !o.through && o.gap < SA.nearPad) satNear(w, p, o, o.debris ? 'debris' : 'satellite');
     }
     return false;
   }
@@ -1184,6 +1210,36 @@
           }
           break;
         }
+        case 'aurora': {
+          // fly through the curtain: +stamina, +air, a little push (once per curtain)
+          if (!o.used && flying && !p.crashed && Math.abs(p.x - o.x) < o.w / 2 && Math.abs(p.y - o.y) < o.h / 2) {
+            var AU = T.aurora;
+            o.used = true; o.t = 0;
+            p.stamina = Math.min(CFG.STAMINA_MAX * dog.stamina, p.stamina + AU.stamina);
+            if (p.helmet) p.oxygen = Math.min(1, p.oxygen + AU.oxygen);
+            p.vx += AU.vx;
+            for (var au = 0; au < 24; au++) part('snow', p.x + rnd(-120, 120), p.y + rnd(-200, 200), rnd(-200, 200), rnd(-200, 200), rnd(0.6, 1.2), rnd(8, 14), Math.random() < 0.5 ? '#b2f2bb' : '#d0bfff', { g: 0, drag: 1.2 });
+            E.emit('aurora', { x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
+        case 'station': {
+          // the Canadarm catches the dog (within catchR of the arm's reach below the station), refills its air and
+          // throws it forward
+          var ST = T.station;
+          if (p.tow && p.tow.obj === o) { p.oxygen = 1; break; }
+          if (!o.used && flying && !p.meteor && !p.tow && Math.abs(p.x - (o.x - 200)) < ST.catchR && Math.abs(p.y - (o.y - ST.armY)) < ST.catchR) {
+            o.used = true;
+            p.boost = null; p.slip = null; p.launch = null; p.tumble = 0;
+            p.oxygen = 1;
+            if (p.blackout) { p.blackout = false; E.emit('oxygen', { phase: 'wake', x: p.x, y: p.y }); }
+            if (p.frozen > 0) DL.Game.thaw(true);
+            p.tow = { kind: 'canadarm', t: ST.holdT, vx: Math.max(500, p.vx * 0.6), vy: 0, ty: o.y - ST.armY, releaseVx: ST.releaseVx, releaseVy: ST.releaseVy, obj: o };
+            E.emit('tow', { kind: 'canadarm', phase: 'start', x: p.x, y: p.y });
+            E.emit('station', { phase: 'catch', x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
         case 'skijump': {
           // COP ski jump: land on the in-run, ride it down, the lip throws you off
           var SJ = T.skijump, sjx = p.x - o.x;
@@ -1390,6 +1446,10 @@
     if (inWind !== !!w.inWind) { w.inWind = inWind; E.emit('wind', { phase: inWind ? 'enter' : 'exit', x: p.x, y: p.y }); }
     p.updraft = inUpdraft ? 1 : 0;
     if (!inWind && !inAval && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
+    // hard altitude cap (CFG.ALT_CAP, just above MOON SHOT): the climb eases off over the last 1500 u and stops there
+    var CAP = CFG.ALT_CAP;
+    if (CAP && p.y > CAP - 1500 && p.vy > 0) p.vy = Math.min(p.vy, Math.max(0, CAP - p.y) * 2.2);
+    if (CAP && p.y > CAP) { p.y = CAP; if (p.vy > 0) p.vy = 0; }
 
     updateParts(dt, w);
   };
@@ -1495,7 +1555,9 @@
       case 'hole': return [x - o.w / 2 * 1.55 - 100, x + o.w / 2 * 1.55 + 20, -80, 240];
       case 'crater': return [x - o.w * 0.95, x + o.w * 0.95, -80, 860];
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
-      case 'satellite': return [x - 270, x + 270, y - 270, y + 270];
+      case 'satellite': k = o.sc || 1; return [x - 270 * k, x + 270 * k, y - 270 * k, y + 270 * k];
+      case 'aurora': return [x - o.w / 2 - 120, x + o.w / 2 + 120, y - o.h / 2 - 40, y + o.h / 2 + 90];
+      case 'station': return [x - 1100, x + 680, y - 820, y + 300];
       case 'truck': return [x - 620, x + 340, -130, 300];
       case 'bear': return o.variant === 'ram' ? [x - 180, x + 200, -10, 420] : [x - 180, x + 180, -10, 400];
       case 'hay': return [x - 150, x + 150, -20, 270];
@@ -1520,7 +1582,7 @@
     return [x - 150, x + 150, y - 150, y + 150];
   };
 
-  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1 };   // culled by O.extent
+  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1, aurora: 1, station: 1 };   // culled by O.extent
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
@@ -2605,12 +2667,13 @@
       var P = lerpPos(o, v);
       at(ctx, v, P[0], P[1]);
       sunGlint(ctx, v, o.seed, 200);
-      if (o.phase !== 'knocked') satWarn(ctx, v, o, 250);
+      if (o.phase !== 'knocked') satWarn(ctx, v, o, 250 * (o.sc || 1));
       ctx.save(); ctx.rotate(-o.ang);
       if (o.phase === 'knocked') ctx.globalAlpha = Math.max(0, 1 - o.t / 6);
-      blit(ctx, satelliteSprite(o.v || 0));
+      if (o.debris) { ctx.scale(o.sc * 1.6, o.sc * 1.6); blit(ctx, debrisSprite(o.v || 0)); }
+      else blit(ctx, satelliteSprite(o.v || 0));
       // blinking nav light
-      if (o.phase !== 'knocked' && Math.sin(v.t * 5 + o.seed) > 0.4) {
+      if (o.phase !== 'knocked' && !o.debris && Math.sin(v.t * 5 + o.seed) > 0.4) {
         ctx.fillStyle = '#ff4d4d'; ctx.shadowColor = '#ff4d4d'; ctx.shadowBlur = 16;
         ctx.beginPath(); ctx.arc(-46, -40, 6, 0, TAU); ctx.fill();
       }
@@ -2657,6 +2720,8 @@
       drawAvalanche(ctx, v.t + (o.seed || 0) * 0.01, o);
     },
     skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
+    aurora: function (ctx, v, o) { at(ctx, v, o.x, o.y); drawAuroraCurtain(ctx, v.t + (o.seed || 0), o); },
+    station: function (ctx, v, o, w) { at(ctx, v, o.x, o.y); drawStation(ctx, v.t, o, w); },
     lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
     gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w); },
     icecastle: function (ctx, v, o) { at(ctx, v, o.x, 0); drawIceCastle(ctx, v.t, o); },
@@ -3322,6 +3387,131 @@
 
   /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain avalanche + ram */
   var INK = '#26324a';
+  /* ------------------------------------------------------------ space levels: aurora curtain, station, debris */
+  // aurora curtain: tall shimmering green/violet ribbons (local units, centred on the object)
+  function drawAuroraCurtain(c, t, o) {
+    var hw = o.w / 2, hh = o.h / 2, k, n = 5;
+    var fade = o.used ? Math.max(0.35, 1 - o.t * 0.8) : 1;
+    c.globalCompositeOperation = 'lighter';
+    for (k = 0; k < n; k++) {
+      var f = k / (n - 1), x = -hw + f * o.w + Math.sin(t * 0.9 + k * 1.7) * 40, bw = 70 + 40 * Math.sin(t * 1.3 + k);
+      var g = c.createLinearGradient(0, -hh, 0, hh);
+      g.addColorStop(0, 'rgba(177,151,252,0)'); g.addColorStop(0.25, 'rgba(177,151,252,' + (0.32 * fade) + ')');
+      g.addColorStop(0.6, 'rgba(105,219,124,' + (0.5 * fade) + ')'); g.addColorStop(1, 'rgba(105,219,124,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.moveTo(x - bw / 2, -hh);
+      for (var s = 0; s <= 8; s++) { var yy = -hh + s * o.h / 8; c.lineTo(x - bw / 2 + Math.sin(t * 1.6 + s * 0.9 + k) * 50, yy); }
+      for (s = 8; s >= 0; s--) { var y2 = -hh + s * o.h / 8; c.lineTo(x + bw / 2 + Math.sin(t * 1.6 + s * 0.9 + k + 0.6) * 50, y2); }
+      c.closePath(); c.fill();
+    }
+    // bright lower hem
+    c.strokeStyle = 'rgba(180,255,200,' + (0.55 * fade) + ')'; c.lineWidth = 10; c.beginPath();
+    for (k = 0; k <= 16; k++) { var hx = -hw - 60 + k * (o.w + 120) / 16, hy = hh * 0.55 + Math.sin(t * 2 + k * 0.8) * 30; if (k) c.lineTo(hx, hy); else c.moveTo(hx, hy); }
+    c.stroke();
+    c.globalCompositeOperation = 'source-over';
+    if (!o.used) {
+      c.font = '900 34px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 6; c.strokeStyle = '#123524'; c.strokeText('FLY THROUGH THE AURORA', 0, 0);
+      c.fillStyle = '#b2f2bb'; c.fillText('FLY THROUGH THE AURORA', 0, 0);
+    }
+  }
+  // the Canadarm space station: truss, solar wings, white modules, and a two-segment arm reaching for the dog
+  function stationSprite() {
+    return sprite('station', 1300, 560, 650, 280, function (c) {
+      c.lineJoin = 'round';
+      // truss
+      c.fillStyle = '#adb5bd'; c.fillRect(-600, -18, 1200, 36);
+      c.strokeStyle = '#495057'; c.lineWidth = 2; c.beginPath();
+      for (var x = -600; x < 600; x += 40) { c.moveTo(x, -18); c.lineTo(x + 40, 18); c.moveTo(x, 18); c.lineTo(x + 40, -18); }
+      c.stroke(); c.lineWidth = 4; c.strokeRect(-600, -18, 1200, 36);
+      // solar wings (two pairs each side)
+      [-560, -420, 300, 440].forEach(function (px) {
+        c.save(); c.translate(px + 60, 0); c.rotate(Math.PI / 2);
+        solarPanel(c, -250, -30, 56, 6); solarPanel(c, 30, 250, 56, 6);
+        c.restore();
+      });
+      // radiators
+      c.fillStyle = '#f1f3f5'; c.strokeStyle = '#495057'; c.lineWidth = 3;
+      c.fillRect(-170, 22, 60, 120); c.strokeRect(-170, 22, 60, 120); c.fillRect(110, 22, 60, 120); c.strokeRect(110, 22, 60, 120);
+      // modules
+      var mg = c.createLinearGradient(0, -60, 0, 60); mg.addColorStop(0, '#ffffff'); mg.addColorStop(0.6, '#dee2e6'); mg.addColorStop(1, '#adb5bd');
+      c.fillStyle = mg; c.strokeStyle = '#26324a'; c.lineWidth = 4;
+      rr(c, -260, -56, 300, 112, 40); c.fill(); c.stroke();
+      rr(c, 40, -46, 220, 92, 36); c.fill(); c.stroke();
+      rr(c, -40, -150, 80, 110, 30); c.fill(); c.stroke();
+      c.strokeStyle = 'rgba(73,80,87,0.45)'; c.lineWidth = 2;
+      for (var r2 = -220; r2 < 30; r2 += 50) { c.beginPath(); c.moveTo(r2, -52); c.lineTo(r2, 52); c.stroke(); }
+      // portholes
+      c.fillStyle = '#74c0fc'; c.strokeStyle = '#26324a'; c.lineWidth = 3;
+      [[-200, 0], [-140, 0], [120, 0], [0, -110]].forEach(function (q) { c.beginPath(); c.arc(q[0], q[1], 13, 0, TAU); c.fill(); c.stroke(); });
+      // Canadian flag + label on the big module
+      c.fillStyle = '#ffffff'; c.fillRect(-90, -30, 90, 46); c.fillStyle = '#e03131'; c.fillRect(-90, -30, 22, 46); c.fillRect(-22, -30, 22, 46);
+      c.save(); c.translate(-45, -7); c.scale(0.42, 0.42); if (DL.Scenery && DL.Scenery.mapleLeaf) DL.Scenery.mapleLeaf(c, '#e03131'); else { c.beginPath(); c.arc(0, 0, 22, 0, TAU); c.fill(); } c.restore();
+      c.strokeStyle = '#26324a'; c.lineWidth = 2; c.strokeRect(-90, -30, 90, 46);
+      c.fillStyle = '#26324a'; c.font = '900 22px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('CANADA', -45, 34);
+    });
+  }
+  // the arm: shoulder at (sx, sy) local, two segments of length L, end effector toward (tx, ty) (local, y down)
+  function drawArm(c, sx, sy, tx, ty, L) {
+    var dx = tx - sx, dy = ty - sy, d = Math.max(60, Math.min(2 * L - 2, Math.hypot(dx, dy)));
+    var base = Math.atan2(dy, dx), bend = Math.acos(U.clamp(d / (2 * L), -1, 1));
+    var a1 = base + bend, ex = sx + Math.cos(a1) * L, ey = sy + Math.sin(a1) * L;
+    var fx = sx + Math.cos(base) * d, fy = sy + Math.sin(base) * d;
+    c.lineCap = 'round';
+    [[sx, sy, ex, ey], [ex, ey, fx, fy]].forEach(function (s) {
+      c.strokeStyle = '#26324a'; c.lineWidth = 34; c.beginPath(); c.moveTo(s[0], s[1]); c.lineTo(s[2], s[3]); c.stroke();
+      c.strokeStyle = '#f8f9fa'; c.lineWidth = 26; c.stroke();
+      c.strokeStyle = 'rgba(173,181,189,0.8)'; c.lineWidth = 6; c.beginPath(); c.moveTo(s[0], s[1] + 6); c.lineTo(s[2], s[3] + 6); c.stroke();
+    });
+    c.fillStyle = '#868e96'; c.strokeStyle = '#26324a'; c.lineWidth = 4;
+    [[sx, sy, 26], [ex, ey, 24]].forEach(function (j) { c.beginPath(); c.arc(j[0], j[1], j[2], 0, TAU); c.fill(); c.stroke(); });
+    // end effector (a little grabber)
+    c.save(); c.translate(fx, fy); c.rotate(base);
+    c.fillStyle = '#495057'; c.fillRect(-6, -22, 36, 44); c.strokeRect(-6, -22, 36, 44);
+    c.strokeStyle = '#26324a'; c.lineWidth = 8; c.beginPath(); c.moveTo(30, -18); c.lineTo(52, -26); c.moveTo(30, 18); c.lineTo(52, 26); c.stroke();
+    c.restore();
+    // CANADARM lettering along the upper segment
+    c.save(); c.translate((sx + ex) / 2, (sy + ey) / 2); var la = Math.atan2(ey - sy, ex - sx); if (Math.cos(la) < 0) la += Math.PI; c.rotate(la);
+    c.fillStyle = '#26324a'; c.font = '900 16px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('CANADARM', 0, 1);
+    c.restore();
+  }
+  function drawStation(c, t, o, w) {
+    var ST = T.station, p = w && w.player;
+    c.save(); c.translate(0, Math.sin(t * 0.8) * 8); blit(c, stationSprite()); c.restore();
+    // arm target: rest pose down-left; reaching for the dog when it is close; holding it while caught
+    var sx = -320, sy = 60, tx = -620, ty = 420;
+    if (p) {
+      var dx = p.x - o.x, dy = -(p.y - o.y);
+      var held = p.tow && p.tow.obj === o;
+      if (held || (!o.used && Math.abs(dx) < ST.catchR * 2.2 && dy > -200 && dy < ST.armY + ST.catchR)) { tx = dx; ty = dy; }
+    }
+    drawArm(c, sx, sy, tx, ty, ST.armL);
+    if (!o.used) {
+      var ly = -230 + Math.sin(t * 4) * 8;
+      c.font = '900 34px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.lineWidth = 6; c.strokeStyle = '#1b2a4a'; c.strokeText('CANADARM CATCH ZONE', 0, ly);
+      c.fillStyle = '#ffffff'; c.fillText('CANADARM CATCH ZONE', 0, ly);
+    }
+  }
+  // space junk: a bent panel, a bolt, a spanner, a lost glove (local units, centred, ~half a satellite)
+  function debrisSprite(v) {
+    return sprite('debris' + v, 260, 200, 130, 100, function (c) {
+      c.lineJoin = 'round'; c.strokeStyle = '#26324a'; c.lineWidth = 4;
+      if (v === 0) {
+        c.save(); c.rotate(0.3); solarPanel(c, -90, 40, 34, 3); c.restore();
+        c.strokeStyle = '#868e96'; c.lineWidth = 6; c.beginPath(); c.moveTo(40, 10); c.lineTo(96, -24); c.stroke();
+        c.fillStyle = '#e0a82e'; c.beginPath(); c.moveTo(70, 20); c.lineTo(110, 30); c.lineTo(96, 60); c.lineTo(62, 48); c.closePath(); c.fill(); c.strokeStyle = '#6b4a0c'; c.lineWidth = 3; c.stroke();
+      } else {
+        // spanner + glove
+        c.fillStyle = '#ced4da';
+        c.save(); c.rotate(-0.5); rr(c, -100, -10, 140, 20, 8); c.fill(); c.stroke();
+        c.beginPath(); c.arc(-104, 0, 24, 0.6, TAU - 0.6); c.lineTo(-92, 0); c.closePath(); c.fill(); c.stroke(); c.restore();
+        c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(30, 40); c.lineTo(30, -10); c.quadraticCurveTo(30, -26, 44, -26); c.lineTo(44, -50); c.quadraticCurveTo(52, -62, 60, -50);
+        c.lineTo(60, -30); c.lineTo(66, -58); c.quadraticCurveTo(74, -68, 80, -56); c.lineTo(78, -26); c.lineTo(88, -44); c.quadraticCurveTo(98, -50, 98, -38); c.lineTo(92, 0); c.quadraticCurveTo(90, 40, 60, 46); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = '#4dabf7'; c.fillRect(28, 30, 66, 18); c.strokeRect(28, 30, 66, 18);
+      }
+    });
+  }
   /* ------------------------------------------------------------ town set pieces (arrival landmarks) */
   function townHash(k, s) { var x = Math.sin(k * 127.1 + s * 311.7) * 43758.5453; return x - Math.floor(x); }
   // COP ski jump: steel tower + in-run on trusses down to the take-off lip, snowy landing hill (anchored at o.x, 0)
@@ -3361,7 +3551,7 @@
     var wv = Math.sin(t * 5) * 6;
     c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(tx + 72, top - 248); c.quadraticCurveTo(tx + 120, top - 252 + wv, tx + 168, top - 246); c.lineTo(tx + 168, top - 196); c.quadraticCurveTo(tx + 120, top - 202 + wv, tx + 72, top - 198); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = '#e03131'; c.fillRect(tx + 73, top - 247, 22, 48); c.fillRect(tx + 146, top - 245, 21, 47);
-    c.beginPath(); c.arc(tx + 120, top - 222 + wv * 0.5, 11, 0, TAU); c.fill();
+    c.save(); c.translate(tx + 120, top - 222 + wv * 0.5); c.scale(0.5, 0.5); if (DL.Scenery && DL.Scenery.mapleLeaf) DL.Scenery.mapleLeaf(c, '#e03131'); else { c.beginPath(); c.arc(0, 0, 22, 0, TAU); c.fill(); } c.restore();
     // in-run deck: ink rim, snow track, two grooves, red side rail, then the lip
     c.beginPath(); c.moveTo(x0 - 40, y0); c.lineTo(x1, y1); c.quadraticCurveTo(x1 + 50, y1 + 4, x1 + 90, y1 - 14);
     c.strokeStyle = INK; c.lineWidth = 30; c.stroke();

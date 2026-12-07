@@ -1890,6 +1890,12 @@
     FX.burst('puff', e.x, e.y, { n: 8, speed: 300 });
     FX.shake(0.2); FX.kick(0, -8);
   });
+  // space levels (objects.js): aurora curtain, Canadarm station
+  E.on('aurora', function (e) { if (e) { FX.popup('AURORA! +stamina +air', e.x, e.y + 160, { color: '#b2f2bb', size: 34 }); FX.burst('sparkle', e.x, e.y, { n: 24, speed: 600, color: '#b2f2bb' }); } });
+  E.on('station', function (e) {
+    if (!e) return;
+    if (e.phase === 'catch') { FX.banner('CANADARM CATCH!', { color: '#ffffff', stroke: '#c92a2a', size: 62, sub: 'air tank refilled', style: 'pop', rays: true, rayColor: '#ffc9c9', dur: 1.8 }); FX.shake(0.25); }
+  });
   // towns as set pieces (objects.js townHook)
   E.on('townHook', function (e) {
     if (!e) return;
@@ -2013,7 +2019,7 @@
     }
     if (e.phase === 'end') {
       FX.burst('sparkle', e.x, e.y, { n: 18, speed: 500, color: e.kind === 'ufo' ? '#b2f2bb' : '#ffe58a' });
-      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : e.kind === 'gondola' ? 'SUMMIT!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
+      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : e.kind === 'gondola' ? 'SUMMIT!' : e.kind === 'canadarm' ? 'THROWN FORWARD!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
       FX.kick(-8, 0);
     }
   });
@@ -2103,8 +2109,8 @@
   // Milestone channels (less clutter): the small ones (HIGH FLYER, ABOVE THE CLOUDS) are only a HUD toast + an
   // altimeter pulse (ui.js); SPACE / ORBIT keep the big main banner. No star / ring burst on the dog any more.
   E.on('milestone', function (e) {
-    if (e.id !== 'space' && e.id !== 'orbit') return;
-    var col = e.id === 'space' ? '#b197fc' : '#ffd43b';
+    if (e.id !== 'space' && e.id !== 'orbit' && e.id !== 'moon') return;
+    var col = { space: '#b197fc', orbit: '#ffd43b', moon: '#fff3bf' }[e.id];
     FX.banner(e.label, { color: col, stroke: '#1a0f3d', size: 76, sub: DL.U.fmtAlt(e.alt) + ' up!', slot: 'main', dur: 2.3, rays: true, rayColor: col, style: 'pop' });
     FX.flash(col, 0.3);
   });
@@ -2168,7 +2174,7 @@
   // space traffic: CLANK on a hit, CLOSE CALL on a near miss, a one-time tip when the first one shows up
   E.on('sat', function (e) {
     if (!e) return;
-    if (e.phase === 'spot') FX.popup('SATELLITE AHEAD! dodge it!', e.x - 200, e.y + 330, { color: '#ffa8a8', size: 28 });
+    if (e.phase === 'spot') FX.popup(e.obj && e.obj.debris ? 'SPACE JUNK AHEAD! dodge it!' : 'SATELLITE AHEAD! dodge it!', e.x - 200, e.y + 330, { color: '#ffa8a8', size: 28 });
     else if (e.phase === 'near') FX.popup('CLOSE CALL! +stamina', e.x, e.y + 180, { color: '#8ce99a', size: 28 });
     else if (e.phase === 'hit') {
       FX.hitstop(0.09);
