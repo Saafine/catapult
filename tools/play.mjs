@@ -668,9 +668,10 @@ const SCENARIOS = {
     const f1 = await page.evaluate(() => DL.UI.hudInfo().fade.stamina);
     await snap(page, 'clutter-fade');
     await page.evaluate(() => { DL.Game.world.objects.length = 0; });
-    await sleep(900);
-    const f2 = await page.evaluate(() => DL.UI.hudInfo().fade.stamina);
-    check(f1 < 0.5 && f2 > 0.9, 'stamina panel fades over a trampoline under it and comes back (' + f1 + ' -> ' + f2 + ')');
+    // poll instead of a fixed sleep: under load (full suite, right after a screenshot) the eased fade can lag
+    await waitFor(page, () => DL.UI.hudInfo().fade.stamina > 0.9, 4000).catch(() => {});
+    const f2 = await page.evaluate(() => ({ fade: DL.UI.hudInfo().fade.stamina, paused: DL.Game.paused, st: DL.Game.state }));
+    check(f1 < 0.5 && f2.fade > 0.9, 'stamina panel fades over a trampoline under it and comes back (' + f1 + ' -> ' + JSON.stringify(f2) + ')');
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
