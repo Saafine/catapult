@@ -821,7 +821,14 @@ const SCENARIOS = {
     await page.click('text=SETTINGS');
     await sleep(400);
     let r = await page.evaluate(() => ({ open: DL.UI.modalOpen(), rows: document.querySelectorAll('.settings .set-row').length, calm: DL.FX.calm() }));
-    check(r.open && r.rows === 5 && r.calm === false, 'settings card from the title: 5 rows, calm off by default ' + JSON.stringify(r));
+    check(r.open && r.rows === 6 && r.calm === false, 'settings card from the title: 6 rows, calm off by default ' + JSON.stringify(r));
+    // Graphics quality row drives DL.Render (settings.quality), not prefs()
+    await page.click('.set-row:nth-child(6) .segbtn:nth-child(3)'); // LOW
+    await sleep(150);
+    r = await page.evaluate(() => ({ q: DL.Render.getQuality(), saved: DL.Storage.getSettings().quality, on: document.querySelector('.set-row:nth-child(6) .segbtn.on').textContent }));
+    check(r.q === 'low' && r.saved === 'low' && r.on === 'LOW', 'settings Graphics quality LOW reaches DL.Render and is saved ' + JSON.stringify(r));
+    await page.click('.set-row:nth-child(6) .segbtn:nth-child(1)'); // back to AUTO
+    await sleep(150);
     await page.click('.set-row:nth-child(1) .segbtn:nth-child(2)'); // reduce flashes & shake ON
     await page.click('.set-row:nth-child(3) .segbtn:nth-child(2)'); // larger text ON
     await sleep(200);

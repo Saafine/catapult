@@ -114,8 +114,13 @@
     { k: 'uiScale', label: 'UI size', opts: [[0.85, 'S'], [1, 'M'], [1.15, 'L'], [1.3, 'XL']] },
     { k: 'bigText', label: 'Larger text', opts: [[false, 'OFF'], [true, 'ON']] },
     { k: 'jumpAssist', label: 'Jump timing assist', opts: [['off', 'OFF'], ['wide', 'WIDER'], ['auto', 'AUTO']], note: { wide: 'early presses wait for the lip, bigger PERFECT zone', auto: 'the dog jumps by itself (a GOOD jump) if you don\u2019t' } },
-    { k: 'gamepad', label: 'Gamepad', opts: [[false, 'OFF'], [true, 'ON']], note: { 'true': 'any button flaps \u00b7 Start pauses' } }
+    { k: 'gamepad', label: 'Gamepad', opts: [[false, 'OFF'], [true, 'ON']], note: { 'true': 'any button flaps \u00b7 Start pauses' } },
+    // render quality lives in DL.Render (core.js, settings.quality), not in prefs(); Q cycles it too
+    { k: 'quality', label: 'Graphics quality', opts: [['auto', 'AUTO'], ['high', 'HIGH'], ['low', 'LOW']],
+      get: function () { return DL.Render.getQuality(); }, set: function (v) { DL.Render.setQuality(v); },
+      note: { auto: 'lowers the resolution on slow devices', low: 'for slow devices: half-res sky, fewer particles' } }
   ];
+  function prefVal(it) { return it.get ? it.get() : prefs[it.k]; }
   var settingsUI = null; // {from, idx, rows}
   /** true while a modal card (settings) sits on top: the game ignores Esc / P pause toggles meanwhile */
   UI.modalOpen = function () { return !!settingsUI; };
@@ -142,7 +147,7 @@
     var list = el('div', 'set-list'), rows = [];
     SETTINGS.forEach(function (it, i) {
       var row = el('div', 'set-row' + (i === settingsUI.idx ? ' focus' : ''));
-      var cur = prefs[it.k];
+      var cur = prefVal(it);
       row.appendChild(el('div', 'set-label', it.label + (it.note && it.note[String(cur)] ? '<small>' + it.note[String(cur)] + '</small>' : '')));
       var seg = el('div', 'seg');
       it.opts.forEach(function (o) {
@@ -170,7 +175,8 @@
     if (!settingsUI || !settingsUI.rows) return;
     settingsUI.rows.forEach(function (r, i) { r.classList.toggle('focus', i === settingsUI.idx); });
   }
-  function setPrefUI(it, val) { DL.Storage.setPref(it.k, val); buildSettings(); }
+  function setPrefUI(it, val) { if (it.set) it.set(val); else DL.Storage.setPref(it.k, val); buildSettings(); }
+  E.on('renderQuality', function () { if (settingsUI) buildSettings(); }); // Q pressed while the card is up
   function settingsInput(b, up) {
     var n = SETTINGS.length + 1, i = settingsUI.idx;
     if (b === 'pause') { closeSettings(); return; }
@@ -178,7 +184,7 @@
     if (b === 'down') { settingsUI.idx = (i + 1) % n; paintSettings(); sfx('tick'); return; }
     if (i === n - 1) { if (b === 'action' || b === 'confirm') { sfx('click'); closeSettings(); } return; }
     var it = SETTINGS[i], k = 0;
-    it.opts.forEach(function (o, j) { if (o[0] === prefs[it.k]) k = j; });
+    it.opts.forEach(function (o, j) { if (o[0] === prefVal(it)) k = j; });
     if (b === 'left') k = Math.max(0, k - 1);
     else if (b === 'right') k = Math.min(it.opts.length - 1, k + 1);
     else if (b === 'action' || b === 'confirm') k = (k + 1) % it.opts.length;
