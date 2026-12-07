@@ -427,8 +427,8 @@ const SCENARIOS = {
   },
 
   async mud(page) {
-    // mud patches (hole {variant:'mud'}, the DIRTT wink): generated past TUNE.mud.fromKm only, flagged + HOP! like an
-    // ice hole, a flap hops it, landing in it = STUCK! (crash splat, cause 'mud', muddy dog, DIRTT mishap line)
+    // mud patches (hole {variant:'mud'}): generated past TUNE.mud.fromKm only, flagged + HOP! like an
+    // ice hole, a flap hops it, landing in it = STUCK! (crash splat, cause 'mud', muddy dog, mud mishap line)
     const gen = await page.evaluate(() => {
       const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, M = O.TUNE.mud; let mud = 0, ice = 0, early = 0;
       for (let s = 0; s < 6; s++) {
@@ -465,13 +465,13 @@ const SCENARIOS = {
     await waitState(page, 'end', 6000);
     await sleep(700);
     await snap(page, 'mud-stuck');
-    const st = await page.evaluate(() => ({ r: DL.Game.world.result, dirty: DL.Game.world.player.dirty > 0, ev: window.__mud, lines: DL.FX.MUD_LINES }));
+    const st = await page.evaluate(() => ({ r: DL.Game.world.result, dirty: DL.Game.world.player.dirty > 0, ev: window.__mud }));
     check(st.r.ending === 'splat' && st.r.cause === 'mud' && st.dirty, 'landing in mud: splat ending, cause mud, muddy dog (' + JSON.stringify({ e: st.r.ending, c: st.r.cause, d: st.dirty }) + ')');
     check(st.ev.includes('crash:mud') && st.ev.includes('falkedUp:mud'), 'crash{cause:mud} + falkedUp{mud} (' + st.ev.join(',') + ')');
     await waitState(page, 'results', 8000);
     await sleep(500);
     const card = await page.evaluate(() => ({ t: (document.querySelector('.results .ending') || {}).textContent || '', sub: (document.querySelector('.results .ending-sub') || {}).textContent || '', why: (document.querySelector('.results .why') || {}).textContent || '' }));
-    check(/STUCK/.test(card.t) && /DIRTT/.test(card.sub) && /mud/.test(card.why + card.sub), 'results card: STUCK! / DIRTT (' + JSON.stringify(card) + ')');
+    check(/STUCK/.test(card.t) && /mud/.test(card.sub), 'results card: STUCK! / mud (' + JSON.stringify(card) + ')');
     await snap(page, 'mud-results');
   },
 

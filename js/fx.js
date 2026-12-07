@@ -1184,9 +1184,7 @@
   // later unless someone already did. Lines rotate (family-friendly); a missed jump gets its own big
   // FALK OFF THE ROOF! main banner instead, so it shows no mishap sub banner.
   FX.MISHAP_LINES = ['OOPS, FALKER!', 'FALK-TASTROPHE!', 'BACK TO THE DRAWING BOARD!', 'FALKER DOWN!'];
-  // stuck in a mud patch: the DIRTT court-fight wink
-  FX.MUD_LINES = ['TIED UP IN DIRTT!', 'MUD-SLINGING!', 'SEE YOU IN COURT, MUD!'];
-  var mishapIx = (Math.random() * FX.MISHAP_LINES.length) | 0, mudIx = (Math.random() * FX.MUD_LINES.length) | 0;
+  var mishapIx = (Math.random() * FX.MISHAP_LINES.length) | 0;
   var falk = { pending: null, seen: -1e9, last: -99 };
   function nowMs() { return window.performance && performance.now ? performance.now() : Date.now(); }
   function queueFalked(reason) { if (nowMs() - falk.seen > 400) falk.pending = reason; }
@@ -1200,7 +1198,7 @@
     var big = reason === 'splat' || reason === 'kaboom' || reason === 'mud';
     if (realT - falk.last < (big ? 0.6 : 4)) return; // one per mishap, never a stream of them
     falk.last = realT;
-    var line = reason === 'mud' ? FX.MUD_LINES[mudIx++ % FX.MUD_LINES.length] : FX.MISHAP_LINES[mishapIx++ % FX.MISHAP_LINES.length];
+    var line = FX.MISHAP_LINES[mishapIx++ % FX.MISHAP_LINES.length];
     FX.banner(line, { slot: 'sub', tape: true, color: '#ffd60a', stroke: '#101116', size: big ? 46 : 44, style: 'slam', dur: big ? 2.3 : 1.7, delay: big ? 0.55 : 0.28, tilt: -0.04 });
   }
 
@@ -2061,10 +2059,10 @@
       FX.burst('ring', e.x, 4, { size: 420, color: 'rgba(255,255,255,0.95)', lw: 16 });
       lensSplat(5);
     } else if (e.kind === 'splat' && e.cause === 'mud') {
-      // stuck in a mud patch (DIRTT): a heavy brown SPLORCH, no water, no ice
+      // stuck in a mud patch: a heavy brown SPLORCH, no water, no ice
       FX.hitstop(0.12);
       FX.slowmo(0.2, 1.8);
-      FX.banner('STUCK!', { color: '#d9a066', stroke: '#2b1a0e', size: 104, dur: 2.5, style: 'slam', sub: 'bogged down in DIRTT!' });
+      FX.banner('STUCK!', { color: '#d9a066', stroke: '#2b1a0e', size: 104, dur: 2.5, style: 'slam', sub: 'bogged down in the mud!' });
       FX.shake(0.7); FX.kick(0, 22); FX.flash('#f3e3cf', 0.35);
       FX.burst('debris', e.x, 0, { n: 40, speed: 1000 });
       FX.burst('puff', e.x, 30, { n: 14, speed: 380, color: '#8a6239' });

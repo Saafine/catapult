@@ -567,7 +567,7 @@
     splat: ['SPLAT!', 'Face-first into a snow hole'],
     roof: ['SPLAT!', 'Missed the jump: straight off the roof'],
     roofEarly: ['SPLAT!', 'Jumped too early: straight off the roof'],
-    mud: ['STUCK!', 'Bogged down in DIRTT'],
+    mud: ['STUCK!', 'Bogged down in the mud'],
     kaboom: ['KABOOM!', 'Meteor impact crater'],
     timeout: ['STILL FLYING!', 'Out of time']
   };
@@ -583,7 +583,7 @@
     landed: ['Stuck the landing. Nothing went sideways today &mdash; the crew is suspicious.', 'Clean touchdown. The Falkers on the roof want that on the safety poster.', 'Smooth landing. Somebody check the dog for a hard-hat sticker.'],
     roof: ['No jump, no flight. The roof crew is already drawing a chalk outline in the snow.', 'Gravity: 1, Falker: 0. Hit the jump next time!', 'That was a drop, not a launch. Time the jump at the lip!'],
     splat: ['Ice hole 1, Falker 0. Back to the drawing board!', 'Face-first, tail up. A classic Falker move.', 'Splash! Maintenance says the hole was there before the dog. Probably.'],
-    mud: ['Stuck in DIRTT. Legal says this one could drag on for years.', 'Mud-slinging season, and the dog got the worst of it.', 'Bogged down in DIRTT again. The crew has seen this movie before.'],
+    mud: ['Stuck in the mud. The crew is fetching a very long rope.', 'Mud from ears to tail. Hose the dog down before it gets in the truck.', 'Bogged down. Somebody call a tow truck for the dog.'],
     kaboom: ['That is not a landing, that is a renovation. A true Falk-tastrophe.', 'The crater has been added to the site plan.', 'Meteor-grade arrival. The incident report needs a second page.'],
     timeout: ['Still flying! Someone tell HR this dog is technically still on the clock.', 'Out of time, not out of altitude. Falkers never really land.']
   };
@@ -600,7 +600,7 @@
       return ['No jump pressed: the dog rode straight off the lip.', 'Press ' + aw + ' when JUMP! shows and the ring closes on the key.'];
     }
     if (r.ending === 'splat') {
-      var mud = r.cause === 'mud', spot = mud ? 'a DIRTT mud patch' : 'an ice hole';
+      var mud = r.cause === 'mud', spot = mud ? 'a mud patch' : 'an ice hole';
       var what = y.slide ? 'Slid along the snow into ' + spot + '.' : 'Came down right in ' + spot + '.';
       if (n < 1) return [what + ' No stamina left to hop.', 'Grab gifts to refill stamina and keep a flap for the landing.'];
       return [what, 'Flap when HOP! shows: one flap hops over the ' + (mud ? 'mud.' : 'hole.')];
