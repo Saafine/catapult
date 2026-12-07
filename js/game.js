@@ -93,6 +93,8 @@
       player: newPlayer(),
       sled: { x: Ramp.start.x, y: Ramp.start.y + Ramp.DECK_OFFSET, vx: 0, vy: 0, angle: Ramp.start.angle, spin: 0, free: false, px: 0, py: 0 },
       cam: { x: -700, y: 700, zoom: 0.8, px: -700, py: 700, pzoom: 0.8 },
+      // logical cameras for simulation decisions (G.simView): never the real one, whose framing depends on the window
+      simCams: [{ x: -700, y: 700, zoom: 0.8 }, { x: -700, y: 700, zoom: 0.8 }],
       gauge: { t: 0, value: 0, locked: false, lockT: 0, sweet: false, power: 0 },
       ramp: { phase: 'idle', s: 0, v: 0, pushT: 0, cue: false, cueT: 0, jumped: false, ttl: 99, quality: null },
       stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
@@ -756,14 +758,14 @@
 
   /* ------------------------------------------------------------ camera */
   // portrait phones: frame ~820 u across instead of 1250 so the dog stays readable (UI/Meta edit)
-  function baseZoom() { var S = DL.screen; return Math.min(S.h / 1000, S.w / (S.h > S.w * 1.2 ? 820 : 1250)); }
+  function baseZoom(S) { S = S || DL.screen; return Math.min(S.h / 1000, S.w / (S.h > S.w * 1.2 ? 820 : 1250)); }
   G.baseZoom = baseZoom;
   G.FAST_FLIGHT_ZOOM = 0.46; // × base: floor at high speed (camera zooms out with speed)
   G.MIN_FLIGHT_ZOOM = 0.58;   // × base; was 0.48 (hero got lost at altitude). Dogs.draw also up-scales the hero below ~0.82×.
 
   // gauge / ramp: keep the Falkbuilt roof line (+ the lit rooftop sign) in shot while the sled is on the in-run
-  function rooftopFrame(tzWant, tyWant, p, zb) {
-    var S = DL.screen, roof = Ramp.factory.roofY;
+  function rooftopFrame(S, tzWant, tyWant, p, zb) {
+    var roof = Ramp.factory.roofY;
     var topNeed = p.y + 240, botNeed = roof - 80;         // headroom for the dog + HUD; a strip of facade under the roof
     var tz = Math.max(zb * 0.8, Math.min(tzWant, S.h / (topNeed - botNeed)));
     var visH = S.h / tz;
@@ -772,9 +774,10 @@
     return [tz, ty];
   }
 
-  function updateCamera(dt, snap) {
-    var w = G.world, c = w.cam, p = w.player, S = DL.screen;
-    var zb = baseZoom(), tx, ty, tz, rate = 6, zrate = 2.5, fr, dive = 0, yrate = 0;
+  /** One camera c framing the player on a screen S {w, h} (CSS px). */
+  function camStep(c, S, dt, snap) {
+    var w = G.world, p = w.player;
+    var zb = baseZoom(S), tx, ty, tz, rate = 6, zrate = 2.5, fr, dive = 0, yrate = 0;
     var st = G.state;
     if (st === 'title' || st === 'select' || st === 'boot') {
       tz = zb * 0.62;
@@ -782,7 +785,7 @@
       ty = S.h / tz * 0.5 - S.h / tz * 0.1;
       rate = 1.5; zrate = 1;
     } else if (st === 'gauge') {
-      fr = rooftopFrame(zb * 1.05, p.y - 80, p, zb); tz = fr[0]; ty = fr[1];
+      fr = rooftopFrame(S, zb * 1.05, p.y - 80, p, zb); tz = fr[0]; ty = fr[1];
       tx = p.x + Math.min(260, S.w / tz * 0.14); // narrower lead on portrait phones so the dog isn't cut off
       if (!c.intro) {
         // establishing shot: open wide on the factory (facade sign, roof, tower) and ease up into the gauge framing
@@ -797,7 +800,7 @@
     } else if (st === 'ramp') {
       tz = zb * U.lerp(1.05, 0.85, U.clamp(w.ramp.s / Ramp.length, 0, 1));
       tx = p.x + 300; ty = Math.max(p.y - 40, S.h / tz * 0.36);
-      fr = rooftopFrame(tz, ty, p, zb); tz = fr[0]; ty = fr[1];
+      fr = rooftopFrame(S, tz, ty, p, zb); tz = fr[0]; ty = fr[1];
       rate = 7;
     } else {
       // speed zoom: pull out a lot more when fast (was 1/(1+v/7000), floor 0.58x). Uses a smoothed speed so
@@ -853,7 +856,33 @@
     c.x = U.approach(c.x, tx, rate, dt);
     c.y = U.approach(c.y, ty, yrate || rate * 0.75, dt);
   }
+
+  // Determinism: the real camera (w.cam) depends on the window size, so the simulation never reads it. Spawn
+  // decisions ("just beyond the right screen edge", "not inside the view") use G.simView(): the box around two
+  // logical cameras run by the same code on fixed screens, a 2.4:1 landscape and a 9:20 portrait one, i.e. at
+  // least what any screen from a tall phone to a 21:9 monitor shows. Same seed -> same run on every device.
+  G.SIM_SCREENS = [{ w: 2400, h: 1000 }, { w: 820, h: 1850 }];
+  function updateCamera(dt, snap) {
+    var w = G.world;
+    camStep(w.cam, DL.screen, dt, snap);
+    var sc = w.simCams;
+    if (sc) for (var i = 0; i < sc.length; i++) camStep(sc[i], G.SIM_SCREENS[i], dt, snap);
+  }
   G.updateCamera = updateCamera;
+  /** Logical view box for simulation decisions: {l, r, b, t} (world u, + pad), or null. */
+  G.simView = function (w, pad) {
+    w = w || G.world;
+    var sc = w && w.simCams;
+    if (!sc) return null;
+    pad = pad || 0;
+    var v = { l: 1e9, r: -1e9, b: 1e9, t: -1e9 };
+    for (var i = 0; i < sc.length; i++) {
+      var c = sc[i], S = G.SIM_SCREENS[i], hw = S.w / 2 / c.zoom, hh = S.h / 2 / c.zoom;
+      v.l = Math.min(v.l, c.x - hw); v.r = Math.max(v.r, c.x + hw); v.b = Math.min(v.b, c.y - hh); v.t = Math.max(v.t, c.y + hh);
+    }
+    v.l -= pad; v.r += pad; v.b -= pad; v.t += pad;
+    return v;
+  };
 
   /* ------------------------------------------------------------ step */
   function step(dt) {

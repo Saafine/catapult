@@ -236,12 +236,9 @@
     }
   };
 
-  function viewRect(w, pad) {
-    var S = DL.screen, c = w.cam;
-    if (!c || !S) return null;
-    var hw = S.w / 2 / c.zoom + pad, hh = S.h / 2 / c.zoom + pad;
-    return { l: c.x - hw, r: c.x + hw, b: c.y - hh, t: c.y + hh };
-  }
+  // the LOGICAL view (DL.Game.simView: covers any screen shape), never the real camera: spawn decisions must not
+  // depend on the window size, or the same seed would lay out a different world on a phone and on a monitor
+  function viewRect(w, pad) { return DL.Game && DL.Game.simView ? DL.Game.simView(w, pad) : null; }
 
   // Ground cell: everything on the snow + the low sky (y < BAND).
   function genGround(w, i) {
@@ -346,7 +343,7 @@
 
   function generate(w) {
     var p = w.player;
-    var ahead = Math.max(p.x, w.cam ? w.cam.x : 0) + AHEAD;
+    var sv = viewRect(w, 0), ahead = Math.max(p.x, sv ? (sv.l + sv.r) / 2 : 0) + AHEAD;
     while (w.genChunk * CHUNK < ahead) { if (!w.noSpawn) genGround(w, w.genChunk); w.genChunk++; }
     if (w.noSpawn || DL.Game.state !== 'flight') return;
     var cells = w.genCells || (w.genCells = {});
@@ -697,7 +694,7 @@
   function satHit(w, p, o, kind) {
     var SA = T.sat;
     p.vx *= SA.vxMul; p.vy = Math.min(p.vy, SA.knockVy);
-    p.tumble = Math.max(p.tumble || 0, SA.tumble); p.spin = (Math.random() < 0.5 ? -1 : 1) * SA.spin;
+    p.tumble = Math.max(p.tumble || 0, SA.tumble); p.spin = (w.rng.next() < 0.5 ? -1 : 1) * SA.spin; // gameplay: seeded
     p.boost = null; p.slip = null;
     w.satCd = SA.cd;
     w.stats.satHits = (w.stats.satHits || 0) + 1;
@@ -729,7 +726,7 @@
     if (e < 1) {
       if (satCanHit(w, p, flying)) {
         o.phase = 'knocked'; o.t = 0; o.hit = true; o.warn = 0;
-        o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * rnd(250, 450); o.spin = (lx > 0 ? -1 : 1) * rnd(4, 7);
+        o.vx = p.vx * 0.45 + 300; o.vy = (dy > 0 ? -1 : 1) * w.rng.range(250, 450); o.spin = (lx > 0 ? -1 : 1) * w.rng.range(4, 7);
         satHit(w, p, o, 'satellite');
         return false;
       }

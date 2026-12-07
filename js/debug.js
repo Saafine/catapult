@@ -21,6 +21,8 @@
  *   simulate(n, opts)            run n full autopilot runs headlessly, returns stats
  *                                (opts.maxTime game s per run, default 3600: a run still going is
  *                                cut off and reported as ending 'cap' with its real distance)
+ *   worldHash(world?)            FNV-1a hash of the gameplay state (player, stats, flags, objects):
+ *                                equal hashes = identical runs (tools/qa_determinism.mjs)
  *   clearStorage()
  *   eventLog                     [{name, t}] of emitted events (cap 3000)
  * ===================================================================== */
@@ -149,7 +151,7 @@
     } else if (G.state === 'ramp') {
       if (w.ramp.cue && !w.ramp.jumped && !w.ramp.early && w.ramp.ttl < G.jumpPerfectMid()) Input.press('action');
     } else if (G.state === 'flight') {
-      if (p.frozen > 0) { if (Math.random() < 0.1) Input.press('action'); return; }
+      if (p.frozen > 0) { if (w.rng.next() < 0.1) Input.press('action'); return; } // seeded: same seed, same run
       if (p.flapCd > 0 || p.tow || p.meteor) return;
       // holes: follow the game's own hole check (p.holeRisk = the HUD "HOP!" cue): flap over it
       if (p.holeRisk && (p.vy < 0 || p.onGround)) { if (p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost) Input.press('action'); return; }
@@ -187,6 +189,35 @@
     };
   };
 
+  /* ------------------------------------------------------------ determinism */
+  // Hash of everything that decides how a run plays out (cosmetic state like particles, the camera or the Santa
+  // hat is left out). Numbers are hashed at full precision: one ulp of drift changes the hash.
+  var PKEYS = ['x', 'y', 'vx', 'vy', 'angle', 'mode', 'onGround', 'stamina', 'flapCd', 'fallT', 'heat', 'meteor', 'meteorFlaps',
+    'fromOrbit', 'cold', 'frozen', 'wings', 'wingsN', 'stun', 'tumble', 'spin', 'updraft', 'crashed', 'spaceT', 'helmet', 'oxygen',
+    'blackout', 'holeRisk', 'doomed'];
+  var OKEYS = ['type', 'x', 'y', 'vx', 'vy', 'used', 'phase', 'w', 'h', 'r', 'seed', 'variant', 'golden', 'warn'];
+  D.worldHash = function (w) {
+    w = w || G.world;
+    var h = 0x811c9dc5, p = w.player, i, k;
+    function add(v) {
+      var s = typeof v === 'number' ? (v === 0 ? '0' : String(v)) : v == null ? '~' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      for (var j = 0; j < s.length; j++) { h ^= s.charCodeAt(j); h = Math.imul(h, 0x01000193); }
+      h ^= 124; h = Math.imul(h, 0x01000193);
+    }
+    add(w.seed); add(w.runTime); add(G.state);
+    for (i = 0; i < PKEYS.length; i++) add(p[PKEYS[i]]);
+    add(p.boost ? [p.boost.kind, p.boost.t, p.boost.n] : null); add(p.tow ? [p.tow.kind, p.tow.t] : null);
+    add(w.stats); add(w.flags); add(w.result ? [w.result.ending, w.result.dist] : null);
+    var objs = w.objects || [];
+    add(objs.length);
+    for (i = 0; i < objs.length; i++) {
+      var o = objs[i];
+      // (o.id is page-global, so it is left out; o.seed comes from the run's own spawn counter)
+      for (k = 0; k < OKEYS.length; k++) add(o[OKEYS[k]]);
+    }
+    return ('00000000' + (h >>> 0).toString(16)).slice(-8);
+  };
+
   /* ------------------------------------------------------------ simulate */
   // Headless balance testing: n autopilot runs (or o.policy: 'none' for no input). There is no run time limit in
   // the game, so each run is cut off after o.maxTime game seconds (default 3600): such a run reports ending 'cap'
@@ -202,7 +233,7 @@
       var steps = 0;
       while ((G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight') && steps < maxSteps) { G.step(CFG.STEP); steps++; }
       var w = G.world, r = w.result, dist = r ? r.dist : Math.max(0, w.player.x);
-      out.push({ seed: seed, dog: w.dogId, ending: r ? r.ending : 'cap', km: +U.toKm(dist).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed, satHits: w.stats.satHits || 0 });
+      out.push({ seed: seed, dog: w.dogId, ending: r ? r.ending : 'cap', km: +U.toKm(dist).toFixed(2), time: +w.runTime.toFixed(1), maxAltM: Math.round(U.toM(w.stats.maxAlt)), presents: w.stats.presents, bounces: w.stats.bounces, milestones: Object.keys(w.flags.milestones).join(','), ufo: w.flags.ufoUsed, satHits: w.stats.satHits || 0, hash: D.worldHash(w) });
     }
     auto = prevAuto;
     G.toTitle();

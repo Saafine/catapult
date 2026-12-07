@@ -826,7 +826,7 @@ const SCENARIOS = {
     await sleep(350);
     await snap(page, 'rocket-legacy');
     check(!(await page.evaluate(() => window.__pk.some((k) => /firework/.test(k)))), 'no firework pickups');
-    const fwWorld = await page.evaluate(() => { const w = DL.Game.world, cx = w.cam.x; w.cam.x = -1e9; for (let i = 2; i < 30; i++) for (let b = 0; b < 4; b++) DL.Objects._genCell(w, i, b); w.cam.x = cx; const n = w.objects.filter((o) => o.type === 'rocket' && o.variant !== 'rocket').length; DL.debug.clearObjects(); return n; });
+    const fwWorld = await page.evaluate(() => { const w = DL.Game.world, sc = w.simCams; w.simCams = null; for (let i = 2; i < 30; i++) for (let b = 0; b < 4; b++) DL.Objects._genCell(w, i, b); w.simCams = sc; const n = w.objects.filter((o) => o.type === 'rocket' && o.variant !== 'rocket').length; DL.debug.clearObjects(); return n; });
     check(fwWorld === 0, 'generated rockets are all ROCKETs (' + fwWorld + ' fireworks)');
     await trial('wings', new Function(base(30000, 900, 900, 0) + "DL.debug.spawn('wings', 30250, 900);"), () => DL.Game.world.player.wings > 0);
     await sleep(300);
@@ -1182,6 +1182,26 @@ const SCENARIOS = {
     if (flag('verbose', false)) console.table(res);
   },
 
+  async determinism(page) {
+    // same seed -> same run (daily / shared seeds rely on it): page history and a fresh load at another window
+    // size must not change a single bit of the gameplay state (DL.debug.worldHash). Full check over 5 viewports:
+    // tools/qa_determinism.mjs.
+    const run = () => page.evaluate(() => DL.debug.simulate(4, { seed: 4242 }).concat(DL.debug.simulate(2, { seed: 77, maxTime: 30 }))
+      .map((r) => r.ending + ':' + r.km + ':' + r.hash).join(' '));
+    const a = await run();
+    await page.evaluate(() => DL.debug.startRun({ dog: 'bruno', seed: 99, power: 0.5, jumpQuality: 'good', autopilot: true }));
+    await sleep(1500);
+    await page.evaluate(() => { DL.debug.autopilot(false); DL.debug.simulate(2, { seed: 31337 }); });
+    const b = await run();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
+    const c = await run();
+    console.log('   1280x720:', a);
+    check(a === b, 'same seed, same run after page history:\n     ' + a + '\n     ' + b);
+    check(a === c, 'same seed, same run in a fresh 390x844 page:\n     ' + a + '\n     ' + c);
+  },
+
   async full(page) {
     // A genuine run driven only through keyboard input.
     await page.keyboard.press('Space');                 // title -> select
@@ -1234,7 +1254,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'results', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

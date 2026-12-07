@@ -11,8 +11,10 @@ page.on('pageerror', e => errs.push(e.message));
 await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
 await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title');
 const t0 = Date.now();
-const res = await page.evaluate((n) => DL.debug.simulate(n, { seed: +Date.now() % 100000 }), N);
-const pol = process.argv[3];
+// node tools/qa_balance.mjs [runs=100] [seed=random]: the same seed replays the same runs (DL.debug.simulate is deterministic)
+const SEED = process.argv[3] != null && /^\d+$/.test(process.argv[3]) ? +process.argv[3] : +Date.now() % 100000;
+console.log('seed', SEED);
+const res = await page.evaluate(({ n, seed }) => DL.debug.simulate(n, { seed }), { n: N, seed: SEED });
 console.log('sim time', (Date.now() - t0) / 1000, 's');
 const q = (a, p) => a[Math.floor(a.length * p)];
 const km = res.map(r => r.km).sort((a, b) => a - b), tm = res.map(r => r.time).sort((a, b) => a - b);
