@@ -45,8 +45,6 @@
     ASSIST_PERFECT_K: 1.6,       // jump assist 'wide': PERFECT band x this (early presses are held as with FORGIVE_JUMPS)
     ASSIST_AUTO_TTL: 0.23,       // jump assist 'auto': jumps by itself this many s before the lip (a GOOD jump, ~55%)
     FORGIVE_JUMPS: 2,            // a player's first N jumps ever: an EARLY press is held and becomes a WEAK jump, not a crash
-    COACH_SLOWMO: 0.35,          // brief slow-mo (x this, COACH_SLOW_T real s) when a one-time coach mark shows
-    COACH_SLOW_T: 1.1,
     // PERFECT = a real speed advantage: more takeoff speed, a flatter (forward) kick and a short slipstream
     // push after takeoff (was 1.22 / 780 kick, which spent the bonus going UP: less vx than GOOD, ~9% more distance)
     JUMP_MULT: { perfect: 1.45, good: 1.06, early: 0.94, missed: 0.55 },

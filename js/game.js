@@ -54,7 +54,6 @@
     paused: false,
     debugTimeScale: 1,
     cueSlow: 1,
-    coachSlow: 1,
     hooks: { preStep: [], postStep: [] },
     view: null
   });
@@ -101,7 +100,7 @@
       stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
       flags: { milestones: {}, signposts: {}, ufoUsed: false, inSpace: false, meteorWarned: false },
       result: null, endTimer: 0,
-      assist: { forgive: false, coach: false }, // player helpers (G.startRun opts.player); always off for debug / autopilot / simulate
+      assist: { forgive: false }, // player helpers (G.startRun opts.player); always off for debug / autopilot / simulate
       why: { blackouts: 0 }, // what happened, for the results card's "what happened -> try this" line (not hashed, no gameplay effect)
       debugJump: null, autopilot: false
     };
@@ -136,16 +135,14 @@
   /** Start a new run with the given dog: goes to the power gauge. */
   /** Player helpers for a run. They change the sim (an early press becomes a weak jump), so they depend only on
    *  explicit saved state: a run the player starts from the UI (opts.player) gets first-jump forgiveness for the
-   *  first CFG.FORGIVE_JUMPS jumps ever and one-time coach marks; debug / autopilot / simulate runs get none unless
+   *  first CFG.FORGIVE_JUMPS jumps ever; debug / autopilot / simulate runs get none unless
    *  opts.assist says so. */
   function runAssist(opts) {
-    var a = { forgive: false, coach: false, seen: {}, jump: 'off' };
+    var a = { forgive: false, jump: 'off' };
     if (opts.player) {
       try {
         a.jump = DL.Storage.prefs().jumpAssist; // settings: 'off' | 'wide' (early presses held, PERFECT band x1.6) | 'auto'
         a.forgive = (DL.Storage.get('jumps', 0) || 0) < CFG.FORGIVE_JUMPS;
-        a.coach = true;
-        a.seen = JSON.parse(JSON.stringify(DL.Storage.get('coach', {}) || {}));
       } catch (e) {}
     }
     if (opts.assist) for (var k in opts.assist) a[k] = opts.assist[k];
@@ -153,7 +150,7 @@
   }
   G.startRun = function (dogId, opts) {
     G.paused = false;
-    G.cueSlow = 1; G.coachSlow = 1; coachT = 0;
+    G.cueSlow = 1;
     opts = opts || {};
     if (opts.seed == null && DL.debug && DL.debug.seed != null) opts.seed = DL.debug.seed;
     G.world = newWorld(dogId || (G.world && G.world.dogId) || DL.Dogs.list[0].id, opts);
@@ -333,7 +330,7 @@
     sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
     takeoffCommon(quality);
     E.emit('jump', { quality: quality, tier: tier, acc: acc, late: !!late, forgiven: !!r.forgiven, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
-    if (w.assist.forgive || w.assist.coach) { try { DL.Storage.set('jumps', (DL.Storage.get('jumps', 0) || 0) + 1); } catch (e) {} }
+    if (w.assist.forgive) { try { DL.Storage.set('jumps', (DL.Storage.get('jumps', 0) || 0) + 1); } catch (e) {} }
     if (quality === 'perfect') {
       p.slip = { t: CFG.PERFECT_SLIP.t, ax: CFG.PERFECT_SLIP.ax };
       E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
@@ -677,38 +674,12 @@
     if (inSpace) p.spaceT += dt; else if (p.y < CFG.SPACE_Y * 0.84) p.spaceT = 0;
     if (inSpace !== w.flags.inSpace) { w.flags.inSpace = inSpace; E.emit('space', { entered: inSpace, x: p.x, y: p.y }); }
     stepOxygen(w, p, dt);
-    if (w.assist.coach) coachCheck(w, p);
     for (var j = 0; j < CFG.SIGNPOSTS.length; j++) {
       var sp2 = CFG.SIGNPOSTS[j];
       if (!w.flags.signposts[sp2.name] && p.x >= U.fromKm(sp2.km)) {
         w.flags.signposts[sp2.name] = true;
         E.emit('signpost', { name: sp2.name, km: sp2.km, x: p.x, border: !!sp2.border });
       }
-    }
-  }
-
-  /** One-time coach marks (player runs only): the first time each situation happens, emit `coach {id}` (UI shows
-   *  a short tip card) and start a brief real-time slow-mo (G.coachSlow). Seen ids persist in settings.coach.
-   *  No effect on the simulation itself. */
-  var COACH = [
-    ['hop', function (w, p) { return p.holeRisk && p.stamina >= CFG.FLAP_COST * w.dog.stats.flapCost; }],
-    ['freeze', function (w, p) { return p.frozen > 0; }],
-    ['heat', function (w, p) { return p.heat > 0.05 && !p.meteor && !p.blackout && !(p.frozen > 0); }],
-    ['meteor', function (w, p) { return p.meteor; }],
-    ['air', function (w, p) { return p.helmet && p.oxygen < CFG.OXYGEN_LOW && !p.blackout; }],
-    ['sleep', function (w, p) { return p.blackout; }]
-  ];
-  var coachT = 0;
-  function coachCheck(w, p) {
-    var seen = w.assist.seen || (w.assist.seen = {});
-    for (var i = 0; i < COACH.length; i++) {
-      var id = COACH[i][0];
-      if (seen[id] || !COACH[i][1](w, p)) continue;
-      seen[id] = 1;
-      try { DL.Storage.markCoach(id); } catch (e) {}
-      coachT = CFG.COACH_SLOW_T;
-      E.emit('coach', { id: id, x: p.x, y: p.y });
-      return;
     }
   }
 
@@ -1007,7 +978,7 @@
   function timeScale() {
     if (G.paused) return 0;
     var fx = DL.FX && DL.FX.timeScale ? DL.FX.timeScale() : 1;
-    return G.debugTimeScale * fx * G.cueSlow * G.coachSlow;
+    return G.debugTimeScale * fx * G.cueSlow;
   }
   G.timeScale = timeScale;
 
@@ -1102,9 +1073,6 @@
   function realUpdate(realDt) {
     var w = G.world;
     if (G.paused) return;
-    // coach-mark slow-mo: eases in fast, holds, eases back out over the last 0.3 s (real time)
-    if (coachT > 0 && G.state === 'flight') { coachT = Math.max(0, coachT - realDt); G.coachSlow = coachT > 0.3 ? CFG.COACH_SLOWMO : U.lerp(1, CFG.COACH_SLOWMO, coachT / 0.3); }
-    else { coachT = 0; G.coachSlow = 1; }
     if (G.state === 'end') {
       w.endTimer -= realDt * Math.max(1, G.debugTimeScale);
       if (w.endTimer <= 0) finishResults();

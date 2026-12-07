@@ -239,13 +239,12 @@
       hud.todayN = DL.Storage.getTodayFlights(e.dogId);
       hud.dogBest = DL.Storage.getDogBest(e.dogId);
       hud.toasts.length = 0; hud.timerMax = {}; hud.tutFlapUntil = -1; hud.gaugeTrail.length = 0; hud.msPulse = {}; hud.fade = {};
-      hud.beatShown = false; hud.beatFlash = 0; hud.lockFlash = 0; hud.coach = null;
+      hud.beatShown = false; hud.beatFlash = 0; hud.lockFlash = 0;
       hud.warpShow = 0; hud.warpLvl = 0; hud.warpLast = 0; hud.warpPop = 0;
       DL.Dogs.list.forEach(function (d, i) { if (d.id === e.dogId) selIndex = i; });
       try { DL.Storage.setLastDog(e.dogId); } catch (err) {}
     });
     E.on('takeoff', function () { var w = G.world; hud.tutFlapUntil = (w ? w.runTime : 0) + 2.8; });
-    E.on('coach', function (e) { hud.coach = { id: e.id, t0: uiT }; });
     E.on('flap', function () { hud.tutFlapUntil = -1; });
     E.on('gaugeLock', function () { hud.lockFlash = 1; });
     // milestone channels: every milestone pulses its altimeter tick; the small ones (HIGH FLYER, ABOVE THE CLOUDS)
@@ -1443,61 +1442,6 @@
     if (st === 'flight') drawTimers(ctx, v, w, L, stamTop - 12 * S, t);
     if (st !== 'flight') return;
     drawPrompts(ctx, v, w, L, t);
-    drawCoach(ctx, v, L);
-  }
-
-  // One-time coach marks (game.js emits `coach {id}` the first time each situation happens in a player run, with
-  // a short slow-mo): a TIP card above the bottom HUD for COACH_LIFE real s.
-  var COACH_LIFE = 3.4;
-  var COACH_TEXT = {
-    hop: ['HOLE AHEAD!', function () { return 'Flap when HOP! shows: one flap hops over the ice hole.'; }],
-    freeze: ['FROZEN!', function () { return 'Mash ' + UI.actionWord() + ' to crack the ice block.'; }],
-    heat: ['TOO HOT!', function () { return 'Falling back from space heats you up: flap to cool off.'; }],
-    meteor: ['METEOR!', function () { return 'Flap ' + CFG.METEOR_FLAPS + '\u00d7 to put the fire out before you hit the ground.'; }],
-    air: ['LOW AIR!', function () { return 'The helmet tank is running out: head back down to thicker air.'; }],
-    sleep: ['OUT OF AIR', function () { return 'The pup dozed off. It wakes up once it drops back into thick air.'; }]
-  };
-  /** debug / QA: the coach mark on screen (id) or null */
-  UI.coachInfo = function () { return hud.coach && uiT - hud.coach.t0 < COACH_LIFE ? hud.coach.id : null; };
-  function drawCoach(ctx, v, L) {
-    var c = hud.coach; if (!c) return;
-    var a = uiT - c.t0, txt = COACH_TEXT[c.id];
-    if (a > COACH_LIFE || !txt) { hud.coach = null; return; }
-    var S = L.S, k = U.clamp(a / 0.25, 0, 1) * U.clamp((COACH_LIFE - a) / 0.4, 0, 1);
-    var line = txt[1](), fs = Math.max(13, 15 * S), cw = Math.min(460 * S, v.w - L.pad * 2 - 34 * S), ch = 60 * S; // clear of the altitude meter
-    ctx.font = font(fs, 800);
-    var lw = ctx.measureText(line).width, rows = lw > cw - 90 * S ? 2 : 1;
-    if (rows === 2) ch = 78 * S;
-    var x = L.narrow ? L.pad : (v.w - cw) / 2, y = v.h - (L.narrow ? 250 : 168) * S - ch;
-    // never on top of the dog: pick (once) the bottom slot or, if the dog is there, the slot under the top HUD
-    if (c.top == null) {
-      var ty = 0, hr = v.player ? 80 * v.z * (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1) : 0, dy = v.player ? v.sy(v.player.y) : -1e9;
-      for (var zi = 0; zi < zones.length; zi++) { var zz = zones[zi]; if (zz.tag === 'top' && zz.x1 > x && zz.x0 < x + cw) ty = Math.max(ty, zz.y1); }
-      c.ty = ty + 12 * S;
-      c.top = dy + hr > y && dy - hr < y + ch;
-    }
-    if (c.top) y = c.ty;
-    zone(x - 4, y - 4, cw + 8, ch + 8, c.top ? 'top' : 'toast');
-    ctx.save();
-    ctx.globalAlpha = k;
-    ctx.translate(0, (1 - U.easeOutBack(U.clamp(a / 0.35, 0, 1))) * 30 * S);
-    zoneOn = false;
-    panel(ctx, x, y, cw, ch, 16 * S, 'rgba(20,32,80,0.9)');
-    zoneOn = true;
-    ctx.strokeStyle = 'rgba(255,214,10,0.9)'; ctx.lineWidth = 2.5; rr(ctx, x, y, cw, ch, 16 * S); ctx.stroke();
-    // TIP chip
-    rr(ctx, x + 12 * S, y + 12 * S, 46 * S, 22 * S, 8 * S); ctx.fillStyle = '#ffd60a'; ctx.fill();
-    plain(ctx, 'TIP', x + 35 * S, y + 23.5 * S, 12 * S, '#13203f', 'center', 900);
-    plain(ctx, txt[0], x + 68 * S, y + 23 * S, 17 * S, '#ffd60a', 'left', 900);
-    if (rows === 1) plain(ctx, line, x + 14 * S, y + 46 * S, fs, '#f1f5ff', 'left', 800);
-    else {
-      // wrap onto two rows at the word nearest the middle
-      var words = line.split(' '), best = 1, bd = 1e9;
-      for (var i = 1; i < words.length; i++) { var d = Math.abs(ctx.measureText(words.slice(0, i).join(' ')).width - lw / 2); if (d < bd) { bd = d; best = i; } }
-      plain(ctx, words.slice(0, best).join(' '), x + 14 * S, y + 46 * S, fs, '#f1f5ff', 'left', 800);
-      plain(ctx, words.slice(best).join(' '), x + 14 * S, y + 64 * S, fs, '#f1f5ff', 'left', 800);
-    }
-    ctx.restore();
   }
 
   // WARP n callout (speed easter egg, FX decides the level): a glowing pill next to the speed readout

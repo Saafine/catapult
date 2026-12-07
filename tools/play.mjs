@@ -763,32 +763,6 @@ const SCENARIOS = {
     check(r.q === 'early' && r.doomed, 'third jump: early is fatal again ' + JSON.stringify(r));
   },
 
-  async coach(page) {
-    // UX 1: one-time coach marks (player runs only): a TIP card + short real-time slow-mo, never again once seen
-    await page.evaluate(() => { DL.debug.skipTo('flight', { t: 0.3 }); DL.debug.clearObjects(); DL.debug.teleport({ x: 20000, y: 1500, vx: 900, vy: 0 }); DL.debug.setPlayer({ frozen: 2 }); });
-    await sleep(300);
-    let r = await page.evaluate(() => ({ c: DL.UI.coachInfo(), slow: DL.Game.coachSlow }));
-    check(r.c === null && r.slow === 1, 'debug run: no coach mark ' + JSON.stringify(r));
-    await page.setViewportSize({ width: 390, height: 844 });
-    const start = () => page.evaluate(() => {
-      const G = DL.Game;
-      DL.debug.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect', player: true });
-      DL.debug.fastForward(15, () => G.state === 'flight');
-      DL.debug.clearObjects(); DL.debug.teleport({ x: 20000, y: 1500, vx: 900, vy: 0 }); DL.debug.setPlayer({ frozen: 2 });
-    });
-    await start();
-    await sleep(350);
-    r = await page.evaluate(() => ({ c: DL.UI.coachInfo(), slow: DL.Game.coachSlow, seen: DL.Storage.coachSeen('freeze'), hash1: DL.debug.worldHash() }));
-    check(r.c === 'freeze' && r.slow < 0.6 && r.seen, 'player run: FROZEN coach mark + slow-mo, saved as seen ' + JSON.stringify(r));
-    await snap(page, 'coach-port');
-    await sleep(1500);
-    r = await page.evaluate(() => DL.Game.coachSlow);
-    check(r === 1, 'coach slow-mo over after ~1.1 s real (' + r + ')');
-    await start();
-    await sleep(350);
-    r = await page.evaluate(() => DL.UI.coachInfo());
-    check(r === null, 'seen coach mark does not come back (' + r + ')');
-  },
 
   async chromepos(page) {
     // UX 3: mute / pause sit top-right during the HUD on every screen shape (out of the thumb zone), clear of the
@@ -1891,7 +1865,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

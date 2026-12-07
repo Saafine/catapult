@@ -139,9 +139,6 @@
     },
     /** set one pref and emit `settings` {key, value, prefs} */
     setPref: function (k, v) { Storage.set(k, v); var p = Storage.prefs(); if (DL.events) DL.events.emit('settings', { key: k, value: v, prefs: p }); return p; },
-    /** coach marks already shown (settings.coach {id: 1}) */
-    coachSeen: function (id) { var c = Storage.get('coach', {}); return !!(c && c[id]); },
-    markCoach: function (id) { var c = Storage.get('coach', {}) || {}; c[id] = 1; Storage.set('coach', c); },
     getPlayerName: function () { return cleanName(Storage.getSettings().name || ''); },
     setPlayerName: function (n) { var s = Storage.getSettings(); s.name = cleanName(n); Storage.setSettings(s); return s.name; },
     getLastDog: function () { return Storage.getSettings().lastDog || null; },
