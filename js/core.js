@@ -125,6 +125,15 @@
       { km: 213, name: 'Golden' },
       { km: 297, name: 'Revelstoke' },
       { km: 679, name: 'Vancouver' }
+    ],
+    // ground biomes along the route: each runs up to `to` km. Scenery props + colour script and the per-biome
+    // content mix in objects.js (TUNE.biome) key off DL.U.biome(km)
+    BIOMES: [
+      { id: 'city', to: 20 },        // SE Calgary to the west edge of the city
+      { id: 'cop', to: 25 },         // Canada Olympic Park, 22 km
+      { id: 'ranch', to: 60 },       // Bearspaw / Cochrane ranchland
+      { id: 'forest', to: 84 },      // Ghost Lake foothills
+      { id: 'mountain', to: 1e9 }    // the Rockies from Exshaw
     ]
   };
 
@@ -164,6 +173,8 @@
     fmtAlt: function (u) { var m = U.altM(u); return m >= 100000 ? Math.round(m / 1000) + ' km' : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' km' : Math.round(m) + ' m'; },
     // stylised speedometer (CFG.SPEED_DISPLAY_K), not the distance scale: see ui.js SPEED_K
     fmtSpeed: function (uPerS) { return Math.round(Math.max(0, uPerS) * DL.CFG.SPEED_DISPLAY_K) + ' km/h'; },
+    /** ground biome id at km (DL.CFG.BIOMES) */
+    biome: function (km) { var B = DL.CFG.BIOMES; for (var i = 0; i < B.length - 1; i++) if (km < B[i].to) return B[i].id; return B[B.length - 1].id; },
     todayKey: function (d) {
       d = d || new Date();
       var m = d.getMonth() + 1, day = d.getDate();

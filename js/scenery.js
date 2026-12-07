@@ -1335,13 +1335,7 @@
 
   /* ================================================================ GROUND */
   var ROAD_Y0 = -70, ROAD_Y1 = -122;
-  function biome(km) {
-    if (km < 20) return 'city';     // SE Calgary to the west edge of the city
-    if (km < 25) return 'cop';      // Canada Olympic Park, 22 km
-    if (km < 60) return 'ranch';    // Bearspaw / Cochrane ranchland
-    if (km < 84) return 'forest';   // Ghost Lake foothills, mountains from Exshaw
-    return 'mountain';
-  }
+  function biome(km) { return U.biome(km); }   // city / cop / ranch / forest / mountain (CFG.BIOMES)
   var PROP_SLOT = 430, GROUND_REACH = 560;
   function propAt(j) {
     var x = j * PROP_SLOT + hash(j, 501) * PROP_SLOT * 0.6;
@@ -1368,12 +1362,14 @@
     }
     return p;
   }
+  // ground gameplay pieces the decorative props keep clear of
+  var CLEAR_TYPES = { hole: 1, crater: 1, trampoline: 1, hay: 1, pine: 1, avalanche: 1 };
   function nearHole(world, x, half) {
     var o = world && world.objects;
     if (!o) return false;
     for (var i = 0; i < o.length; i++) {
       var ob = o[i];
-      if ((ob.type === 'hole' || ob.type === 'crater' || ob.type === 'trampoline') && Math.abs(ob.x - x) < (ob.w || 300) / 2 + half) return true;
+      if (CLEAR_TYPES[ob.type] && Math.abs(ob.x - x) < (ob.w || 300) / 2 + half) return true;
     }
     return false;
   }

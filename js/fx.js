@@ -1882,6 +1882,15 @@
   });
   E.on('land', function (e) { FX.burst('snow', e.x, 0, { n: 16, speed: 380, vx: e.vx }); });
   E.on('stop', function (e) { FX.burst('puff', e.x, 20, { n: 8, speed: 160 }); });
+  // biome bounce pads (objects.js): hay bales, springy pine tops; the avalanche powder cloud
+  E.on('propBounce', function (e) {
+    if (!e) return;
+    var L = { hay: ['HAY BOUNCE!', '#ffd43b'], pine: ['PINE BOING!', '#8ce99a'] }[e.kind] || ['BOING!', '#ffd60a'];
+    FX.popup(L[0], e.x, e.y + 120, { color: L[1], size: 36 });
+    FX.burst('puff', e.x, e.y, { n: 8, speed: 300 });
+    FX.shake(0.2); FX.kick(0, -8);
+  });
+  E.on('avalanche', function (e) { if (e) FX.popup('AVALANCHE! fly over it', e.x, e.y + 140, { color: '#a5d8ff', size: 30 }); });
   E.on('trampoline', function (e) {
     FX.popup('BOING!', e.x, 220, { color: '#ffd60a', size: 46 });
     FX.burst('confetti', e.x, 90, { n: 40, speed: 760 });
@@ -1921,7 +1930,7 @@
         break;
       case 'reindeer':
         FX.hitstop(0.07);
-        FX.banner('REINDEER KICK!', { color: '#ffa94d', stroke: '#3d1d06', size: 62, dur: 1.3, style: 'slam' });
+        FX.banner(e.kind === 'moose' ? 'MOOSE KICK!' : 'REINDEER KICK!', { color: '#ffa94d', stroke: '#3d1d06', size: 62, dur: 1.3, style: 'slam' });
         FX.burst('stars', e.x, 140, { n: 12, speed: 520 });
         FX.burst('snow', e.x, 0, { n: 34, speed: 900 });
         FX.burst('ring', e.x, 120, { size: 300, color: 'rgba(255,169,77,0.95)', flat: 1, lw: 14 });
@@ -2140,7 +2149,7 @@
   });
   E.on('bearKick', function (e) {
     if (!e) return;
-    FX.banner('BEAR KICK!', { color: '#ffc078', stroke: '#3b1d06', size: 76, sub: 'next stop: SPACE!', style: 'slam', dur: 2.0, rays: true, rayColor: '#ffd8a8' });
+    FX.banner(e.kind === 'ram' ? 'RAM KICK!' : 'BEAR KICK!', { color: '#ffc078', stroke: '#3b1d06', size: 76, sub: 'next stop: SPACE!', style: 'slam', dur: 2.0, rays: true, rayColor: '#ffd8a8' });
     FX.flash('#fff4e6', 0.35); FX.hitstop(0.08); FX.kick(0, -18);
     FX.burst('puff', e.x, 40, { n: 16, speed: 520, color: '#f1f3f5' });
     FX.burst('stars', e.x, e.y, { n: 14, speed: 700 });

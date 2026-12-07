@@ -32,7 +32,7 @@
   var CHUNK = 2400, BAND = 2400, AHEAD = 9000, BEHIND = 5000, VREACH = 5200;
   var TAU = Math.PI * 2;
   O.CHUNK = CHUNK; O.BAND = BAND;
-  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite'];
+  O.TYPES = ['present', 'rocket', 'wings', 'reindeer', 'trampoline', 'chinook', 'sleigh', 'storm', 'wind', 'hole', 'crater', 'ufo', 'helicopter', 'spaceRocket', 'ghostDog', 'truck', 'bear', 'satellite', 'hay', 'pine', 'avalanche'];
   var nextId = 1;
 
   /* ------------------------------------------------------------ tuning */
@@ -48,9 +48,27 @@
     // easter egg: the ghost of an angel dog above the clouds (rolled once per run when the dog first climbs past
     // minY; `chance` of those runs). Touch = a heavenly push: spirit {t, ax, ay} + angel wings + full stamina.
     // rare Falkbuilt delivery truck on the highway, loaded with cladding panels + long horizontals sticking out the back
-    truck: { chance: 0.22, km: [3, 60], maxY: 1900, vx: 400 },
+    // (late: a second, independent roll for a delivery deep in the mountains, so the surprises are spread over the run)
+    truck: { chance: 0.22, km: [3, 60], maxY: 1900, vx: 400, late: { chance: 0.25, km: [90, 180] } },
     // rare Alberta grizzly (in a Stampede hat) on the snow: land on it and it kicks you toward space
     bear: { chance: 0.22, km: [8, 70], maxY: 1700, kickVy: 2200, kickVx: 350, launch: { t: 9, ax: 200, above: 2200 } },   // launch aims the climb at SPACE_Y + above
+    // the bear's job in the Rockies: a bighorn ram (same kick + launch as the bear), its own roll
+    ram: { chance: 0.3, km: [86, 200], maxY: 1700 },
+    // per-biome content mix (DL.U.biome): multipliers on the storm / arctic-wind rolls (ground cell + sky cells
+    // below space) and chances per ground cell of the biome's own set pieces (x perkScale for the perks): ranch hay
+    // bales to bounce on, forest moose (instead of reindeer) and springy pine tops, mountain avalanche chutes (hazard)
+    // and ridge updrafts (a cool Chinook-style lift pocket)
+    biome: {
+      city: { storm: 0.8, wind: 0.7 },
+      cop: { storm: 0.8, wind: 0.7 },
+      ranch: { storm: 0.85, wind: 1.6, hay: 0.4 },
+      forest: { storm: 1.0, wind: 0.9, moose: 1, pine: 0.34 },
+      mountain: { storm: 1.25, wind: 1.15, avalanche: 0.2, ridge: 0.22 }
+    },
+    hay: { vy: 1350, vx: 520, slideVy: 1050 },           // bounce off a hay bale stack (land on it or slide into it)
+    pine: { vy: 1300, vx: 450 },                          // bounce off a springy pine's snow-pillow top
+    moose: { vx: 480, vy: 1500 },                         // moose kick: higher, less forward than a reindeer
+    avalanche: { push: 900, coldRate: 2.2 },              // powder cloud: slows (u/s^2) and chills fast
     ghostDog: { chance: 0.15, minY: 4300, maxY: CFG.SPACE_Y - 600, r: 150, magnetR: 420, spirit: { t: 3.0, ax: 2600, ay: 2300 }, wings: 7 },
     sleigh: { t: 2.6, vx: 2700, vy: 280, releaseVx: 200, releaseVy: 750, gifts: 3, stamina: 25 },
     storm: { vxMul: 0.62, vy: -250, stun: 0.7, cd: 2 },
@@ -85,7 +103,7 @@
     // Falkbuilt heavy-lift helicopter hauling a bucket of dirt (rare: `chance` per run, appears between km[0]..km[1]
     // once the dog is below maxY; gives up past deadlineKm). Touching any part of it (body, skids or the bucket) = a
     // chopper ride (tow up and forward, released with a kick); the crew tips the bucket and the dirt lands on the snow.
-    heli: { scale: 1.2, chance: 0.22, km: [4, 18], deadlineKm: 40, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
+    heli: { scale: 1.2, chance: 0.22, km: [4, 36], deadlineKm: 58, maxY: 2300, minY: 780, topY: 2300, vx: 260, cable: 300, bucketR: 75,
             ride: { t: 2.6, vx: 2300, rise: 950, releaseVy: 650, releaseVx: 420 }, grabT: 0.45, dumpT: 1.5 },
     // hole warnings: holes in the landing path pulse once the dog is this low (and descending) or sliding
     holeWarn: { alt: 470, slideT: 1.3 }
@@ -140,6 +158,9 @@
     ghostDog: { r: 150, w: 360, h: 320, phase: 'drift', vx: 300, fade: 0 },
     truck: { w: 1000, h: 800, vx: 520, phase: 'drive' },
     bear: { r: 150, w: 300, h: 400, y: 0, phase: 'idle' },
+    hay: { w: 240, h: 116, y: 0, n: 2 },
+    pine: { w: 220, h: 560, y: 0, sway: 0 },
+    avalanche: { w: 900, h: 560, y: 0 },
     satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
@@ -259,7 +280,7 @@
     }
 
     // ---- ground set-pieces
-    var hole = null;
+    var hole = null, BI = biomeMix(km);
     if (x0 > 4000 && r.chance(0.44 + Math.min(0.22, km / 300))) {
       var hx = r.range(x0 + 200, x1 - 200), hw = r.range(190, 330);
       if (c.freeGround(hx, hw / 2)) {
@@ -281,11 +302,12 @@
     if (r.chance(0.24 * PK)) { var tx = r.range(x0, x1); if (c.freeGround(tx, 210)) O.spawn(w, 'trampoline', tx, 0); }
     if (r.chance(0.30 * PK)) {
       var rx = r.range(x0, x1);
+      // (in the foothill forest the ground kicker is a moose)
       if (c.freeGround(rx, 130)) {
-        O.spawn(w, 'reindeer', rx, 0);
+        O.spawn(w, 'reindeer', rx, 0, BI.moose ? { variant: 'moose' } : null);
         if (r.chance(0.35)) c.gifts('rise', rx + 120, 420, 0.1, 4);
       }
-      if (r.chance(0.25) && c.freeGround(rx + 330, 130)) O.spawn(w, 'reindeer', rx + 330, 0, { seed: 3 });
+      if (r.chance(0.25) && c.freeGround(rx + 330, 130)) O.spawn(w, 'reindeer', rx + 330, 0, BI.moose ? { seed: 3, variant: 'moose' } : { seed: 3 });
     }
     if (km > 4 && r.chance(0.16 * PK)) {
       // a pocket of warm Chinook air floating low in the sky; gifts ride up out of its top
@@ -301,12 +323,33 @@
     if (r.chance(0.08 * PK)) c.place('wings', 500, 2200, 120);
     if (r.chance(0.07 * PK)) c.place('sleigh', 1400, 2300, 260);
     if (km > 2 && r.chance(0.06 * PK)) c.place('reindeer', 700, 2000, 200, { variant: 'flying', vx: 260 });
-    if (km > 3 && r.chance(0.18)) c.place('storm', 1300, 2300, 330);
-    if (km > 6 && r.chance(0.10)) c.place('wind', 1000, 2200, 700);
+    if (km > 3 && r.chance(0.18 * BI.storm)) c.place('storm', 1300, 2300, 330);
+    if (km > 6 && r.chance(0.10 * BI.wind)) c.place('wind', 1000, 2200, 700);
     if (r.chance(0.07 * PK)) {
       // ring of gifts around a prize
       var ringX = r.range(x0 + 300, x1 - 300), ringY = r.range(700, 1900);
       if (c.freeAir(ringX, ringY, 260)) { c.gifts('ring', ringX, ringY, 0.25); var prize = r.chance(Math.min(0.85, 0.6 * RM())) ? 'rocket' : 'wings'; r.chance(0.5); O.spawn(w, prize, ringX, ringY); }
+    }
+    biomePieces(w, i, c, BI, PK);
+  }
+
+  // the biome's content mix (TUNE.biome[DL.U.biome(km)]), with defaults for any missing multiplier
+  function biomeMix(km) {
+    var B = (T.biome && T.biome[U.biome(km)]) || {};
+    return { storm: B.storm != null ? B.storm : 1, wind: B.wind != null ? B.wind : 1, moose: !!B.moose, hay: B.hay || 0, pine: B.pine || 0, avalanche: B.avalanche || 0, ridge: B.ridge || 0 };
+  }
+  // the biome's own set pieces, from their own random stream (the rest of the cell stays laid out as before)
+  function biomePieces(w, i, c, BI, PK) {
+    var r = cellRng(w, i, 61), x0 = i * CHUNK, x1 = x0 + CHUNK;
+    if (BI.hay && r.chance(BI.hay * PK)) {
+      var hx = r.range(x0 + 200, x1 - 200), n = r.chance(0.4) ? 3 : 2;
+      if (c.freeGround(hx, 150)) O.spawn(w, 'hay', hx, 0, { n: n, h: n === 3 ? 214 : 116 });
+    }
+    if (BI.pine && r.chance(BI.pine * PK)) { var px = r.range(x0 + 200, x1 - 200); if (c.freeGround(px, 120)) O.spawn(w, 'pine', px, 0); }
+    if (BI.avalanche && r.chance(BI.avalanche)) { var ax = r.range(x0 + 500, x1 - 500); if (c.freeGround(ax, 560)) O.spawn(w, 'avalanche', ax, 0); }
+    if (BI.ridge && r.chance(BI.ridge * PK)) {
+      var rg = c.place('chinook', 600, 1900, 380, { variant: 'ridge' });
+      if (rg && r.chance(0.5)) c.gifts('rise', rg.x + 330, rg.y + 330, 0.2, 4);
     }
   }
 
@@ -326,16 +369,16 @@
       if (r.chance(SA.chance)) c.place('satellite', lo, hi, 300, { vx: r.range(-260, 160), ang: r.range(0, TAU), spin: r.range(-0.5, 0.5), v: r.int(0, 1) });
       return;
     }
-    var low = b === 1;
+    var low = b === 1, BI = biomeMix(km);
     var arcs = r.chance((low ? 0.75 : 0.5) * GK) ? 1 : 0;
     for (var k = 0; k < arcs; k++) c.randomGifts(lo, hi, low ? 0.12 : 0.2);
     if (r.chance((low ? 0.18 : 0.10) * RM() * PK)) { r.chance(0.45); c.place('rocket', lo, hi, 120); }
     if (r.chance((low ? 0.07 : 0.05) * PK)) c.place('wings', lo, hi, 120);
     if (r.chance((low ? 0.12 : 0.06) * PK)) c.place('sleigh', lo, hi, 260);
     if (low && r.chance(0.05 * PK)) c.place('reindeer', lo, hi, 200, { variant: 'flying', vx: 260 });
-    if (km > 3 && r.chance(low ? 0.38 : 0.36)) c.place('storm', lo, hi, 330);
-    if (km > 3 && r.chance(0.12)) c.place('storm', lo, hi, 330);
-    if (km > 6 && r.chance(low ? 0.2 : 0.26)) c.place('wind', lo, hi, 700);
+    if (km > 3 && r.chance((low ? 0.38 : 0.36) * BI.storm)) c.place('storm', lo, hi, 330);
+    if (km > 3 && r.chance(0.12 * BI.storm)) c.place('storm', lo, hi, 330);
+    if (km > 6 && r.chance((low ? 0.2 : 0.26) * BI.wind)) c.place('wind', lo, hi, 700);
   }
 
   // debug / QA: generate one cell directly (b = 0 -> ground cell)
@@ -482,7 +525,7 @@
     var l = w.objects || [];
     for (var i = 0; i < l.length; i++) {
       var o = l[i];
-      if ((o.type === 'hole' || o.type === 'crater' || o.type === 'trampoline' || o.type === 'reindeer' || o.type === 'bear') && o.y < 200 && Math.abs(o.x - x) < half + (o.w || 200) / 2) return false;
+      if ((o.type === 'hole' || o.type === 'crater' || o.type === 'trampoline' || o.type === 'reindeer' || o.type === 'bear' || o.type === 'hay' || o.type === 'pine' || o.type === 'avalanche') && o.y < 200 && Math.abs(o.x - x) < half + (o.w || 200) / 2) return false;
     }
     return true;
   }
@@ -493,6 +536,8 @@
   }
   function truckDirector(w, p, flying) {
     var TR = T.truck, z = visitorZone(w, 'truckZ', 0, TR);
+    // the early delivery, then (own roll) a late one in the mountains
+    if ((z.done || !z.armed) && TR.late) { var zl = visitorZone(w, 'truckLateZ', 3, TR.late); if (!zl.done) { z = zl; TR = { km: TR.late.km, maxY: TR.maxY, vx: TR.vx }; } }
     if (!z.armed || z.done || !flying || p.x < z.x || p.y > TR.maxY || p.crashed) return;
     if (U.toKm(p.x) > TR.km[1] + 20) { z.done = true; return; }
     var view = viewRect(w, 0);
@@ -501,17 +546,22 @@
     E.emit('truck', { phase: 'spot', x: z.obj.x, y: 0, obj: z.obj });
   }
   function bearDirector(w, p, flying) {
-    var B = T.bear, z = visitorZone(w, 'bearZ', 1, B);
+    kickerDirector(w, p, flying, 'bearZ', 1, T.bear, null);
+    kickerDirector(w, p, flying, 'ramZ', 2, T.ram, 'ram');   // the bear's job in the Rockies: a bighorn ram
+  }
+  function kickerDirector(w, p, flying, key, salt, B, variant) {
+    if (!B) return;
+    var z = visitorZone(w, key, salt, B);
     if (!z.armed || z.done || !flying || p.x < z.x || p.y > B.maxY || p.crashed || p.tow || p.meteor) return;
     if (U.toKm(p.x) > B.km[1] + 20) { z.done = true; return; }
     var view = viewRect(w, 0), x = Math.max(view ? view.r + 380 : p.x + 2300, p.x + 1500);
     for (var k = 0; k < 8 && !groundClear(w, x, 260); k++) x += 450;
     if (!groundClear(w, x, 260)) return; // try again next frame
     z.done = true;
-    z.obj = O.spawn(w, 'bear', x, 0);
+    z.obj = O.spawn(w, 'bear', x, 0, variant ? { variant: variant } : null);
   }
   O.spawnTruck = function (w) { w = w || DL.Game.world; var p = w.player, view = viewRect(w, 0); return O.spawn(w, 'truck', Math.max(view ? view.r + 700 : p.x + 2600, p.x + 1800), -110, { vx: T.truck.vx }); };
-  O.spawnBear = function (w, x) { w = w || DL.Game.world; return O.spawn(w, 'bear', x != null ? x : w.player.x + 1200, 0); };
+  O.spawnBear = function (w, x, variant) { w = w || DL.Game.world; return O.spawn(w, 'bear', x != null ? x : w.player.x + 1200, 0, variant ? { variant: variant } : null); };
   O.spawnGhostDog = function (w) { w = w || DL.Game.world; (w.ghost || (w.ghost = {})).done = true; return spawnGhostAhead(w, w.player); };
   function spaceRocketDirector(w, p, flying) {
     var R = T.spaceRocket, sz = w.srocket || (w.srocket = { roll: null, done: false, obj: null });
@@ -788,7 +838,7 @@
       }
     }
 
-    var inWind = false, inUpdraft = false;
+    var inWind = false, inUpdraft = false, inAval = false;
     var list = w.objects;
     for (var i = list.length - 1; i >= 0; i--) {
       var o = list[i];
@@ -874,12 +924,13 @@
             o.phase = near ? 'ready' : 'idle';
           }
           if (!o.used && flying && !p.meteor && !p.tow && p.x > o.x - 210 && p.x < o.x + 90 && p.y < 300) {
+            var RK = o.variant === 'moose' ? T.moose : T.reindeer;   // a foothill moose kicks higher, less forward
             o.used = true; o.phase = 'kick'; o.t = 0;
-            p.vx += T.reindeer.vx; p.vy = Math.max(p.vy, 0) + T.reindeer.vy;
+            p.vx += RK.vx; p.vy = Math.max(p.vy, 0) + RK.vy;
             p.onGround = false;
             if (p.frozen > 0) p.frozen = Math.max(0.01, p.frozen - 1.5);
             E.emit('kick', { x: p.x, y: p.y });
-            pickup(w, o, { kind: 'ground' });
+            pickup(w, o, { kind: o.variant === 'moose' ? 'moose' : 'ground' });
           }
           break;
         case 'trampoline':
@@ -1036,7 +1087,48 @@
             if (p.frozen > 0) DL.Game.thaw(false);
             for (var bk = 0; bk < 18; bk++) part('dust', o.x + rnd(-120, 120), rnd(5, 40), rnd(-200, 200), rnd(80, 300), rnd(0.7, 1.2), rnd(30, 60), '240,244,250', { drag: 1.4 });
             if (DL.FX) DL.FX.shake(0.5);
-            E.emit('bearKick', { x: p.x, y: p.y, obj: o });
+            E.emit('bearKick', { x: p.x, y: p.y, obj: o, kind: o.variant === 'ram' ? 'ram' : 'bear' });
+          }
+          break;
+        }
+        case 'hay': {
+          // land on the bales (or slide into them): a soft BOING up and on
+          if (o.phase === 'boing' && o.t > 0.6) o.phase = 'done';
+          if (!o.used && flying && !p.meteor && !p.tow && Math.abs(p.x - o.x) < o.w / 2 + 20 && p.y < o.h + 10 && (p.vy < 0 || p.onGround)) {
+            var HY = T.hay, himp = Math.max(0, -p.vy);
+            o.used = true; o.phase = 'boing'; o.t = 0;
+            p.vy = (p.onGround ? HY.slideVy : Math.max(HY.vy, himp * 0.7)) * dog.bounce;
+            p.vx = Math.max(p.vx, HY.vx); p.onGround = false; p.squash = 0.8;
+            w.stats.bounces++;
+            for (var hs = 0; hs < 14; hs++) part('straw', o.x + rnd(-110, 110), o.h * rnd(0.4, 1), rnd(-260, 260), rnd(150, 520), rnd(0.6, 1.1), rnd(10, 18), Math.random() < 0.5 ? '#e8c56a' : '#c99a3e', { g: 700, drag: 1.2 });
+            E.emit('propBounce', { kind: 'hay', x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
+        case 'pine': {
+          // a springy spruce: coming down onto its snow-pillow top bounces you up (the trunk below is just scenery)
+          o.sway *= Math.exp(-2.5 * dt);
+          if (!o.used && flying && !p.meteor && !p.tow && p.vy < 0 && Math.abs(p.x - o.x) < 100 && p.y < o.h + 30 && p.y > o.h - 170) {
+            var PN = T.pine;
+            o.used = true; o.t = 0; o.sway = 1;
+            p.vy = Math.max(PN.vy, -p.vy * 0.55) * dog.bounce; p.vx = Math.max(p.vx, PN.vx); p.squash = 0.6;
+            w.stats.bounces++;
+            for (var ps = 0; ps < 16; ps++) part('snow', o.x + rnd(-80, 80), o.h + rnd(-60, 20), rnd(-300, 300), rnd(-80, 360), rnd(0.6, 1.2), rnd(8, 16), '#ffffff', { g: 600, drag: 1.4 });
+            E.emit('propBounce', { kind: 'pine', x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
+        case 'avalanche': {
+          // rolling powder cloud across the road: slows you down and chills you fast (fly over it)
+          if (flying && !p.meteor && !p.tow && Math.abs(p.x - o.x) < o.w / 2 && p.y < o.h) {
+            inAval = true;
+            p.vx -= T.avalanche.push * dt;
+            if (p.frozen <= 0) {
+              p.cold = Math.min(1, p.cold + dt * T.avalanche.coldRate / dog.freezeRes);
+              if (p.cold >= 1) DL.Game.freeze(T.wind.freeze);
+            }
+            if (!o.hit) { o.hit = true; E.emit('avalanche', { x: p.x, y: p.y, obj: o }); }
+            if (Math.random() < dt * 30) part('snow', p.x + rnd(-80, 80), p.y + rnd(-40, 60), rnd(-200, 100), rnd(-60, 200), rnd(0.4, 0.8), rnd(8, 14), '#ffffff', { g: 300, drag: 1.5 });
           }
           break;
         }
@@ -1162,7 +1254,7 @@
     if (inUpdraft !== !!w.inUpdraft) { w.inUpdraft = inUpdraft; E.emit('updraft', { phase: inUpdraft ? 'enter' : 'exit', x: p.x, y: p.y }); }
     if (inWind !== !!w.inWind) { w.inWind = inWind; E.emit('wind', { phase: inWind ? 'enter' : 'exit', x: p.x, y: p.y }); }
     p.updraft = inUpdraft ? 1 : 0;
-    if (!inWind && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
+    if (!inWind && !inAval && p.frozen <= 0) p.cold = Math.max(0, p.cold - dt * 0.45);
 
     updateParts(dt, w);
   };
@@ -1270,7 +1362,10 @@
       case 'ghostDog': return [x - 230, x + 230, y - 200, y + 230];
       case 'satellite': return [x - 270, x + 270, y - 270, y + 270];
       case 'truck': return [x - 620, x + 340, -130, 300];
-      case 'bear': return [x - 180, x + 180, -10, 400];
+      case 'bear': return o.variant === 'ram' ? [x - 180, x + 200, -10, 420] : [x - 180, x + 180, -10, 400];
+      case 'hay': return [x - 150, x + 150, -20, 270];
+      case 'pine': return [x - 150, x + 150, -20, 620];
+      case 'avalanche': return [x - o.w / 2 - 880, x + o.w / 2 + 120, -20, 1520];
       case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
       case 'sleigh': return [x - 150, x + 620, y - 100, y + 190];
       case 'storm': k = o.r / 250; return [x - 340 * k, x + 340 * k, y - 320 * k, y + 230 * k];
@@ -1292,7 +1387,7 @@
     for (var i = 0; i < list.length; i++) {
       var o = list[i], fn = D[o.type];
       if (!fn) continue;
-      if (o.type === 'spaceRocket') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
+      if (o.type === 'spaceRocket' || o.type === 'avalanche') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
       else if (!visible(v, o, o.type === 'ufo' || o.type === 'sleigh' ? 1200 : 700)) continue;
       if (O._trace) O._trace(o, layer); // debug/QA hook: which objects were drawn this frame (pop-in checks)
       ctx.save();
@@ -2403,18 +2498,38 @@
       var fl = Math.sin(v.t * 14) * 6;
       ctx.fillStyle = '#e03131'; ctx.beginPath(); ctx.moveTo(-612, -150); ctx.lineTo(-650, -148 + fl); ctx.lineTo(-646, -118 + fl * 0.6); ctx.lineTo(-612, -122); ctx.closePath(); ctx.fill();
     },
+    hay: function (ctx, v, o) {
+      at(ctx, v, o.x, 0);
+      var b = o.phase === 'boing' ? Math.sin(o.t * 26) * Math.max(0, 1 - o.t * 1.8) : 0;
+      ctx.scale(1 + b * 0.08, 1 - b * 0.16);
+      blit(ctx, haySprite(o.n === 3 ? 3 : 2));
+      if (o.used && o.phase !== 'boing') { ctx.globalAlpha = 0.35; ctx.fillStyle = '#e8c56a'; ctx.fillRect(-110, -8, 220, 8); }
+    },
+    pine: function (ctx, v, o) {
+      at(ctx, v, o.x, 0);
+      ctx.rotate(Math.sin(o.t * 9) * o.sway * 0.07);
+      var sq = o.used ? Math.max(0, 1 - o.t * 2.5) : 0;
+      ctx.scale(1 + sq * 0.05, 1 - sq * 0.06);
+      blit(ctx, pineSprite());
+    },
+    avalanche: function (ctx, v, o) {
+      at(ctx, v, o.x, 0);
+      drawAvalanche(ctx, v.t + (o.seed || 0) * 0.01, o);
+    },
     bear: function (ctx, v, o) {
       at(ctx, v, o.x, 0);
       var kick = o.phase === 'kick' ? Math.min(1, o.t / 0.18) * Math.max(0, 1 - Math.max(0, o.t - 0.5) / 0.7) : 0;
-      drawBear(ctx, v.t + (o.seed || 0), { kick: kick, ready: o.phase === 'ready' });
+      var ram = o.variant === 'ram';
+      if (ram) drawRam(ctx, v.t + (o.seed || 0), { kick: kick, ready: o.phase === 'ready' });
+      else drawBear(ctx, v.t + (o.seed || 0), { kick: kick, ready: o.phase === 'ready' });
       if (o.phase === 'ready') {
         // "land here" marker bobbing above the bear
-        var by = -470 + Math.sin(v.t * 6) * 14;
+        var by = (ram ? -330 : -470) + Math.sin(v.t * 6) * 14, lbl = ram ? 'LAND ON THE RAM!' : 'LAND ON THE BEAR!';
         ctx.fillStyle = 'rgba(255,212,59,' + (0.75 + 0.25 * Math.sin(v.t * 10)) + ')'; ctx.strokeStyle = '#5c3b14'; ctx.lineWidth = 5;
         ctx.beginPath(); ctx.moveTo(-34, by - 40); ctx.lineTo(34, by - 40); ctx.lineTo(34, by); ctx.lineTo(58, by); ctx.lineTo(0, by + 50); ctx.lineTo(-58, by); ctx.lineTo(-34, by); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(60,30,5,0.85)'; ctx.strokeText('LAND ON THE BEAR!', 0, by - 70);
-        ctx.fillStyle = '#ffe8a3'; ctx.fillText('LAND ON THE BEAR!', 0, by - 70);
+        ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(60,30,5,0.85)'; ctx.strokeText(lbl, 0, by - 70);
+        ctx.fillStyle = '#ffe8a3'; ctx.fillText(lbl, 0, by - 70);
       }
     },
     spaceRocket: function (ctx, v, o) {
@@ -2470,7 +2585,8 @@
       if (o.variant === 'flying') return;
       at(ctx, v, o.x, 0);
       var kick = o.phase === 'kick' ? Math.sin(Math.min(1, o.t / 0.3) * Math.PI) : 0;
-      drawReindeer(ctx, v.t + o.seed, { kick: kick, ready: o.phase === 'ready', red: o.seed % 4 === 3, scarf: '#d62828' });
+      if (o.variant === 'moose') drawMoose(ctx, v.t + o.seed, { kick: kick, ready: o.phase === 'ready' });
+      else drawReindeer(ctx, v.t + o.seed, { kick: kick, ready: o.phase === 'ready', red: o.seed % 4 === 3, scarf: '#d62828' });
       // "kick zone" chevrons on the snow behind the reindeer while it is ready
       if (o.phase === 'ready') {
         ctx.fillStyle = 'rgba(255,146,43,' + (0.5 + 0.4 * Math.sin(v.t * 10)) + ')';
@@ -2519,16 +2635,18 @@
     chinook: function (ctx, v, o) {
       // Chinook updraft: a compact pocket of warm rising air about the size of a storm cloud (not a full-height
       // column): soft orange glow, rising chevrons + swirling maple leaves inside, a small warm-lit arch cloud on top.
-      var P = lerpPos(o, v), hw = o.w / 2, hh = o.h / 2, t = v.t;
+      // (variant 'ridge': the mountains' ridge updraft, same lift: cool blue-white with snow plumes, lenticular cap)
+      var P = lerpPos(o, v), hw = o.w / 2, hh = o.h / 2, t = v.t, ridge = o.variant === 'ridge';
       at(ctx, v, P[0], P[1] + Math.sin(t * 0.9 + o.seed) * 8);
       // warm glow body
       var g = ctx.createRadialGradient(0, 20, 30, 0, 0, hw * 1.05);
-      g.addColorStop(0, 'rgba(255,170,80,0.42)'); g.addColorStop(0.6, 'rgba(255,150,60,0.24)'); g.addColorStop(1, 'rgba(255,140,50,0)');
+      if (ridge) { g.addColorStop(0, 'rgba(120,180,255,0.4)'); g.addColorStop(0.6, 'rgba(100,160,240,0.22)'); g.addColorStop(1, 'rgba(90,150,235,0)'); }
+      else { g.addColorStop(0, 'rgba(255,170,80,0.42)'); g.addColorStop(0.6, 'rgba(255,150,60,0.24)'); g.addColorStop(1, 'rgba(255,140,50,0)'); }
       ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, 0, hw * 1.05, hh * 1.05, 0, 0, TAU); ctx.fill();
       // inside the pocket: rising chevrons and heat shimmer (clipped to the ellipse)
       ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, hw * 0.92, hh * 0.92, 0, 0, TAU); ctx.clip();
       var sp = 150, off = (t * 330) % sp;
-      ctx.fillStyle = 'rgba(255,240,210,0.7)'; ctx.strokeStyle = 'rgba(214,100,20,0.5)'; ctx.lineWidth = 3;
+      ctx.fillStyle = ridge ? 'rgba(240,248,255,0.75)' : 'rgba(255,240,210,0.7)'; ctx.strokeStyle = ridge ? 'rgba(40,90,160,0.55)' : 'rgba(214,100,20,0.5)'; ctx.lineWidth = 3;
       ctx.beginPath();
       for (var col = -1; col <= 1; col++) {
         var cxw = col * hw * 0.42, stg = col === 0 ? sp / 2 : 0;
@@ -2546,7 +2664,23 @@
         ctx.stroke();
       }
       ctx.restore();
-      // a small whirl of maple leaves spiralling up through the pocket
+      // a small whirl of maple leaves spiralling up through the pocket (snow plumes in a ridge updraft)
+      if (ridge) {
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(60,100,160,0.6)'; ctx.lineWidth = 2;
+        for (var sn = 0; sn < 10; sn++) {
+          var sph = (t * 0.6 + sn / 10) % 1, sa = sph * TAU * 1.3 + sn * 0.9;
+          ctx.globalAlpha = Math.min(1, Math.sin(sph * Math.PI) * 1.6);
+          ctx.beginPath(); ctx.arc(Math.cos(sa) * hw * 0.55, hh * 0.8 - sph * hh * 1.7, 7 + (sn % 3) * 3, 0, TAU); ctx.fill(); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        // lenticular cloud cap (the mountain-wave cloud)
+        ctx.fillStyle = '#f8fbff'; ctx.strokeStyle = 'rgba(70,110,170,0.75)'; ctx.lineWidth = 3;
+        for (var lc = 0; lc < 2; lc++) { ctx.beginPath(); ctx.ellipse(lc * 30 - 15, -hh + 6 - lc * 26, hw * (0.95 - lc * 0.3), 24 - lc * 4, 0, 0, TAU); ctx.fill(); ctx.stroke(); }
+        ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(15,40,80,0.8)'; ctx.strokeText('RIDGE LIFT ↑', 0, hh + 26);
+        ctx.fillStyle = '#d0ebff'; ctx.fillText('RIDGE LIFT ↑', 0, hh + 26);
+        return;
+      }
       for (var ln = 0; ln < 6; ln++) {
         var ph = (t * 0.55 + ln / 6) % 1, ang = ph * TAU * 1.5 + ln * 1.1;
         ctx.save();
@@ -3042,6 +3176,195 @@
     c.restore();
   }
 
+  /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain avalanche + ram */
+  var INK = '#26324a';
+  // a stack of round hay bales seen end-on (n = 2 side by side, 3 = a little pyramid), anchored at the ground
+  function haySprite(n) {
+    return sprite('hay' + n, 300, 280, 150, 262, function (c) {
+      var R = 58, pos = n === 3 ? [[-62, -R], [62, -R], [0, -R - 98]] : [[-62, -R], [62, -R]];
+      c.lineJoin = 'round';
+      c.fillStyle = 'rgba(40,60,90,0.18)'; c.beginPath(); c.ellipse(0, 0, 140, 12, 0, 0, TAU); c.fill();
+      pos.forEach(function (p) {
+        var g = c.createRadialGradient(p[0] - 16, p[1] - 18, 6, p[0], p[1], R);
+        g.addColorStop(0, '#f7df94'); g.addColorStop(1, '#c39a44');
+        c.fillStyle = g; c.strokeStyle = '#5c3d14'; c.lineWidth = 4.5;
+        c.beginPath(); c.arc(p[0], p[1], R, 0, TAU); c.fill(); c.stroke();
+        // rolled-up spiral of straw
+        c.strokeStyle = 'rgba(110,72,24,0.55)'; c.lineWidth = 2.5; c.beginPath();
+        for (var a = 0.3; a < 4.5 * TAU; a += 0.18) { var rq = R * 0.92 * a / (4.5 * TAU), X = p[0] + Math.cos(a) * rq, Y = p[1] + Math.sin(a) * rq; if (a < 0.4) c.moveTo(X, Y); else c.lineTo(X, Y); }
+        c.stroke();
+        // stray straws
+        c.strokeStyle = '#e8c56a'; c.lineWidth = 2;
+        for (var s = 0; s < 6; s++) { var sa = s * 1.05 + 0.4; c.beginPath(); c.moveTo(p[0] + Math.cos(sa) * R, p[1] + Math.sin(sa) * R); c.lineTo(p[0] + Math.cos(sa + 0.1) * (R + 10), p[1] + Math.sin(sa + 0.1) * (R + 10)); c.stroke(); }
+        // snow cap
+        c.fillStyle = '#ffffff'; c.strokeStyle = 'rgba(110,140,185,0.7)'; c.lineWidth = 2.5;
+        c.beginPath(); c.moveTo(p[0] - R * 0.9, p[1] - R * 0.42);
+        c.quadraticCurveTo(p[0] - R * 0.5, p[1] - R * 1.32, p[0] + R * 0.1, p[1] - R * 1.16);
+        c.quadraticCurveTo(p[0] + R * 0.8, p[1] - R * 1.1, p[0] + R * 0.92, p[1] - R * 0.4);
+        c.quadraticCurveTo(p[0] + R * 0.5, p[1] - R * 0.7, p[0] + R * 0.2, p[1] - R * 0.62);
+        c.quadraticCurveTo(p[0] - R * 0.3, p[1] - R * 0.86, p[0] - R * 0.9, p[1] - R * 0.42); c.fill(); c.stroke();
+      });
+    });
+  }
+  // springy pine: a tall Rockies spruce with a fat pillow of snow on top (bounce on the top), anchored at the trunk
+  function pineSprite() {
+    return sprite('bouncePine', 300, 620, 150, 600, function (c) {
+      c.lineJoin = 'round';
+      c.fillStyle = 'rgba(40,60,90,0.18)'; c.beginPath(); c.ellipse(0, 0, 110, 12, 0, 0, TAU); c.fill();
+      c.fillStyle = '#5a3a22'; c.strokeStyle = INK; c.lineWidth = 4; c.fillRect(-14, -90, 28, 92); c.strokeRect(-14, -90, 28, 92);
+      var tiers = 6;
+      for (var i = 0; i < tiers; i++) {
+        var k = i / tiers, by = -70 - k * 400, ty = by - 130 + k * 30, tw = 130 * (1 - k * 0.68);
+        c.fillStyle = i % 2 ? '#2b7a55' : '#226a49'; c.strokeStyle = '#123c2b'; c.lineWidth = 4;
+        c.beginPath(); c.moveTo(0, ty); c.quadraticCurveTo(-tw * 0.4, ty + (by - ty) * 0.6, -tw, by);
+        for (var j = 1; j <= 4; j++) { var px = -tw + 2 * tw * j / 4; c.quadraticCurveTo(px - tw / 4, by + 16, px, by); }
+        c.quadraticCurveTo(tw * 0.4, ty + (by - ty) * 0.6, 0, ty); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = 'rgba(255,255,255,0.92)';
+        c.beginPath(); c.moveTo(-tw * 0.62, by - (by - ty) * 0.34); c.quadraticCurveTo(-tw * 0.2, by - (by - ty) * 0.62, tw * 0.5, by - (by - ty) * 0.36);
+        c.quadraticCurveTo(0, by - (by - ty) * 0.48, -tw * 0.62, by - (by - ty) * 0.34); c.fill();
+      }
+      // the bouncy snow pillow on the top
+      var top = -540;
+      c.fillStyle = '#ffffff'; c.strokeStyle = 'rgba(90,125,175,0.9)'; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(-70, top + 34); c.bezierCurveTo(-84, top - 16, -40, top - 46, -4, top - 40); c.bezierCurveTo(40, top - 56, 86, top - 18, 70, top + 32);
+      c.quadraticCurveTo(0, top + 52, -70, top + 34); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = 'rgba(190,215,245,0.8)'; c.beginPath(); c.ellipse(10, top + 26, 50, 10, 0, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.95)'; c.beginPath(); c.ellipse(-22, top - 22, 16, 7, -0.4, 0, TAU); c.fill();
+    });
+  }
+  // Alberta moose in a red-and-white toque (forest ground kicker, the reindeer's job in the foothills), anchored at
+  // the hooves, facing +x; kick 0..1 swings the hind leg back
+  function drawMoose(c, t, o) {
+    var kick = o.kick || 0, rdy = o.ready && !kick ? Math.sin(t * 7) * 3 : 0;
+    var fur = '#5b3f2a', dark = '#3a2819', leg = '#3f2c1e', ink = '#1f140c';
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.fillStyle = 'rgba(40,60,90,0.2)'; c.beginPath(); c.ellipse(0, 0, 150, 13, 0, 0, TAU); c.fill();
+    c.save(); c.translate(0, rdy); c.scale(0.9, 0.9);
+    function limb(x, y, ang, len, w) {
+      c.save(); c.translate(x, y); c.rotate(ang);
+      c.fillStyle = leg; c.strokeStyle = ink; c.lineWidth = 3.5; rr(c, -w / 2, 0, w, len, w / 2); c.fill(); c.stroke();
+      c.fillStyle = '#18100a'; c.beginPath(); c.ellipse(0, len, w * 0.7, 8, 0, 0, TAU); c.fill();
+      c.restore();
+    }
+    limb(-62, -156, 0.04, 148, 24); limb(56, -156, -0.03, 148, 24);
+    limb(-88, -162, 0.12 + kick * 1.5, 154, 26); limb(80, -162, -0.08, 154, 26);
+    c.translate(0, 34);   // body + head sit on the (shortened) legs
+    // body with the shoulder hump
+    var bg = c.createLinearGradient(0, -330, 0, -170);
+    bg.addColorStop(0, '#6e4e35'); bg.addColorStop(1, dark);
+    c.fillStyle = bg; c.strokeStyle = ink; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-122, -232); c.bezierCurveTo(-130, -300, -70, -312, -10, -312);
+    c.bezierCurveTo(40, -350, 112, -344, 118, -280); c.bezierCurveTo(124, -214, 96, -182, 40, -180);
+    c.lineTo(-90, -180); c.bezierCurveTo(-118, -184, -124, -206, -122, -232); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.ellipse(20, -326, 70, 12, -0.18, Math.PI, TAU); c.fill();
+    // neck, long head, bell (dewlap)
+    c.save(); c.translate(116, -300); c.rotate(o.ready && !kick ? Math.sin(t * 7) * 0.06 : 0);
+    c.fillStyle = fur; c.strokeStyle = ink; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-14, -10); c.bezierCurveTo(30, -34, 92, -18, 108, 26); c.bezierCurveTo(114, 46, 92, 54, 78, 46);
+    c.bezierCurveTo(56, 36, 30, 40, 8, 54); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#2a1c12'; c.beginPath(); c.ellipse(100, 30, 14, 12, 0, 0, TAU); c.fill();
+    c.fillStyle = dark; c.beginPath(); c.moveTo(30, 44); c.quadraticCurveTo(26, 92, 42, 96); c.quadraticCurveTo(50, 70, 48, 42); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(52, 0, 8, 0, TAU); c.fill();
+    c.fillStyle = ink; c.beginPath(); c.arc(54 + (kick ? -2 : 1), 1, 4.2, 0, TAU); c.fill();
+    if (kick) { c.strokeStyle = ink; c.lineWidth = 3; c.beginPath(); c.moveTo(44, -10); c.lineTo(62, -6); c.stroke(); }
+    // palmate antlers
+    c.fillStyle = '#e3cf9f'; c.strokeStyle = '#7a6236'; c.lineWidth = 3;
+    for (var s = -1; s <= 1; s += 2) {
+      c.save(); c.translate(18 + s * 6, -18); c.scale(s < 0 ? 1 : 0.8, 1);
+      c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(-40 * s, -10, -70 * s, -36);
+      for (var k2 = 0; k2 < 5; k2++) { var tx = -70 * s + k2 * 22 * s, ty2 = -64 - (k2 % 2) * 10; c.lineTo(tx, ty2); c.lineTo(tx + 9 * s, -44); }
+      c.quadraticCurveTo(30 * s, -30, 10 * s, 4); c.closePath(); c.fill(); c.stroke();
+      c.restore();
+    }
+    // red-and-white toque with a pom-pom
+    c.fillStyle = '#e03131'; c.strokeStyle = ink; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(8, -12); c.quadraticCurveTo(28, -58, 58, -14); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#ffffff'; rr(c, 4, -20, 58, 12, 6); c.fill(); c.stroke();
+    c.beginPath(); c.arc(32, -54, 9, 0, TAU); c.fill(); c.stroke();
+    c.restore();
+    c.restore();
+  }
+  // bighorn ram (mountain kicker, the bear's job in the Rockies): stocky, white rump, huge curled horns, anchored at
+  // the hooves, facing +x; kick 0..1 bucks the hind legs
+  function drawRam(c, t, o) {
+    var kick = o.kick || 0, rdy = o.ready && !kick ? Math.sin(t * 8) * 3 : 0;
+    var fur = '#a77d52', dark = '#6e5036', ink = '#2a1e12';
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.fillStyle = 'rgba(40,60,90,0.2)'; c.beginPath(); c.ellipse(0, 0, 130, 13, 0, 0, TAU); c.fill();
+    c.save(); c.translate(0, rdy); c.scale(1.35, 1.35);
+    function limb(x, y, ang, len, w) {
+      c.save(); c.translate(x, y); c.rotate(ang);
+      c.fillStyle = dark; c.strokeStyle = ink; c.lineWidth = 3; rr(c, -w / 2, 0, w, len, w / 2); c.fill(); c.stroke();
+      c.fillStyle = '#231910'; c.beginPath(); c.ellipse(0, len, w * 0.75, 6, 0, 0, TAU); c.fill();
+      c.restore();
+    }
+    limb(-44, -76, 0.05 + kick * 1.6, 72, 15); limb(-26, -76, 0.02 + kick * 1.1, 72, 15); limb(34, -76, -0.04, 72, 16); limb(52, -76, -0.02, 72, 16);
+    c.translate(0, 20);
+    c.fillStyle = '#f3ede2'; c.strokeStyle = ink; c.lineWidth = 3.5; c.beginPath(); c.ellipse(-62, -122, 14, 22, 0.2, 0, TAU); c.fill(); c.stroke();
+    var bg = c.createLinearGradient(0, -150, 0, -86); bg.addColorStop(0, '#b88c5e'); bg.addColorStop(1, dark);
+    c.fillStyle = bg; c.strokeStyle = ink; c.lineWidth = 3.5;
+    c.beginPath(); c.moveTo(-70, -110); c.bezierCurveTo(-74, -150, -30, -162, 10, -158); c.bezierCurveTo(50, -160, 76, -140, 72, -112);
+    c.bezierCurveTo(70, -88, 40, -84, 0, -84); c.bezierCurveTo(-40, -84, -68, -88, -70, -110); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#f3ede2'; c.beginPath(); c.ellipse(-56, -114, 9, 18, 0.15, -1.2, 1.9); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.92)'; c.beginPath(); c.ellipse(-4, -156, 50, 9, 0, Math.PI, TAU); c.fill();
+    // neck + head
+    c.fillStyle = fur; c.strokeStyle = ink;
+    c.beginPath(); c.moveTo(38, -140); c.quadraticCurveTo(64, -178, 90, -176); c.lineTo(100, -146); c.quadraticCurveTo(72, -126, 56, -100); c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.ellipse(98, -164, 26, 17, 0.35, 0, TAU); c.fill(); c.stroke();
+    c.fillStyle = '#f3ede2'; c.beginPath(); c.ellipse(116, -154, 10, 8, 0.3, 0, TAU); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(98, -170, 5, 0, TAU); c.fill();
+    c.fillStyle = ink; c.beginPath(); c.arc(99, -170, 3, 0, TAU); c.fill();
+    // big curled horn
+    c.strokeStyle = '#8a7346'; c.lineWidth = 17; c.beginPath(); c.arc(80, -172, 21, -2.7, 1.9); c.stroke();
+    c.strokeStyle = '#d9c393'; c.lineWidth = 11; c.beginPath(); c.arc(80, -172, 21, -2.7, 1.9); c.stroke();
+    c.strokeStyle = 'rgba(120,96,52,0.8)'; c.lineWidth = 2;
+    for (var k = 0; k < 7; k++) { var a = -2.5 + k * 0.62; c.beginPath(); c.moveTo(80 + Math.cos(a) * 15, -172 + Math.sin(a) * 15); c.lineTo(80 + Math.cos(a) * 27, -172 + Math.sin(a) * 27); c.stroke(); }
+    // little red scarf
+    c.fillStyle = '#e03131'; c.strokeStyle = ink; c.lineWidth = 2.5;
+    c.beginPath(); c.moveTo(48, -148); c.quadraticCurveTo(66, -132, 84, -142); c.lineTo(80, -128); c.quadraticCurveTo(64, -120, 50, -134); c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.moveTo(56, -132); c.lineTo(48, -104); c.lineTo(60, -108); c.closePath(); c.fill(); c.stroke();
+    c.restore();
+  }
+  // avalanche chute: a cleared gully streaking down the slope behind the road and a rolling, churning powder cloud
+  // across the road (the gameplay zone: o.w wide, o.h tall from the snow), plus a yellow AVALANCHE AREA sign
+  function drawAvalanche(c, t, o) {
+    var hw = o.w / 2, H = o.h;
+    c.lineJoin = 'round';
+    // the chute: a pale snow gully coming down from the mountainside
+    c.fillStyle = 'rgba(214,228,246,0.85)'; c.strokeStyle = 'rgba(120,150,190,0.5)'; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-hw - 520, -1500); c.lineTo(-hw - 220, -1500); c.quadraticCurveTo(-hw * 0.2, -560, hw * 0.7, -40); c.lineTo(-hw * 0.9, -40); c.quadraticCurveTo(-hw - 300, -700, -hw - 520, -1500); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = 'rgba(150,175,210,0.55)'; c.lineWidth = 3;
+    for (var s = 0; s < 4; s++) { var o0 = s * 70 - 100, ph = (t * 1.6 + s * 0.3) % 1; c.beginPath(); c.moveTo(-hw - 360 + o0, -1400 + ph * 200); c.quadraticCurveTo(-hw * 0.4 + o0 * 0.6, -560 + ph * 80, o0 * 0.5, -120); c.stroke(); }
+    // churning powder cloud: big flat-shaded puffs rolling forward, ink-blue outline
+    var n = 13;
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = 0; i < n; i++) {
+        var u = i / (n - 1), roll = t * 1.7 + i * 0.9, R = (110 + 60 * Math.sin(i * 2.3)) * (0.75 + 0.25 * Math.sin(roll));
+        var x = -hw + u * o.w * 0.95 + Math.sin(roll) * 26, y = -R * 0.8 - Math.sin(u * Math.PI) * (H - 260) - Math.cos(roll * 0.7) * 18;
+        if (pass === 0) { c.fillStyle = 'rgba(90,120,170,0.55)'; c.beginPath(); c.arc(x, y, R + 6, 0, TAU); c.fill(); }
+        else {
+          c.fillStyle = i % 3 ? '#f4f8ff' : '#e2ecf8'; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
+          c.fillStyle = 'rgba(255,255,255,0.95)'; c.beginPath(); c.arc(x - R * 0.25, y - R * 0.3, R * 0.45, 0, TAU); c.fill();
+        }
+      }
+    }
+    // tumbling snowballs
+    for (var b = 0; b < 5; b++) {
+      var bp = (t * 0.55 + b / 5) % 1, bx = -hw + bp * o.w, by = -30 - Math.abs(Math.sin(bp * Math.PI * 3 + b)) * 70, br = 16 + (b % 3) * 7;
+      c.fillStyle = '#ffffff'; c.strokeStyle = 'rgba(90,120,170,0.8)'; c.lineWidth = 3;
+      c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill(); c.stroke();
+    }
+    // AVALANCHE AREA sign on the near side of the road
+    c.save(); c.translate(-hw - 120, 0);
+    c.fillStyle = '#495057'; c.fillRect(-5, -230, 10, 230);
+    c.save(); c.translate(0, -270); c.rotate(Math.PI / 4);
+    c.fillStyle = '#ffd43b'; c.strokeStyle = '#1d1d1d'; c.lineWidth = 5; rr(c, -52, -52, 104, 104, 10); c.fill(); c.stroke();
+    c.restore();
+    c.fillStyle = '#1d1d1d'; c.font = '900 19px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('AVALANCHE', 0, -282); c.fillText('AREA', 0, -256);
+    c.restore();
+  }
+
   var ghostB = null;
   function ghostBuf() {
     if (!ghostB) { var c = document.createElement('canvas'); c.width = 460; c.height = 380; ghostB = { c: c, ctx: c.getContext('2d') }; }
@@ -3093,6 +3416,14 @@
         case 'dust':
           ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.5 * k; ctx.fillStyle = 'rgb(' + q.color + ')';
           ctx.beginPath(); ctx.arc(X, Y, s * (1.6 - k * 0.8), 0, TAU); ctx.fill();
+          break;
+        case 'straw':
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.strokeStyle = q.color; ctx.lineWidth = Math.max(1, s * 0.22);
+          ctx.beginPath(); ctx.moveTo(X - Math.cos(q.rot) * s, Y - Math.sin(q.rot) * s); ctx.lineTo(X + Math.cos(q.rot) * s, Y + Math.sin(q.rot) * s); ctx.stroke();
+          break;
+        case 'snow':
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = q.color;
+          ctx.beginPath(); ctx.arc(X, Y, s * 0.5, 0, TAU); ctx.fill();
           break;
         case 'gift':
           ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;

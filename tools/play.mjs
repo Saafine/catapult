@@ -993,6 +993,60 @@ const SCENARIOS = {
     console.log('   visitor events:', (await page.evaluate(() => window.__vz)).join(' '));
   },
 
+  async biomes(page) {
+    // per-biome content mix (TUNE.biome): hay bales (ranch), springy pine tops + moose (forest), avalanche chute,
+    // ridge updraft + bighorn ram (mountains), and the generated mix per biome
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, out = { ev: [] };
+      ['propBounce', 'avalanche', 'bearKick', 'pickup'].forEach((n) => DL.events.on(n, (e) => out.ev.push(n + ':' + (e.kind || e.type || ''))));
+      const at = (km, y, vx, vy, type, dx, opts) => {
+        D.teleport({ x: U.fromKm(km), y, vx, vy }); D.clearObjects();
+        D.setPlayer({ stamina: 100, slip: null, wings: 0, boost: null, cold: 0, frozen: 0, launch: null });
+        return O.spawn(G.world, type, U.fromKm(km) + dx, 0, opts);
+      };
+      const P = () => G.world.player;
+      out.biomes = [10, 22, 40, 70, 100].map((k) => U.biome(k)).join();
+      let o = at(40, 260, 900, -500, 'hay', 250, { n: 2 });
+      D.fastForward(2, () => o.used); out.hay = { used: o.used, vy: Math.round(P().vy) };
+      o = at(40, 0, 700, 0, 'hay', 300, { n: 2 }); D.setPlayer({ onGround: true, mode: 'slide' });
+      D.fastForward(2, () => o.used); out.haySlide = { used: o.used, vy: Math.round(P().vy) };
+      o = at(70, 650, 900, -300, 'pine', 220);
+      D.fastForward(2, () => o.used); out.pine = { used: o.used, vy: Math.round(P().vy) };
+      o = at(70, 200, 900, 0, 'pine', 300); D.fastForward(0.6, () => o.used); out.pineLow = o.used;
+      o = at(70, 250, 800, -200, 'reindeer', 150, { variant: 'moose' }); D.fastForward(2, () => o.used); out.moose = { used: o.used, vy: Math.round(P().vy) };
+      o = at(100, 300, 800, -200, 'bear', 300, { variant: 'ram' }); D.fastForward(3, () => o.used); out.ram = { used: o.used, launch: !!P().launch };
+      o = at(100, 200, 1200, 0, 'avalanche', 700); D.fastForward(1.1, () => P().frozen > 0);
+      out.aval = { cold: +P().cold.toFixed(2), frozen: P().frozen > 0, vx: Math.round(P().vx) };
+      o = at(100, 1000, 900, 0, 'chinook', 300, { variant: 'ridge' }); o.y = 1000; D.fastForward(0.6, () => P().updraft); out.ridge = P().updraft;
+      // the generated mix: lay out ground cells of each biome for a few seeds and count what appeared
+      const mix = {};
+      for (let s = 0; s < 6; s++) {
+        D.startRun({ dog: 'maple', seed: 500 + s }); const w = G.world; w.objects = []; w.genCells = {};
+        for (let i = 2; i < 100; i++) O._genCell(w, i, 0);
+        w.objects.forEach((ob) => { const b = U.biome(U.toKm(ob.x)), k = ob.type + (ob.variant === 'moose' || ob.variant === 'ridge' ? ':' + ob.variant : ''); (mix[b] = mix[b] || {})[k] = (mix[b][k] || 0) + 1; });
+      }
+      out.mix = mix;
+      return out;
+    });
+    console.log('   biomes:', JSON.stringify(r));
+    check(r.biomes === 'city,cop,ranch,forest,mountain', 'U.biome along the route (' + r.biomes + ')');
+    check(r.hay.used && r.hay.vy > 1000, 'landing on hay bales bounces the dog up (' + JSON.stringify(r.hay) + ')');
+    check(r.haySlide.used && r.haySlide.vy > 800, 'sliding into hay bales hops the dog up (' + JSON.stringify(r.haySlide) + ')');
+    check(r.pine.used && r.pine.vy > 1000 && !r.pineLow, 'springy pine top bounces, its trunk does not (' + JSON.stringify(r.pine) + ' low ' + r.pineLow + ')');
+    check(r.moose.used && r.moose.vy > 1200 && r.ev.includes('pickup:moose'), 'moose kick (' + JSON.stringify(r.moose) + ')');
+    check(r.ram.used && r.ram.launch && r.ev.includes('bearKick:ram'), 'bighorn ram kick launches like the bear (' + JSON.stringify(r.ram) + ')');
+    check((r.aval.cold > 0.8 || r.aval.frozen) && r.aval.vx < 1150 && r.ev.includes('avalanche:'), 'avalanche slows + chills (' + JSON.stringify(r.aval) + ')');
+    check(r.ridge === 1, 'ridge updraft lifts');
+    const m = r.mix;
+    check((m.ranch || {}).hay > 0 && !(m.forest || {}).hay && !(m.mountain || {}).hay, 'hay bales only on the ranch');
+    check((m.forest || {})['reindeer:moose'] > 0 && !(m.forest || {}).reindeer, 'moose instead of reindeer in the forest');
+    check((m.forest || {}).pine > 0 && (m.mountain || {}).avalanche > 0 && (m.mountain || {})['chinook:ridge'] > 0, 'pines in the forest, avalanches + ridge lift in the mountains');
+    await page.evaluate(() => { const D = DL.debug, U = DL.U; D.teleport({ x: U.fromKm(70), y: 380, vx: 1200, vy: 0 }); D.clearObjects(); ['pine', 'reindeer'].forEach((t, k) => DL.Objects.spawn(DL.Game.world, t, U.fromKm(70) + 300 + k * 600, 0, t === 'reindeer' ? { variant: 'moose' } : null)); D.setTimeScale(0.0001); });
+    await sleep(250);
+    await snap(page, 'biomes-forest');
+    await page.evaluate(() => DL.debug.setTimeScale(1));
+  },
+
   async santa(page) {
     // Santa hat on the sled ride; it flies off at takeoff and lands on the roof / snow
     await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect' }); DL.debug.fastForward(15, () => DL.Game.world.ramp.cue); DL.debug.setTimeScale(0.0001); });
@@ -1701,7 +1755,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

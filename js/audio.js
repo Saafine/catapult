@@ -960,6 +960,7 @@
   on('flapFail', function () { A.play('tired'); });
   on('bounce', function (e) { if (e.kind === 'ice') A.play('iceBounce', e); else if (e.kind !== 'trampoline') A.play('bounce', e); });
   on('trampoline', function () { A.play('boing'); });
+  on('propBounce', function () { A.play('boing'); });
   on('land', function () { A.play('land'); });
   on('stop', function () { A.play('stop'); });
   on('pickup', function (e) {
