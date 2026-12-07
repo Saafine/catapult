@@ -2276,9 +2276,7 @@
   function windPuffSprite() {
     return sprite('windpuff', 128, 128, 64, 64, function (c) {
       var g = c.createRadialGradient(0, 0, 0, 0, 0, 64);
-      // deeper steel-violet body: the wind is a hazard, so it sits darker / more saturated than the pale sky, the
-      // cloud deck and the snow (it used to be the same pale blue-white and read as just more clouds)
-      g.addColorStop(0, 'rgba(78,92,178,0.58)'); g.addColorStop(0.45, 'rgba(84,98,184,0.4)'); g.addColorStop(0.78, 'rgba(92,108,190,0.1)'); g.addColorStop(1, 'rgba(96,112,194,0)');
+      g.addColorStop(0, 'rgba(150,210,255,0.56)'); g.addColorStop(0.45, 'rgba(140,204,255,0.36)'); g.addColorStop(0.78, 'rgba(135,200,255,0.09)'); g.addColorStop(1, 'rgba(140,205,255,0)');
       c.fillStyle = g; c.beginPath(); c.arc(0, 0, 64, 0, TAU); c.fill();
     }, 0.5);
   }
@@ -2291,41 +2289,16 @@
     }
     return m;
   }
-  // k 0..3: soft billows; k 4..7: the leading-edge billows (crisp violet-white lobes); windInkSprite(k): their
-  // dark-ink silhouette, stamped under ALL front billows first so only the outer outline of the front shows
-  function billowLobes(k) {
-    var L = [];
-    for (var n = 0; n < 7; n++) {
-      var a = windHash(k & 3, n, 1) * TAU, d = 10 + windHash(k & 3, n, 2) * 42;
-      L.push(Math.cos(a) * d, Math.sin(a) * d * 0.7, 24 + windHash(k & 3, n, 3) * 28);
-    }
-    return L;
-  }
-  function windInkSprite(k) {
-    return sprite('windink' + k, 220, 220, 110, 110, function (c) {
-      var L = billowLobes(k);
-      c.fillStyle = '#20235a';
-      for (var n = 0; n < L.length; n += 3) { c.beginPath(); c.arc(L[n], L[n + 1], L[n + 2] * 0.8 + 3.5, 0, TAU); c.fill(); }
-    }, 0.75);
-  }
   function windBillowSprite(k) {
-    var ink = k >= 4;
     return sprite('windbillow' + k, 220, 220, 110, 110, function (c) {
-      // steel-violet halo so the frosty rim reads against a pale sky / white clouds
+      // faint steel-blue halo so the frosty rim still reads against a pale sky / white clouds
       var g = c.createRadialGradient(0, 10, 8, 0, 10, 106);
-      g.addColorStop(0, ink ? 'rgba(44,48,120,0.5)' : 'rgba(62,76,170,0.4)'); g.addColorStop(0.6, 'rgba(70,84,176,0.18)'); g.addColorStop(1, 'rgba(76,90,180,0)');
+      g.addColorStop(0, 'rgba(50,120,205,0.38)'); g.addColorStop(0.6, 'rgba(70,140,220,0.17)'); g.addColorStop(1, 'rgba(75,145,220,0)');
       c.fillStyle = g; c.beginPath(); c.arc(0, 10, 106, 0, TAU); c.fill();
-      var L = billowLobes(k);
-      for (var n = 0; n < L.length; n += 3) {
-        var x = L[n], y = L[n + 1], r = L[n + 2];
-        if (ink) {
-          var ig = c.createRadialGradient(x - r * 0.25, y - r * 0.35, r * 0.1, x, y, r * 0.8);
-          ig.addColorStop(0, '#f4f7ff'); ig.addColorStop(0.6, '#c3cbf0'); ig.addColorStop(1, '#8f9ad8');
-          c.fillStyle = ig; c.beginPath(); c.arc(x, y, r * 0.8, 0, TAU); c.fill();
-          continue;
-        }
+      for (var n = 0; n < 7; n++) {
+        var a = windHash(k, n, 1) * TAU, d = 10 + windHash(k, n, 2) * 42, x = Math.cos(a) * d, y = Math.sin(a) * d * 0.7, r = 24 + windHash(k, n, 3) * 28;
         var lg = c.createRadialGradient(x - r * 0.25, y - r * 0.35, r * 0.1, x, y, r);
-        lg.addColorStop(0, 'rgba(255,255,255,0.82)'); lg.addColorStop(0.55, 'rgba(214,224,255,0.52)'); lg.addColorStop(1, 'rgba(170,184,240,0)');
+        lg.addColorStop(0, 'rgba(255,255,255,0.82)'); lg.addColorStop(0.55, 'rgba(220,238,255,0.52)'); lg.addColorStop(1, 'rgba(185,222,255,0)');
         c.fillStyle = lg; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
       }
     }, 0.75); // soft art drawn small on screen: a low-res cache is plenty (and cheap to scale)
@@ -2945,7 +2918,7 @@
         bx += nxn * inset + nyn * slide; by += nyn * inset + nxn * slide;
         var BX = v.sx(bx), BY = v.sy(by), BR = br * z * 1.4;
         if (BX + BR < 0 || BX - BR > v.w || BY + BR < 0 || BY - BR > v.h) continue;
-        bil.push(BX, BY, br * z / 80, q % 2 ? -1 : 1, front ? 1 : 0.7 + wave * 0.2, (q + sd) % 4 + (front ? 4 : 0));
+        bil.push(BX, BY, br * z / 80, q % 2 ? -1 : 1, front ? 0.92 : 0.7 + wave * 0.2, (q + sd) % 4);
         rx0 = Math.min(rx0, BX - BR); rx1 = Math.max(rx1, BX + BR); ry0 = Math.min(ry0, BY - BR); ry1 = Math.max(ry1, BY + BR);
       }
       if (bil.length) {
@@ -2956,12 +2929,6 @@
         if (rx1 > rx0 && ry1 > ry0) {
           var rb = mistBuffer(Math.ceil(v.w / RS) + 2, Math.ceil(v.h / RS) + 2, 1), rc2 = rb.ctx;
           rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1; rc2.clearRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-          for (q = 0; q < bil.length; q += 6) { // dark-ink leading edge: every front billow's silhouette first
-            if (bil[q + 5] < 4) continue;
-            var isp = windInkSprite(bil[q + 5]), ki = bil[q + 2] / RS;
-            rc2.setTransform(ki * bil[q + 3], 0, 0, ki, bil[q] / RS, bil[q + 1] / RS);
-            rc2.drawImage(isp.c, -isp.ax, -isp.ay, isp.w, isp.h);
-          }
           for (q = 0; q < bil.length; q += 6) {
             var bsp = windBillowSprite(bil[q + 5]), kb = bil[q + 2] / RS;
             rc2.setTransform(kb * bil[q + 3], 0, 0, kb, bil[q] / RS, bil[q + 1] / RS);
