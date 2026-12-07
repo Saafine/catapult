@@ -36,8 +36,9 @@
   var lastPointerType = 'mouse';
   var hud = { toasts: [], timerMax: {}, tutFlapUntil: -1, gaugeTrail: [], lockFlash: 0, beatFlash: 0, beatShown: false };
 
-  // Input hints follow what the player actually uses: before any input they recommend SPACE (TAP on a touch-only
-  // device); after that, the last way the player pressed the one button decides: a keyboard key -> SPACE hints, a
+  // Input hints follow what the player actually uses: before any input they say ANY KEY (TAP on a touch-only
+  // device; during a run any key / mouse button is the one button); after that, the last way the player pressed
+  // it decides: a keyboard key -> ANY KEY hints, a
   // left mouse click -> CLICK hints, a tap -> TAP hints. So the hints match how the run was started. Mouse moves,
   // right/middle clicks and non-play keys (M mute, Esc / P pause, - / = volume) don't switch it.
   var inputMode = 'keys';
@@ -48,18 +49,18 @@
   window.addEventListener('pointerdown', function (e) {
     lastPointerType = e.pointerType || 'mouse';
     if (e.pointerType === 'touch' || e.pointerType === 'pen') setMode('touch');
-    else if (e.button === 0) setMode('mouse');
+    else if (e.button === 0 || (DL.Game && !DL.Game.paused && /^(gauge|ramp|flight)$/.test(DL.Game.state))) setMode('mouse');
   }, true);
   window.addEventListener('keydown', function (e) {
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // typing the pilot name
-    if (PLAY_KEYS[e.code]) setMode('keys');
+    if (PLAY_KEYS[e.code] || (DL.Input.anyKeyAction && DL.Input.anyKeyAction(e))) setMode('keys');
   }, true);
   UI.isTouch = function () { return touchMode; };
   /** 'mouse' | 'touch' | 'keys': which controls the on-screen hints show. */
   UI.inputMode = function () { return inputMode; };
-  /** the main action word for banners etc.: CLICK / TAP / SPACE */
-  UI.actionWord = function () { return inputMode === 'touch' ? 'TAP' : inputMode === 'keys' ? 'SPACE' : 'CLICK'; };
+  /** the main action word for banners etc.: CLICK / TAP / ANY KEY */
+  UI.actionWord = function () { return inputMode === 'touch' ? 'TAP' : inputMode === 'keys' ? 'ANY KEY' : 'CLICK'; };
 
   UI.fmtSpeed = function (u) { return Math.round(Math.max(0, u) * SPEED_K) + ' km/h'; };
   function fmtGap(u) { var m = U.toM(Math.max(0, u)); return m < 1000 ? Math.max(1, Math.round(m)) + ' m' : (m / 1000).toFixed(m < 100000 ? 1 : 0) + ' km'; }
@@ -307,7 +308,7 @@
     s.appendChild(hero);
 
     var how = el('div', 'howto');
-    [['1', 'PUSH', keyHint('SPACE') + ' in the gold zone'], ['2', 'JUMP', keyHint('SPACE') + ' at the ramp lip'], ['3', 'FLY', keyHint('SPACE') + ' to flap']].forEach(function (h) {
+    [['1', 'PUSH', keyHint('ANY KEY') + ' in the gold zone'], ['2', 'JUMP', keyHint('ANY KEY') + ' at the ramp lip'], ['3', 'FLY', keyHint('ANY KEY') + ' to flap']].forEach(function (h) {
       how.appendChild(el('div', 'step', '<b class="num">' + h[0] + '</b><div><div class="st">' + h[1] + '</div><div class="sd">' + h[2] + '</div></div>'));
     });
     s.appendChild(how);
@@ -669,7 +670,7 @@
     var ctl = el('div', 'controls');
     ctl.innerHTML = touchMode ? '<div><span class="kbd tap">TAP</span> push &middot; jump &middot; flap</div>'
       : inputMode === 'mouse' ? '<div>' + mouseHint() + ' push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>'
-      : '<div><span class="kbd">SPACE</span> push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
+      : '<div><span class="kbd">ANY KEY</span> push &middot; jump &middot; flap</div><div><span class="kbd">M</span> mute &middot; <span class="kbd">ESC</span> resume</div>';
     card.appendChild(ctl);
     s.appendChild(card);
     s.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
@@ -812,13 +813,13 @@
     ctx.restore();
     return w;
   }
-  // primary action prompt: SPACE key cap (keyboard), a clicking mouse (left click), TAP target (touch). Returns its width.
+  // primary action prompt: ANY KEY key cap (keyboard), a clicking mouse (left click), TAP target (touch). Returns its width.
   function actionCap(ctx, x, y, scale, t, pressed, side) {
     if (touchMode) return drawTap(ctx, x, y, scale, t, pressed);
     if (inputMode === 'mouse') return drawMouse(ctx, x, y, scale, t, pressed, side);
-    return UI.drawKeyCap(ctx, x, y, side === 'right' ? '\u2193' : 'SPACE', scale, pressed);
+    return UI.drawKeyCap(ctx, x, y, side === 'right' ? '\u2193' : 'ANY KEY', scale, pressed);
   }
-  function capWidth(scale, side) { return touchMode ? 52 * scale : inputMode === 'mouse' ? 34 * scale : side === 'right' ? 52 * scale : (34 + 5 * 13) * scale; }
+  function capWidth(scale, side) { return touchMode ? 52 * scale : inputMode === 'mouse' ? 34 * scale : side === 'right' ? 52 * scale : (34 + 7 * 13) * scale; }
 
   /* ---------------------------------------------------------- icons */
   UI.drawIcon = function (ctx, name, x, y, size) {
@@ -1563,7 +1564,7 @@
       var bx = v.w / 2, by = v.h - (L.narrow ? 140 : 96) * S + Math.sin(t * 6) * 4 * S;
       actionCap(ctx, bx - tot2 / 2 + cw2 / 2, by, sc2, t, Math.sin(t * 8) > 0);
       text(ctx, lbl2, bx - tot2 / 2 + cw2 + 14 * S, by + 3 * S, 30 * S, '#fff', 'left', 900);
-      text(ctx, touchMode ? 'tap anywhere to flap  ·  flaps use stamina' : inputMode === 'mouse' ? 'click to flap  ·  flaps use stamina' : 'SPACE to flap  ·  flaps use stamina', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
+      text(ctx, touchMode ? 'tap anywhere to flap  ·  flaps use stamina' : inputMode === 'mouse' ? 'click to flap  ·  flaps use stamina' : 'any key to flap  ·  flaps use stamina', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
       ctx.restore();
     }
   }

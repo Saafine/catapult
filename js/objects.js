@@ -68,9 +68,9 @@
     // very rare stainless super-rocket cruising through space ('MARS EXPRESS'). Once per run, after minSpaceT s in
     // space (and a calm moment: ~75% of space runs qualify), a seeded roll with `chance` sends one in from off-screen
     // ahead (edge cue first), placed across the dog's path. Touch it = hitch a ride (tow kind 'spaceRocket'): big
-    // forward/up boost, then release. chance 1 = every qualifying space run, for now (was 0.032, ~1 in 40).
+    // forward/up boost, then release. ~1 in 40 space runs.
     // ang: cruise pitch (rad), speed: cruise speed as a fraction of the dog's vx (min minSpeed), len/rad: body size (u).
-    spaceRocket: { chance: 1, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
+    spaceRocket: { chance: 0.032, minSpaceT: 0.6, ang: 0.45, speed: 0.5, minSpeed: 900, steer: 1.1, len: 1080, rad: 74, hitPad: 46, flame: 620,
                    ride: { t: 2.6, vx: 4700, vy: 1500, releaseVx: 300, releaseVy: 650 } },
     // boost lanes: around the cloud deck a line of gifts leads to a guaranteed rocket.
     // launch lane (only after a PERFECT jump) after launchKm if y >= launchMinY; then only while minY <= y <= maxY. gapKm: km between lanes (+growKm per lane);

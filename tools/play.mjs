@@ -39,13 +39,13 @@ const SCENARIOS = {
     await sleep(900);
     const s = await snapshot(page);
     check(s.state === 'title', 'title state, got ' + s.state);
-    // one button: before any input the how-to recommends SPACE (TAP on a touch-only device); afterwards the hints
-    // follow what the player used: a left click -> CLICK, a play key -> SPACE. No stomp / right-click hints.
+    // one button: before any input the how-to says ANY KEY (TAP on a touch-only device); afterwards the hints
+    // follow what the player used: a left click -> CLICK, a play key -> ANY KEY. No stomp / right-click hints.
     const h = await page.evaluate(() => ({ mode: DL.UI.inputMode(), how: document.querySelector('.howto').textContent, hint: document.querySelector('.title .hint').textContent }));
     check(!/stomp|RIGHT-CLICK/i.test(h.how + h.hint), 'no stomp / right-click hints (' + h.how + ')');
     if (MOBILE) check(h.mode === 'touch' && /TAP/.test(h.how), 'touch device shows TAP hints (' + h.mode + ')');
     else {
-      check(h.mode === 'keys' && /SPACE/.test(h.how), 'before any input the hints recommend SPACE (' + h.mode + ': ' + h.how + ')');
+      check(h.mode === 'keys' && /ANY KEY/.test(h.how) && !/SPACE/.test(h.how), 'before any input the hints say ANY KEY (' + h.mode + ': ' + h.how + ')');
       const m = await page.evaluate(() => {
         const out = [], fire = (type, init) => document.documentElement.dispatchEvent(new PointerEvent(type, Object.assign({ bubbles: true }, init)));
         fire('pointerdown', { pointerType: 'mouse', button: 2 }); out.push(DL.UI.inputMode());   // right click: no switch
@@ -473,31 +473,42 @@ const SCENARIOS = {
   },
 
   async controls(page) {
-    // one button: ↑ / SPACE / left click flap (also low over the ground: there is no stomp); ↓ and right click
-    // do nothing in flight; no context menu
+    // one button: during a run ANY key / mouse button flaps (↑, ↓, J, Enter, right click, ...), except the keys
+    // with their own job (M mute, Esc / P pause); no context menu
     await page.evaluate(() => {
       window.__ctx = []; window.__kd = [];
       window.addEventListener('contextmenu', (e) => window.__ctx.push(e.defaultPrevented));
       window.addEventListener('keydown', (e) => window.__kd.push(e.code + ':' + e.defaultPrevented));
-      const D = DL.debug; D.teleport({ x: 100000, y: 1500, vx: 1000, vy: 0 }); D.clearObjects(); D.setPlayer({ stamina: 100 });
+      DL.debug.clearObjects();
     });
-    await sleep(150);
-    let f0 = (await snapshot(page)).stats.flaps;
-    const vy0 = await page.evaluate(() => DL.Game.world.player.vy);
-    await page.mouse.click(640, 400, { button: 'right' });
-    await page.keyboard.press('ArrowDown');
-    await sleep(60);
+    const tryPress = async (x, fn) => {
+      await page.evaluate((x) => { DL.debug.teleport({ x, y: 1500, vx: 1000, vy: 0 }); DL.debug.setPlayer({ stamina: 100, flapCd: 0 }); }, x);
+      await sleep(80);
+      const f = (await snapshot(page)).stats.flaps;
+      await fn();
+      await sleep(80);
+      const s2 = await snapshot(page);
+      return { flaps: s2.stats.flaps - f, state: s2.state, paused: s2.paused };
+    };
+    const any = [];
+    any.push(['right click', await tryPress(100000, () => page.mouse.click(640, 400, { button: 'right' }))]);
+    any.push(['ArrowDown', await tryPress(100500, () => page.keyboard.press('ArrowDown'))]);
+    any.push(['KeyJ', await tryPress(101000, () => page.keyboard.press('KeyJ'))]);
+    any.push(['Enter', await tryPress(101500, () => page.keyboard.press('Enter'))]);
+    any.push(['ArrowLeft', await tryPress(102000, () => page.keyboard.press('ArrowLeft'))]);
+    const mute = await tryPress(102500, async () => { await page.keyboard.press('KeyM'); await page.keyboard.press('KeyM'); });
     let s = await snapshot(page);
-    const vy1 = await page.evaluate(() => DL.Game.world.player.vy);
-    check(s.stats.flaps === f0 && s.state === 'flight' && vy1 > vy0 - 200, 'right click / ↓ do nothing in flight (flaps ' + (s.stats.flaps - f0) + ', vy ' + Math.round(vy0) + ' -> ' + Math.round(vy1) + ')');
+    check(any.every((a) => a[1].flaps === 1 && a[1].state === 'flight'), 'any key / mouse button flaps in flight: ' + any.map((a) => a[0] + '=' + a[1].flaps).join(' '));
+    check(mute.flaps === 0, 'M mutes, does not flap');
     check((await page.evaluate(() => window.__ctx)).every((x) => x) && (await page.evaluate(() => window.__ctx.length)) > 0, 'context menu suppressed');
-    await page.evaluate(() => DL.debug.teleport({ x: 101000, y: 1500, vx: 1000, vy: 0 }));
+    await page.evaluate(() => DL.debug.teleport({ x: 103000, y: 1500, vx: 1000, vy: 0 }));
     await page.evaluate(() => DL.debug.setPlayer({ stamina: 100, flapCd: 0 }));
-    f0 = (await snapshot(page)).stats.flaps;
+    let f0 = (await snapshot(page)).stats.flaps;
     await page.keyboard.press('ArrowUp');
     await sleep(60);
     check((await snapshot(page)).stats.flaps === f0 + 1, 'ArrowUp flaps');
-    await sleep(250);
+    await page.evaluate(() => { DL.debug.teleport({ x: 103500, y: 1500, vx: 1000, vy: 0 }); DL.debug.setPlayer({ stamina: 100, flapCd: 0 }); });
+    await sleep(80);
     await page.mouse.click(640, 400);
     await sleep(60);
     check((await snapshot(page)).stats.flaps === f0 + 2, 'left click flaps');
@@ -518,6 +529,9 @@ const SCENARIOS = {
     await page.mouse.click(640, 400, { button: 'right' });
     await sleep(100);
     check((await snapshot(page)).state === 'title', 'right click ignored on title');
+    await page.keyboard.press('KeyJ');
+    await sleep(100);
+    check((await snapshot(page)).state === 'title', 'other keys do nothing on menus');
   },
 
   async holehop(page) {

@@ -434,6 +434,12 @@
         ctx.beginPath(); ctx.arc(ex, ey + er * 0.35, er * 0.75, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); break;
       case 'blink':
         ctx.beginPath(); ctx.moveTo(ex - er * 0.8, ey + er * 0.1); ctx.quadraticCurveTo(ex, ey + er * 0.5, ex + er * 0.8, ey + er * 0.1); ctx.stroke(); break;
+      case 'sleep':
+        // peacefully closed: a relaxed lid curve with two little lashes
+        ctx.beginPath(); ctx.moveTo(ex - er * 0.85, ey + er * 0.05); ctx.quadraticCurveTo(ex, ey + er * 0.75, ex + er * 0.85, ey + er * 0.05); ctx.stroke();
+        ctx.lineWidth = 1.8; ctx.beginPath();
+        ctx.moveTo(ex - er * 0.25, ey + er * 0.55); ctx.lineTo(ex - er * 0.38, ey + er * 0.85);
+        ctx.moveTo(ex + er * 0.3, ey + er * 0.52); ctx.lineTo(ex + er * 0.42, ey + er * 0.82); ctx.stroke(); break;
       case 'squeeze':
         ctx.beginPath(); ctx.moveTo(ex - er * 0.7, ey - er * 0.6); ctx.lineTo(ex + er * 0.5, ey); ctx.lineTo(ex - er * 0.7, ey + er * 0.6); ctx.stroke(); break;
       case 'x':
@@ -594,6 +600,19 @@
     if (gog !== 'none') drawGoggles(ctx, dog, R, gog);
     // near ear on top
     drawEar(ctx, lk, R, P, false);
+    if ((P.bubble || 0) > 0.02) drawSnoreBubble(ctx, nx, ny, R, P.bubble);
+  }
+  // sleeping (out of air): a snot bubble swelling off the nose (head coords), k 0..1
+  function drawSnoreBubble(ctx, nx, ny, R, k) {
+    var r = R * (0.08 + 0.34 * k), bx = nx + r * 0.75, by = ny + r * 0.55;
+    ctx.save();
+    ell(ctx, bx, by, r, r * 0.94);
+    var g = ctx.createRadialGradient(bx - r * 0.35, by - r * 0.4, r * 0.05, bx, by, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.75)'); g.addColorStop(0.55, 'rgba(190,230,255,0.3)'); g.addColorStop(1, 'rgba(150,210,255,0.55)');
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = 'rgba(90,150,200,0.85)'; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(bx - r * 0.3, by - r * 0.32, r * 0.3, Math.PI * 1.05, Math.PI * 1.6); ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
   }
 
   function drawGoggles(ctx, dog, R, mode) {
@@ -1215,10 +1234,13 @@
       P.tint = { c: [150, 205, 255], a: 0.18 + cold * 0.4 };
       if (!frozen && cold > 0.4) { P.mouth = 'grit'; P.expr = 'wide'; }
     }
-    // helmet air running low: worried brow; out of air: blacked out (eyes squeezed shut, limp, bluish)
+    // helmet air running low: worried brow; out of air: fast asleep (eyes peacefully shut, head lolling,
+    // snoring mouth, a snot bubble that swells and pops every few seconds, limp ears, a faint dreamy blue tint)
     if (hp && !p.meteor && p.blackout) {
-      P.expr = 'squeeze'; P.mouth = 'o'; P.brow = -0.8; P.flap = 0; P.earBack = 0.6;
-      if (!P.tint) P.tint = { c: [120, 150, 230], a: 0.3 };
+      P.expr = 'sleep'; P.mouth = 'o'; P.brow = 0.25; P.flap = 0; P.earBack = 0.8; P.blink = false; P.goggles = 'up';
+      P.headRot = (P.headRot || 0) + 0.3 + Math.sin(t * 1.6) * 0.07;
+      var bc = (t % 2.6) / 2.6; P.bubble = bc < 0.88 ? bc / 0.88 : 0;
+      if (!P.tint) P.tint = { c: [130, 150, 235], a: 0.18 };
     } else if (hp && !p.meteor && p.oxygen != null && p.oxygen < DL.CFG.OXYGEN_LOW) {
       P.brow = Math.min(P.brow, -0.7);
       if (P.expr === 'happy') P.expr = 'open';

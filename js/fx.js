@@ -867,6 +867,7 @@
     srkUpdate(dt, w);
     var pl = w.player, st = DL.Game.state;
     updateWarp(dt, pl, st);
+    stepZzz(dt, pl, st);
     // trail sampling (~60 Hz)
     trailAcc += dt;
     if (st === 'flight' && !pl.onGround && !pl.crashed) {
@@ -1193,11 +1194,44 @@
     ctx.restore();
   }
 
+  // out of air (p.blackout): the dog dozes off. Z letters float up off its helmet (screen space, following the
+  // dog so space speeds don't leave them behind) and a slow, breathing night-blue vignette dims the screen edges.
+  var zzz = { list: [], cd: 0, n: 0, k: 0 };
+  function stepZzz(dt, p, st) {
+    var asleep = !!(p && p.blackout && !p.crashed && !p.meteor && st === 'flight');
+    zzz.k = clamp(zzz.k + (asleep ? dt / 0.8 : -dt / 0.5), 0, 1);
+    if (asleep) {
+      zzz.cd -= dt;
+      if (zzz.cd <= 0) { zzz.cd = 0.75; zzz.list.push({ t: 0, dur: 2.4, big: 0.75 + (zzz.n % 3) * 0.22, ph: Math.random() * TAU, ch: zzz.n % 3 === 2 ? 'Z' : 'z' }); zzz.n++; }
+    } else zzz.cd = 0.2;
+    for (var i = zzz.list.length - 1; i >= 0; i--) { zzz.list[i].t += dt; if (zzz.list[i].t > zzz.list[i].dur) zzz.list.splice(i, 1); }
+  }
+  function drawZzz(ctx, v, x, y) {
+    if (!zzz.list.length) return;
+    var hk = (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1) * v.z, s0 = clamp(hk * 1.3, 1, 1.8);
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (var i = 0; i < zzz.list.length; i++) {
+      var q = zzz.list[i], k = q.t / q.dur;
+      var a = Math.min(1, q.t / 0.25) * (k > 0.7 ? (1 - k) / 0.3 : 1);
+      var zx = x + (30 + q.t * 40 + Math.sin(q.t * 2.6 + q.ph) * 12) * s0, zy = y - (50 + q.t * 55) * s0;
+      var size = (20 + 26 * k) * q.big * s0;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.translate(zx, zy); ctx.rotate(-0.25 + Math.sin(q.t * 2 + q.ph) * 0.18);
+      ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
+      ctx.lineWidth = Math.max(2, size * 0.16); ctx.strokeStyle = '#1b2350'; ctx.strokeText(q.ch, 0, 0);
+      ctx.fillStyle = '#e7ecff'; ctx.fillText(q.ch, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
   function drawPlayerFx(ctx, v) {
     var w = v.world, p = w && w.player;
     if (!p) return;
     var x = v.sx(v.player.x), y = v.sy(v.player.y), z = v.z;
     var st = v.state;
+    drawZzz(ctx, v, x, y);
     if ((st === 'flight' || st === 'end') && (p.meteor || (p.heat > 0.15 && !(p.frozen > 0))) && !p.crashed) {
       var hk = p.meteor ? 1 : p.heat;
       ctx.globalCompositeOperation = 'lighter';
@@ -1489,6 +1523,13 @@
       ctx.globalAlpha = vk; ctx.drawImage(vignC, 0, 0, v.w, v.h); ctx.globalAlpha = 1;
     }
 
+    if (zzz.k > 0.01) {
+      // asleep: slow breathing night-blue vignette
+      var br = zzz.k * (0.8 + 0.2 * Math.sin(realT * 2.4));
+      var g3 = ctx.createRadialGradient(v.w / 2, v.h / 2, Math.min(v.w, v.h) * 0.3, v.w / 2, v.h / 2, Math.max(v.w, v.h) * 0.75);
+      g3.addColorStop(0, 'rgba(20,24,70,0)'); g3.addColorStop(0.65, 'rgba(24,26,80,' + (0.25 * br).toFixed(3) + ')'); g3.addColorStop(1, 'rgba(10,10,40,' + (0.6 * br).toFixed(3) + ')');
+      ctx.fillStyle = g3; ctx.fillRect(0, 0, v.w, v.h);
+    }
     if (p) {
       // heat / meteor vignette (never together with frost: frozen hides heat, heat > 0.3 hides frost)
       if (p.meteor || (p.heat > 0.08 && !(p.frozen > 0))) {
@@ -2016,10 +2057,11 @@
       FX.popup('LOW OXYGEN!', p.x, p.y, { color: '#ff8787', size: 28, dur: 1.6, key: 'o2', follow: { dx: 130, dy: 110 } });
       FX.flash('#ff8787', 0.12);
     } else if (e.phase === 'out') {
-      FX.banner('OUT OF AIR!', { color: '#ff8787', stroke: '#3b0a0a', size: 66, sub: 'blacked out: falling back to Earth', style: 'slam', dur: 1.8 });
-      FX.flash('#1a0f3d', 0.45); FX.shake(0.2);
+      FX.banner('OUT OF AIR!', { color: '#b4c2ff', stroke: '#141a46', size: 66, sub: 'zzz... the pup dozed off, drifting back to Earth', style: 'slam', dur: 2.2 });
+      FX.flash('#1a0f3d', 0.45); FX.shake(0.12);
     } else if (e.phase === 'wake') {
       FX.popup('GASP! AIR!', p.x, p.y, { color: '#96f2d7', size: 28, dur: 1.3, key: 'o2', follow: { dx: 130, dy: 110 } });
+      FX.burst('spark', p.x, p.y + 60, { n: 10, speed: 380, color: '#96f2d7', vx: p.vx, vy: p.vy });
     }
   });
   E.on('mute', function (e) { FX.toast(e.muted ? 'SOUND OFF  (M)' : 'SOUND ON  (M)'); });

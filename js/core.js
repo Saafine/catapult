@@ -93,7 +93,7 @@
 
     // oxygen: the helmet's air tank (helmet on at SPACE_Y, off below 0.84 * SPACE_Y). Drains in space;
     // empty = the dog blacks out (no flaps / dashes) and drops until it is back in breathable air.
-    OXYGEN_TIME: 48,             // s of air in a full tank (was 16)
+    OXYGEN_TIME: 16,             // s of air in a full tank
     OXYGEN_REFILL: 0.5,          // tank fraction refilled per s once the helmet is off
     OXYGEN_LOW: 0.3,             // warning below this fraction
 
@@ -205,7 +205,10 @@
   };
 
   /* ------------------------------------------------------------------ input */
-  // One-button game: 'action' (Space / ArrowUp / W / left click / tap) pushes, jumps and flaps.
+  // One-button game: 'action' (Space / ArrowUp / W / left click / tap) pushes, jumps and flaps. During a run
+  // (gauge / ramp / flight, not paused) ANY key and ANY mouse button is 'action' too ("press any button"), except
+  // the keys with their own job: Esc / P pause, M mute, - / = volume, and browser keys (F1-F12, Tab, modifiers,
+  // Ctrl/Alt/Meta combos).
   // Menus also use 'down' (ArrowDown / S), 'left'/'right', 'confirm' (Enter), 'pause' (Esc / P), 'mute' (M).
   // ArrowUp / W also set the silent 'up' flag alongside 'action' (menus: previous item).
   var KEYMAP = {
@@ -216,6 +219,11 @@
     Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute'
   };
   var down = {}, pending = {};
+  var RESERVED = /^(Escape|KeyP|KeyM|Minus|Equal|NumpadSubtract|NumpadAdd|Tab|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|ContextMenu|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|OS(Left|Right)|F\d+|Audio.*|Media.*|Browser.*|Launch.*|Volume.*|Power|Sleep|WakeUp|Unidentified|)$/;
+  function inRun() { var G = DL.Game; return !!(G && !G.paused && (G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight')); }
+  function typingIn(t) { return !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)); }
+  /** true when this key press counts as the one button: mapped to 'action', or any other non-reserved key mid-run */
+  function anyKeyAction(e) { return inRun() && !e.ctrlKey && !e.altKey && !e.metaKey && !RESERVED.test(e.code || '') && !typingIn(e.target); }
   var Input = (DL.Input = {
     isDown: function (b) { return !!down[b]; },
     // edge-triggered, consumed by the simulation
@@ -228,6 +236,7 @@
   });
   window.addEventListener('keydown', function (e) {
     var b = KEYMAP[e.code];
+    if (b !== 'action' && b !== 'pause' && b !== 'mute' && anyKeyAction(e)) b = 'action';
     if (!b) return;
     if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
     if (e.repeat) return;
@@ -237,20 +246,20 @@
     Input.press(b, isUp);
     if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
   }, { passive: false });
-  window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; });
+  window.addEventListener('keyup', function (e) { var b = KEYMAP[e.code]; if (b) down[b] = false; else down.action = false; });
+  DL.Input.anyKeyAction = anyKeyAction;
   window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
   DL.bindPointer = function (el) {
-    // left button / touch / pen = action; right and middle mouse buttons do nothing
+    // left button / touch / pen = action; right and middle mouse buttons too during a run (any button), else nothing
     el.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0 && !inRun()) return;
       down.action = true;
       Input.pointerActive = true;
       Input.press('action');
     }, { passive: false });
     var up = function (e) {
-      if (e && e.pointerType === 'mouse' && e.button !== 0) return;
       down.action = false;
     };
     el.addEventListener('pointerup', up);
