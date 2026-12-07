@@ -348,7 +348,7 @@
       case 'sparkle':
         for (i = 0; i < n; i++) {
           a = R(0, TAU); s = R(0.15, 1) * sp;
-          part('spr', x, y, Math.cos(a) * s + ovx, Math.sin(a) * s + ovy, R(0.45, 1.1), R(16, 34), 2, { spr: starSpr(o.color || (Math.random() < 0.55 ? '#fff3a0' : '#ffffff')), add: true, drag: 2.6, rotate: true, vr: R(-5, 5) });
+          part('spr', x, y, Math.cos(a) * s + ovx, Math.sin(a) * s + ovy, R(0.45, 1.1), R(16, 34), 2, { spr: starSpr(o.color || (Math.random() < 0.55 ? '#fff3a0' : '#ffffff')), add: true, drag: 2.6, rotate: true, vr: R(-5, 5), layer: o.layer || 'front' });
         }
         break;
       case 'glint':
@@ -357,7 +357,7 @@
       case 'confetti':
         for (i = 0; i < n; i++) {
           a = R(0, TAU); s = R(0.3, 1) * sp; var col = CONFETTI_COLS[i % CONFETTI_COLS.length];
-          part('conf', x, y, Math.cos(a) * s + ovx, Math.sin(a) * s + 250 + ovy, R(1.0, 1.9), R(9, 15), null, { col: col, col2: mixHex(col, '#000000', 0.3), g: 650, drag: 2.2, vr: R(-10, 10), wob: R(40, 120), wf: R(4, 9) });
+          part('conf', x, y, Math.cos(a) * s + ovx, Math.sin(a) * s + 250 + ovy, R(1.0, 1.9), R(9, 15), null, { col: col, col2: mixHex(col, '#000000', 0.3), g: 650, drag: 2.2, vr: R(-10, 10), wob: R(40, 120), wf: R(4, 9), layer: o.layer || 'front' });
         }
         break;
       case 'fire':
@@ -425,6 +425,7 @@
         if (q.key === o.key && !q.kill && q.t < q.dur * 0.82) {
           q.text = text; q.color = o.color || q.color; q.size = o.size || q.size; q.dur = o.dur || q.dur;
           q.tx = x; q.ty = y; q.follow = o.follow || null; q.t = Math.min(q.t, 0.22); q.rise *= 0.5; q.bump = 1;
+          if (!q.follow || !q.follow.trail) q._fdx = q._fdy = null;
           return q;
         }
       }
@@ -818,6 +819,11 @@
   };
   FX.slowmo = function (scale, dur) { slow.scale = scale; slow.dur = dur; slow.t = 0; };
   FX.toast = function (text) { toastO = { text: text, t: 0 }; };
+  // gift pickup -> a small gift icon flies from the dog to the HUD GIFTS counter (DL.UI.giftAnchor()), which pops
+  // when it lands: FX.giftPulse() 0..1 (the HUD scales its gift icon by it)
+  var gflies = [], giftPulseK = 0, GFLY_T = 0.55;
+  function giftFly(e) { if (gflies.length >= 6) gflies.shift(); gflies.push({ wx: e.x, wy: e.y, t: 0, sx: null, sy: null, golden: !!e.golden, bend: R(0.15, 0.35) }); }
+  FX.giftPulse = function () { return giftPulseK; };
   function slowScale() {
     if (slow.dur <= 0) return 1;
     var k = slow.t / slow.dur;
@@ -877,6 +883,8 @@
     for (i = popups.length - 1; i >= 0; i--) { var pq = popups[i]; if (pq.kill) { pq.kill -= dt / 0.15; if (pq.kill <= 0) popups.splice(i, 1); } }
     for (i = lens.length - 1; i >= 0; i--) { var l = lens[i]; l.t += dt; l.y += l.vy * dt * U.smoothstep(0.4, 1.5, l.t); if (l.t > l.dur) lens.splice(i, 1); }
     if (toastO) { toastO.t += dt; if (toastO.t > 1.6) toastO = null; }
+    giftPulseK = Math.max(0, giftPulseK - dt / 0.32);
+    for (i = gflies.length - 1; i >= 0; i--) { var gf = gflies[i]; gf.t += dt; if (gf.t >= GFLY_T) { gflies.splice(i, 1); giftPulseK = 1; } }
     cueRing += dt;
     pumpBanners();
     flushFalked();
@@ -1376,8 +1384,18 @@
         var hwp = (ctx.measureText(pu.text).width + Math.max(4, size * 0.2)) / 2, hhp = size * 0.62;
         var fitS = Math.min(1, (v.w - 2 * SAFE) / (2 * hwp * 1.1)), smax = Math.max(sc, 1.1) * fitS;
         sc *= fitS;
-        if (pu.follow && v.player) { pu.x = pu.tx = v.player.x + pu.follow.dx; pu.y = pu.ty = v.player.y + pu.follow.dy; }
-        var sxp = v.sx(pu.x), syp = v.sy(pu.y + pu.rise) - 50 * zs;
+        if (pu.follow && pu.follow.trail && v.player && v.world) {
+          // behind/above the velocity vector at a fixed screen offset, so the label never sits on the dog or
+          // where it is about to fly (eased, so a turn swings it round instead of snapping)
+          var pw = v.world.player, psp = Math.hypot(pw.vx, pw.vy) || 1, ux = pw.vx / psp, uy = pw.vy / psp;
+          var nx = -uy, ny = ux; if (ny < 0) { nx = -nx; ny = -ny; }
+          var dR = 75 * v.z * (DL.Dogs && DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1) + 45;
+          var tdx = (-ux * 0.9 + nx * 1.25) * dR / v.z, tdy = (-uy * 0.9 + ny * 1.25) * dR / v.z;
+          if (pu._fdx == null) { pu._fdx = tdx; pu._fdy = tdy; }
+          var fe = Math.min(1, frameDtB * 6); pu._fdx += (tdx - pu._fdx) * fe; pu._fdy += (tdy - pu._fdy) * fe;
+          pu.x = pu.tx = v.player.x + pu._fdx; pu.y = pu.ty = v.player.y + pu._fdy;
+        } else if (pu.follow && v.player) { pu.x = pu.tx = v.player.x + pu.follow.dx; pu.y = pu.ty = v.player.y + pu.follow.dy; }
+        var sxp = v.sx(pu.x), syp = v.sy(pu.y + pu.rise) - (pu.follow && pu.follow.trail ? 0 : 50 * zs);
         sxp = clamp(sxp, SAFE + hwp * smax, v.w - SAFE - hwp * smax);
         var yMin = SAFE + hhp * smax, yMax = v.h - Math.max(SAFE, v.h > v.w ? 200 : 110) - hhp * smax; // bottom HUD band
         // HUD keep-out zones (stats / distance / best panels, stamina bar, buttons): nudge below a top panel or
@@ -1395,11 +1413,18 @@
         var offX = sxp - baseX;
         pu._offx = pu._offx == null ? offX : pu._offx + (offX - pu._offx) * Math.min(1, frameDtB * 16);
         sxp = clamp(baseX + pu._offx, SAFE + hwp * smax, v.w - SAFE - hwp * smax);
+        var preBX = sxp;
         for (var bi = 0; bi < bannerRects.length; bi++) { // ... and out of the banners
           var br = bannerRects[bi];
           if (br.fading || sxp + hwp * smax < br.x0 || sxp - hwp * smax > br.x1) continue;
-          if (syp + hhp * smax > br.y0 && syp - hhp * smax < br.y1) syp = br.y1 + hhp * smax + 6;
+          if (!(syp + hhp * smax > br.y0 && syp - hhp * smax < br.y1)) continue;
+          // a popup trailing the dog steps back past the banner's end (below it would land on the dog)
+          if (pu.follow && pu.follow.trail && br.x0 - hwp * smax - 6 >= SAFE + hwp * smax) sxp = br.x0 - hwp * smax - 6;
+          else syp = br.y1 + hhp * smax + 6;
         }
+        var offB = sxp - preBX; // eased like the vertical offset below
+        pu._offb = pu._offb == null ? offB : pu._offb + (offB - pu._offb) * Math.min(1, frameDtB * 16);
+        sxp = preBX + pu._offb;
         syp = clamp(syp, yMin, yMax);
         var offT = syp - baseY;
         pu._off = pu._off == null ? offT : pu._off + (offT - pu._off) * Math.min(1, frameDtB * 16);
@@ -1652,6 +1677,7 @@
     }
     // screen-space particles (fireworks, embers, shards)
     drawParts(ctx, v, sparts, null, true);
+    if (gflies.length) drawGiftFlies(ctx, v);
     // toast
     if (toastO) {
       var ta = toastO.t < 0.15 ? toastO.t / 0.15 : toastO.t > 1.2 ? (1.6 - toastO.t) / 0.4 : 1;
@@ -1666,6 +1692,24 @@
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   };
+
+  function drawGiftFlies(ctx, v) {
+    var an = DL.UI && DL.UI.giftAnchor ? DL.UI.giftAnchor() : null;
+    var tx = an ? an.x : 48, ty = an ? an.y : 110, isz = an ? an.size : 22;
+    for (var i = 0; i < gflies.length; i++) {
+      var g = gflies[i];
+      if (g.sx == null) { g.sx = v.sx(g.wx); g.sy = v.sy(g.wy); }
+      if (!(v.state === 'flight' || v.state === 'end') || !DL.UI || !DL.UI.drawIcon) continue;
+      var k = clamp(g.t / GFLY_T, 0, 1), e = k * k * (3 - 2 * k);
+      // a gentle arc (control point pulled up toward the top of the screen)
+      var cx = lerp(g.sx, tx, 0.5) - (tx - g.sx) * g.bend, cy = Math.min(g.sy, ty) - 60;
+      var x = (1 - e) * (1 - e) * g.sx + 2 * (1 - e) * e * cx + e * e * tx, y = (1 - e) * (1 - e) * g.sy + 2 * (1 - e) * e * cy + e * e * ty;
+      var sz = lerp(g.golden ? 34 : 28, isz, e) * (k < 0.12 ? backOut(k / 0.12, 2) : 1);
+      ctx.globalAlpha = k > 0.8 ? (1 - k) / 0.2 : 1;
+      DL.UI.drawIcon(ctx, g.golden ? 'star' : 'gift', x, y, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
 
   /* ------------------------------------------------------------ helpers for events */
   function screenFireworks(dur, count) {
@@ -1691,7 +1735,7 @@
     if (e.to === 'title' || e.to === 'select' || e.to === 'gauge') { trail.length = 0; cracks.length = 0; }
     if (e.to === 'title' || e.to === 'select') { while (parts.length) pool.push(parts.pop()); shells.length = 0; sparts.length = 0; banners.length = 0; bqueue.length = 0; popups.length = 0; lens.length = 0; bars = 0; slow.dur = 0; hit = 0; resetWarp(); falk.pending = null; }
   });
-  E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; });
+  E.on('runStart', function () { trail.length = 0; cracks.length = 0; lens.length = 0; shells.length = 0; sparts.length = 0; gflies.length = 0; giftPulseK = 0; });
   E.on('gaugeLock', function (e) {
     var p = P(); if (!p) return;
     if (e.sweet) {
@@ -1799,11 +1843,15 @@
     var p = P(), pvx = p ? p.vx * 0.6 : 0, pvy = p ? p.vy * 0.4 : 0;
     switch (e.type) {
       case 'present':
-        FX.burst('confetti', e.x, e.y, { n: 20, speed: 520, vx: pvx });
-        FX.burst('sparkle', e.x, e.y, { n: 12, speed: 420, vx: pvx, vy: pvy });
-        FX.burst('ring', e.x, e.y, { size: 150, color: 'rgba(255,214,10,0.95)', flat: 1, lw: 8, life: 0.4, add: true, vx: pvx });
+        // keep the hero visible: a small normal-blend ring + confetti/sparkles BEHIND the dog (they used to be a
+        // 150 u additive ring + 20 confetti drawn over it), the counter rides behind/above the flight path and a
+        // gift icon flies up to the HUD GIFTS counter, which pops (FX.giftPulse)
+        FX.burst('confetti', e.x, e.y, { n: 12, speed: 480, vx: pvx, layer: 'back' });
+        FX.burst('sparkle', e.x, e.y, { n: 8, speed: 400, vx: pvx, vy: pvy, layer: 'back' });
+        FX.burst('ring', e.x, e.y, { size: 80, color: 'rgba(255,214,10,0.9)', flat: 1, lw: 6, life: 0.35, vx: pvx, layer: 'back' });
         // one gift counter that updates in place (no stack of GIFT x25 / GIFT x26 popups)
-        FX.popup(e.golden ? 'GOLDEN +' + (e.value || 5) + '!' : e.combo >= 3 ? 'COMBO x' + e.combo + '!' : e.count > 1 ? 'GIFT x' + e.count + '!' : '+1 GIFT', e.x, e.y, { color: '#ffd60a', size: 26 + Math.min(14, (e.count || 1) * 1.5), key: 'gift' });
+        FX.popup(e.golden ? 'GOLDEN +' + (e.value || 5) + '!' : e.combo >= 3 ? 'COMBO x' + e.combo + '!' : e.count > 1 ? 'GIFT x' + e.count + '!' : '+1 GIFT', e.x, e.y, { color: '#ffd60a', size: 26 + Math.min(14, (e.count || 1) * 1.5), key: 'gift', follow: { trail: true } });
+        giftFly(e);
         FX.kick(0, -3);
         break;
       case 'rocket':

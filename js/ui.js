@@ -1391,7 +1391,7 @@
         [['alt', U.fmtAlt(v.player.y), '#fff'], ['speed', UI.fmtSpeed(speed), '#fff'], ['gift', String(w.stats.presents), '#ffd60a']].forEach(function (c, i) {
           var cwd = sw * cws[i];
           if (i) { ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(cx0, pad + 8 * S, 1.5, sh - 16 * S); }
-          icon(ctx, c[0], cx0 + 18 * S, pad + sh / 2, 20 * S);
+          hudIcon(ctx, c[0], cx0 + 18 * S, pad + sh / 2, 20 * S);
           plain(ctx, c[1], cx0 + cwd - 10 * S, pad + sh / 2 + 1, 17 * S, c[2], 'right', 900);
           cx0 += cwd;
         });
@@ -1533,14 +1533,21 @@
     zoneOn = true;
   }
 
+  // the HUD gift icon is where FX flies a picked-up gift to (UI.giftAnchor) and pops when it lands (FX.giftPulse)
+  function hudIcon(ctx, ic, x, y, size) {
+    if (ic !== 'gift') return icon(ctx, ic, x, y, size);
+    hud.giftAt = { x: x, y: y, size: size, t: uiT };
+    icon(ctx, ic, x, y, size * (1 + 0.45 * (DL.FX && DL.FX.giftPulse ? DL.FX.giftPulse() : 0)));
+  }
+  UI.giftAnchor = function () { return hud.giftAt && uiT - hud.giftAt.t < 0.25 ? hud.giftAt : null; };
   function statRow(ctx, ic, val, lbl, x, y, S, lw, col, fs) {
-    icon(ctx, ic, x + 10 * S, y, 20 * S);
+    hudIcon(ctx, ic, x + 10 * S, y, 20 * S);
     plain(ctx, lbl, x + 28 * S, y, 10 * S, '#9fb4d8', 'left', 900);
     plain(ctx, val, x + lw - 24 * S, y + 1, (fs || 19) * S, col || '#fff', 'right', 900);
   }
   function chip(ctx, ic, val, x, y, w, h, S, col) {
     panel(ctx, x, y, w, h, h / 2);
-    icon(ctx, ic, x + h * 0.55, y + h / 2, 18 * S);
+    hudIcon(ctx, ic, x + h * 0.55, y + h / 2, 18 * S);
     plain(ctx, val, x + w - 12 * S, y + h / 2 + 1, 16 * S, col || '#fff', 'right', 900);
   }
 

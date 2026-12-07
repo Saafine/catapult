@@ -814,7 +814,7 @@
               if (p.vy < 0) p.vy *= T.present.fallDamp;
               p.fallT = Math.max(0, p.fallT - 0.25);
               pickup(w, o, { count: w.stats.presents, combo: gc.n, golden: !!o.golden, value: add });
-              part('ring', o.x, o.y, p.vx * 0.6, p.vy * 0.6, 0.45, o.golden ? 150 : 95, o.golden ? '#ffd43b' : '#ffffff', { drag: 3 });
+              if (o.golden) part('ring', o.x, o.y, p.vx * 0.6, p.vy * 0.6, 0.45, 150, '#ffd43b', { drag: 3 }); // plain gifts: FX draws a small ring behind the dog
               for (var s = 0; s < (o.golden ? 14 : 6); s++) part('star', o.x, o.y, p.vx * 0.5 + rnd(-380, 380), p.vy * 0.5 + rnd(-380, 380), rnd(0.4, 0.8), rnd(7, 13), o.golden ? '#ffe066' : '#fff6c2', { drag: 3 });
             }
           }
@@ -2113,7 +2113,9 @@
   var DRAW_FRONT = {
     present: function (ctx, v, o) {
       var P = lerpPos(o, v);
-      var s = o.used ? 1 + o.t * 2.4 : 1, a = o.used ? Math.max(0, 1 - o.t / 0.45) : 1;
+      // a picked-up gift shrinks away in 0.2 s (FX flies its icon to the HUD) instead of swelling to 2x over the dog
+      var s = o.used ? Math.max(0.2, 1 - o.t * 3.5) : 1, a = o.used ? Math.max(0, 1 - o.t / 0.2) : 1;
+      if (a <= 0) return;
       var bob = o.used ? 0 : Math.sin(v.t * 3 + o.seed) * 8;
       at(ctx, v, P[0], P[1] + bob, s * (o.golden ? 1.3 : 1));
       ctx.globalAlpha = a;
