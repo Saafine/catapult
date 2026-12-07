@@ -1728,6 +1728,7 @@
   function towInfo(kind) {
     if (kind === 'ufo') return { ic: 'ufo', col: '#8ce99a', light: '#8ce99a', short: 'UFO', long: 'UFO TOW' };
     if (kind === 'heli') return { ic: 'updraft', col: '#ff922b', light: '#ffc078', short: 'CHOPPER', long: 'CHOPPER RIDE' };
+    if (kind === 'gondola') return { ic: 'updraft', col: '#ff6b6b', light: '#ffc9c9', short: 'GONDOLA', long: 'GONDOLA RIDE' };
     if (/rocket/i.test(kind || '')) return { ic: 'rocket', col: '#ced4da', light: '#e9ecef', short: 'MARS', long: 'MARS RIDE' };
     return { ic: 'sleigh', col: '#ff6b6b', light: '#ffc9c9', short: 'SLEIGH', long: 'SLEIGH RIDE' };
   }

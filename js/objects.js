@@ -114,7 +114,27 @@
     // pacing past Banff: a guaranteed prize ring (8 gifts, one golden, around a rocket) at every signpost past
     // afterKm: its bottom gift on the dog's predicted path, the centre `lift` u above it, placed when the sign is
     // within `lead` u of the right screen edge
-    signRing: { afterKm: 116, lead: 1400, r: 200, lift: 200, minY: 420 }
+    signRing: { afterKm: 116, lead: 1400, r: 200, lift: 200, minY: 420 },
+    // towns as arrival set pieces (fixed places, laid out by the ground cell that holds them; `clear` = the stretch
+    // [x + clear[0], x + clear[1]] kept free of holes, trampolines and other ground pieces)
+    towns: [
+      { type: 'skijump', km: 23.4, name: 'COP', clear: [-1000, 1250] },
+      { type: 'lake', km: 63.9, name: 'Ghost Lake', opts: { w: 3600 }, clear: [-2050, 2050] },
+      { type: 'gondola', km: 115.7, name: 'Banff', clear: [-350, 3700] },
+      { type: 'lake', km: 163.7, name: 'Lake Louise', opts: { w: 2600, variant: 'louise' }, clear: [-1550, 1550] },
+      { type: 'icecastle', km: 163.7, name: 'Lake Louise', clear: [-500, 500] }
+    ],
+    // COP ski jump: the in-run runs from (x0, y0) down to the lip (x1, y1) relative to the object; land on it and
+    // ride it down (accel up to maxV), the lip throws you off at (vx, vy)
+    skijump: { x0: -720, x1: 80, y0: 600, y1: 150, accel: 1500, maxV: 2100, vx: 1700, vy: 1450 },
+    // Ghost Lake / Lake Louise: sliding on the ice skates you up to maxV (accelerates by ax on top of cancelling
+    // the slide friction)
+    lake: { ax: 500, maxV: 1350 },
+    // Banff gondola: cable from the base station to the summit station (len across, top high); touch a cabin to
+    // ride it up at `speed`, thrown off the top with +releaseVx / +releaseVy
+    gondola: { len: 3400, top: 1500, speed: 1100, grab: 110, releaseVx: 800, releaseVy: 700 },
+    // Lake Louise ice castle: its roof (or sliding into its walls) bounces you, up to n times
+    icecastle: { w: 760, h: 300, vy: 2000, vx: 1150, slideVy: 1500, n: 3 }
   });
   function RM() { return (T.spawn && T.spawn.rocket) || 1; }
   /** Perk spawn-chance multiplier at km (1 at the start, falling with distance: TUNE.difficulty). */
@@ -170,6 +190,10 @@
     hay: { w: 240, h: 116, y: 0, n: 2 },
     pine: { w: 220, h: 560, y: 0, sway: 0 },
     avalanche: { w: 900, h: 560, y: 0 },
+    skijump: { w: 2000, h: 600, y: 0 },
+    lake: { w: 3600, h: 40, y: 0 },
+    gondola: { w: 4200, h: 1700, y: 0 },
+    icecastle: { w: 760, h: 300, y: 0, n: 0 },
     satellite: { r: 190, w: 460, h: 460, phase: 'orbit', ang: 0, spin: 0.3, v: 0 }
   };
   O.spawn = function (w, type, x, y, opts) {
@@ -205,7 +229,14 @@
     if (this.inView(x, y, rad || 80)) return null;
     return O.spawn(this.w, type, x, y, opts);
   };
+  function inTown(x, half) {
+    var TW = T.towns || [];
+    for (var i = 0; i < TW.length; i++) { var tx = U.fromKm(TW[i].km); if (x + half > tx + TW[i].clear[0] && x - half < tx + TW[i].clear[1]) return true; }
+    return false;
+  }
+  O._inTown = inTown;
   Cell.prototype.freeGround = function (x, half) {
+    if (inTown(x, half)) return false;   // towns: no holes / trampolines / props in the set piece's stretch
     var g = this.ground;
     for (var j = 0; j < g.length; j++) if (Math.abs(g[j][0] - x) < g[j][1] + half + 140) return false;
     // ground pieces from neighbouring cells reach across the cell edge (a gauntlet's outer hole up to x1 + 240,
@@ -274,6 +305,8 @@
   function genGround(w, i) {
     var r = cellRng(w, i, 0), x0 = i * CHUNK, x1 = x0 + CHUNK, km = U.toKm(x0);
     var c = new Cell(w, r, x0, x1, false);
+    var TW = T.towns || [];
+    for (var ti = 0; ti < TW.length; ti++) { var tx = U.fromKm(TW[ti].km); if (tx >= x0 && tx < x1) O.spawn(w, TW[ti].type, tx, 0, TW[ti].opts ? Object.assign({ town: TW[ti].name }, TW[ti].opts) : { town: TW[ti].name }); }
     if (i === 0) {
       // tutorial: gifts right after the lip, a rising line inviting the first flaps
       for (var a = 0; a < 5; a++) O.spawn(w, 'present', 700 + a * 170, 700 + Math.sin(a / 4 * Math.PI) * 180);
@@ -1151,6 +1184,75 @@
           }
           break;
         }
+        case 'skijump': {
+          // COP ski jump: land on the in-run, ride it down, the lip throws you off
+          var SJ = T.skijump, sjx = p.x - o.x;
+          if (o.ride) {
+            if (!flying || p.crashed || p.tow) { o.ride = false; break; }
+            var sl = (SJ.y0 - SJ.y1) / (SJ.x1 - SJ.x0);
+            var sv = Math.min(SJ.maxV, Math.max(p.vx, 900) + SJ.accel * dt);
+            p.vx = sv; p.vy = -sl * sv; p.y = U.lerp(SJ.y0, SJ.y1, U.clamp((sjx - SJ.x0) / (SJ.x1 - SJ.x0), 0, 1)); p.fallT = 0; p.onGround = false;
+            if (Math.random() < dt * 40) part('snow', p.x - 40, p.y - 10, rnd(-300, -80), rnd(40, 220), rnd(0.4, 0.8), rnd(8, 14), '#ffffff', { g: 500, drag: 1.4 });
+            if (sjx >= SJ.x1) {
+              o.ride = false; o.used = true;
+              p.vx = Math.max(p.vx, SJ.vx); p.vy = SJ.vy * dog.bounce; p.squash = 0.7;
+              for (var sj = 0; sj < 20; sj++) part('snow', p.x + rnd(-60, 60), p.y + rnd(-20, 20), rnd(-200, 300), rnd(-100, 400), rnd(0.6, 1.1), rnd(8, 16), '#ffffff', { g: 600, drag: 1.4 });
+              E.emit('townHook', { kind: 'skijump', town: o.town, x: p.x, y: p.y, obj: o });
+            }
+          } else if (!o.used && flying && !p.meteor && !p.tow && !p.launch && sjx > SJ.x0 && sjx < SJ.x1 - 20) {
+            var iy = U.lerp(SJ.y0, SJ.y1, (sjx - SJ.x0) / (SJ.x1 - SJ.x0));
+            if (p.y <= iy + 14 && p.y > iy - 140 && p.vy <= 0) { o.ride = true; p.y = iy; if (p.frozen > 0) DL.Game.thaw(true); E.emit('townHook', { kind: 'skijumpIn', town: o.town, x: p.x, y: p.y, obj: o }); }
+          }
+          break;
+        }
+        case 'lake': {
+          // frozen lake: sliding on it skates you up to TUNE.lake.maxV (no holes in it: TUNE.towns clear)
+          if (flying && p.onGround && !p.tow && Math.abs(p.x - o.x) < o.w / 2) {
+            var LK = T.lake;
+            p.vx += (p.vx < LK.maxV ? CFG.SLIDE_DECEL + LK.ax : CFG.SLIDE_DECEL) * dt;
+            if (!o.hit) { o.hit = true; E.emit('townHook', { kind: 'skate', town: o.town, x: p.x, y: p.y, obj: o }); }
+            if (Math.random() < dt * 25) part('snow', p.x - 50, 6, rnd(-260, -60), rnd(20, 120), rnd(0.3, 0.6), rnd(6, 10), '#e7f5ff', { g: 400, drag: 1.6 });
+          }
+          break;
+        }
+        case 'gondola': {
+          // Banff gondola: touch a cabin on the way up and ride it to the summit
+          var GD = T.gondola, GC = gondCable(o);
+          if (p.tow && p.tow.obj === o) {
+            o.rideS = Math.min(1, o.rideS + GD.speed * dt / GC.L);
+            var gx = o.x + GC.ax + GC.c * GC.L * o.rideS, gy = GC.ay + GC.s * GC.L * o.rideS - 110;
+            p.vx = GD.speed * GC.c + (gx - p.x) * 5; p.vy = GD.speed * GC.s + (gy - p.y) * 5; p.fallT = 0;
+          } else if (!o.used && flying && !p.meteor && !p.tow && !p.launch) {
+            var gdx = p.x - (o.x + GC.ax), gdy = p.y - (GC.ay - 110), along = gdx * GC.c + gdy * GC.s, perp = -gdx * GC.s + gdy * GC.c, gs = along / GC.L;
+            if (gs > 0.03 && gs < 0.85 && Math.abs(perp) < GD.grab) {
+              o.used = true; o.rideS = gs;
+              if (p.frozen > 0) DL.Game.thaw(true);
+              p.boost = null; p.slip = null; p.onGround = false;
+              p.tow = { kind: 'gondola', t: (1 - gs) * GC.L / GD.speed, vx: GD.speed * GC.c, vy: GD.speed * GC.s, releaseVx: GD.releaseVx, releaseVy: GD.releaseVy, obj: o };
+              E.emit('tow', { kind: 'gondola', phase: 'start', x: p.x, y: p.y });
+              E.emit('townHook', { kind: 'gondola', town: o.town, x: p.x, y: p.y, obj: o });
+            }
+          }
+          break;
+        }
+        case 'icecastle': {
+          // Lake Louise ice castle: a bouncy roof (or slide into its walls), up to TUNE.icecastle.n times
+          var IC = T.icecastle;
+          if (o.phase === 'boing' && o.t > 0.6) o.phase = 'done';
+          if (o.cd > 0) o.cd -= dt;
+          if (flying && !p.meteor && !p.tow && (o.n || 0) < IC.n && !(o.cd > 0) && Math.abs(p.x - o.x) < o.w / 2 + 20 &&
+            ((p.vy < 0 && p.y < o.h + 20 && p.y > o.h - 220) || (p.onGround && p.y < o.h))) {
+            var cimp = Math.max(0, -p.vy);
+            o.n = (o.n || 0) + 1; o.cd = 0.5; o.phase = 'boing'; o.t = 0;
+            p.vy = (p.onGround ? IC.slideVy : Math.max(IC.vy, cimp * 0.8)) * dog.bounce;
+            p.vx = Math.max(p.vx, IC.vx); p.onGround = false; p.squash = 0.8;
+            if (p.frozen > 0) DL.Game.thaw(true);
+            w.stats.bounces++;
+            for (var ic = 0; ic < 18; ic++) part('snow', o.x + rnd(-200, 200), o.h + rnd(-40, 40), rnd(-300, 300), rnd(100, 500), rnd(0.6, 1.2), rnd(8, 16), Math.random() < 0.5 ? '#ffffff' : '#a5d8ff', { g: 600, drag: 1.3 });
+            E.emit('townHook', { kind: 'castle', town: o.town, n: o.n, x: p.x, y: p.y, obj: o });
+          }
+          break;
+        }
         case 'avalanche': {
           // rolling powder cloud across the road: slows you down and chills you fast (fly over it)
           if (flying && !p.meteor && !p.tow && Math.abs(p.x - o.x) < o.w / 2 && p.y < o.h) {
@@ -1399,6 +1501,10 @@
       case 'hay': return [x - 150, x + 150, -20, 270];
       case 'pine': return [x - 150, x + 150, -20, 620];
       case 'avalanche': return [x - o.w / 2 - 880, x + o.w / 2 + 120, -20, 1520];
+      case 'skijump': return [x + T.skijump.x0 - 190, x + T.skijump.x1 + 1040, -20, T.skijump.y0 + 300];
+      case 'lake': return [x - o.w / 2 - 20, x + o.w / 2 + 20, -70, 230];
+      case 'gondola': return [x - 200, x + T.gondola.len + 700, -20, T.gondola.top + 240];
+      case 'icecastle': return [x - o.w / 2 - 40, x + o.w / 2 + 70, -20, o.h + 380];
       case 'chinook': return [x - o.w * 0.6, x + o.w * 0.6, y - o.h * 0.5 - 70, y + o.h * 0.5 + 90];
       case 'sleigh': return [x - 150, x + 620, y - 100, y + 190];
       case 'storm': k = o.r / 250; return [x - 340 * k, x + 340 * k, y - 320 * k, y + 230 * k];
@@ -1414,13 +1520,14 @@
     return [x - 150, x + 150, y - 150, y + 150];
   };
 
+  var EXT_DRAW = { spaceRocket: 1, avalanche: 1, skijump: 1, lake: 1, gondola: 1, icecastle: 1 };   // culled by O.extent
   O.draw = function (ctx, v, layer) {
     var w = v.world, list = w.objects || [];
     var D = layer === 'back' ? DRAW_BACK : DRAW_FRONT;
     for (var i = 0; i < list.length; i++) {
       var o = list[i], fn = D[o.type];
       if (!fn) continue;
-      if (o.type === 'spaceRocket' || o.type === 'avalanche') { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
+      if (EXT_DRAW[o.type]) { var e = O.extent(o); if (e[1] < v.left - 200 || e[0] > v.right + 200 || e[2] > v.top + 200 || e[3] < v.bottom - 200) continue; }
       else if (!visible(v, o, o.type === 'ufo' || o.type === 'sleigh' ? 1200 : 700)) continue;
       if (O._trace) O._trace(o, layer); // debug/QA hook: which objects were drawn this frame (pop-in checks)
       ctx.save();
@@ -2549,6 +2656,10 @@
       at(ctx, v, o.x, 0);
       drawAvalanche(ctx, v.t + (o.seed || 0) * 0.01, o);
     },
+    skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
+    lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
+    gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w); },
+    icecastle: function (ctx, v, o) { at(ctx, v, o.x, 0); drawIceCastle(ctx, v.t, o); },
     bear: function (ctx, v, o) {
       at(ctx, v, o.x, 0);
       var kick = o.phase === 'kick' ? Math.min(1, o.t / 0.18) * Math.max(0, 1 - Math.max(0, o.t - 0.5) / 0.7) : 0;
@@ -3211,6 +3322,191 @@
 
   /* ---- biome set pieces (round 2): ranch hay bales, forest springy pine + moose, mountain avalanche + ram */
   var INK = '#26324a';
+  /* ------------------------------------------------------------ town set pieces (arrival landmarks) */
+  function townHash(k, s) { var x = Math.sin(k * 127.1 + s * 311.7) * 43758.5453; return x - Math.floor(x); }
+  // COP ski jump: steel tower + in-run on trusses down to the take-off lip, snowy landing hill (anchored at o.x, 0)
+  function drawSkiJump(c, t, o) {
+    var SJ = T.skijump, x0 = SJ.x0, x1 = SJ.x1, y0 = -SJ.y0, y1 = -SJ.y1, k;
+    var slopeY = function (x) { return U.lerp(y0, y1, U.clamp((x - x0) / (x1 - x0), 0, 1)); };
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    // landing hill
+    c.fillStyle = '#f4f8ff';
+    c.beginPath(); c.moveTo(x1 - 60, 0); c.lineTo(x1 - 60, y1 + 60); c.bezierCurveTo(x1 + 220, y1 + 70, x1 + 560, -16, x1 + 1020, 0); c.closePath(); c.fill();
+    c.strokeStyle = '#b8c8dc'; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(x1 - 60, y1 + 60); c.bezierCurveTo(x1 + 220, y1 + 70, x1 + 560, -16, x1 + 1020, 0); c.stroke();
+    c.strokeStyle = 'rgba(224,49,49,0.7)'; c.lineWidth = 3;   // K-point marks
+    [0.35, 0.55].forEach(function (f) { var mx = x1 + 1020 * f; c.beginPath(); c.moveTo(mx, -6 - (1 - f) * 80); c.lineTo(mx + 30, -8 - (1 - f) * 74); c.stroke(); });
+    // truss legs + braces under the in-run
+    var legs = [];
+    for (k = 0; k <= 6; k++) { var lx = U.lerp(x0 + 50, x1 - 30, k / 6); legs.push([lx, slopeY(lx) + 16]); }
+    c.strokeStyle = '#6b7487'; c.lineWidth = 3;
+    for (k = 0; k < legs.length - 1; k++) { c.beginPath(); c.moveTo(legs[k][0], legs[k][1]); c.lineTo(legs[k + 1][0], 0); c.moveTo(legs[k][0], 0); c.lineTo(legs[k + 1][0], legs[k + 1][1]); c.stroke(); }
+    c.strokeStyle = INK; c.lineWidth = 9;
+    for (k = 0; k < legs.length; k++) { c.beginPath(); c.moveTo(legs[k][0], legs[k][1]); c.lineTo(legs[k][0], 0); c.stroke(); }
+    c.strokeStyle = '#8f9bb0'; c.lineWidth = 5;
+    for (k = 0; k < legs.length; k++) { c.beginPath(); c.moveTo(legs[k][0], legs[k][1]); c.lineTo(legs[k][0], -2); c.stroke(); }
+    // the tower: lattice legs, a start hut on top, the in-run starts from its deck
+    var tx = x0 - 70, tw = 150, top = y0 - 30;
+    c.strokeStyle = INK; c.lineWidth = 10;
+    c.beginPath(); c.moveTo(tx - tw / 2 - 20, 0); c.lineTo(tx - tw / 2 + 6, top); c.moveTo(tx + tw / 2 + 20, 0); c.lineTo(tx + tw / 2 - 6, top); c.stroke();
+    c.strokeStyle = '#8f9bb0'; c.lineWidth = 4;
+    for (var by = 0; by > top + 40; by -= 90) { c.beginPath(); c.moveTo(tx - tw / 2 - 10, by); c.lineTo(tx + tw / 2 + 10, by - 90); c.moveTo(tx + tw / 2 + 10, by); c.lineTo(tx - tw / 2 - 10, by - 90); c.stroke(); }
+    // start hut
+    c.fillStyle = '#e03131'; c.strokeStyle = INK; c.lineWidth = 4;
+    rr(c, tx - 90, top - 110, 180, 110, 10); c.fill(); c.stroke();
+    c.fillStyle = '#cfe8ff'; rr(c, tx - 66, top - 86, 50, 40, 6); c.fill(); c.stroke(); rr(c, tx + 14, top - 86, 50, 40, 6); c.fill(); c.stroke();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(tx - 104, top - 106); c.quadraticCurveTo(tx, top - 140, tx + 104, top - 106); c.lineTo(tx + 104, top - 96); c.lineTo(tx - 104, top - 96); c.closePath(); c.fill();
+    // flagpole with a maple-leaf flag
+    c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.moveTo(tx + 70, top - 120); c.lineTo(tx + 70, top - 250); c.stroke();
+    var wv = Math.sin(t * 5) * 6;
+    c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(tx + 72, top - 248); c.quadraticCurveTo(tx + 120, top - 252 + wv, tx + 168, top - 246); c.lineTo(tx + 168, top - 196); c.quadraticCurveTo(tx + 120, top - 202 + wv, tx + 72, top - 198); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#e03131'; c.fillRect(tx + 73, top - 247, 22, 48); c.fillRect(tx + 146, top - 245, 21, 47);
+    c.beginPath(); c.arc(tx + 120, top - 222 + wv * 0.5, 11, 0, TAU); c.fill();
+    // in-run deck: ink rim, snow track, two grooves, red side rail, then the lip
+    c.beginPath(); c.moveTo(x0 - 40, y0); c.lineTo(x1, y1); c.quadraticCurveTo(x1 + 50, y1 + 4, x1 + 90, y1 - 14);
+    c.strokeStyle = INK; c.lineWidth = 30; c.stroke();
+    c.strokeStyle = '#f4f8ff'; c.lineWidth = 20; c.stroke();
+    c.strokeStyle = '#e03131'; c.lineWidth = 5;
+    c.beginPath(); c.moveTo(x0 - 40, y0 + 12); c.lineTo(x1, y1 + 12); c.quadraticCurveTo(x1 + 50, y1 + 16, x1 + 90, y1 - 2); c.stroke();
+    c.strokeStyle = 'rgba(120,150,190,0.7)'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(x0 - 30, y0 - 5); c.lineTo(x1, y1 - 5); c.stroke();
+    // big SKI JUMP board on the tower
+    c.fillStyle = '#ffffff'; c.strokeStyle = INK; c.lineWidth = 4; rr(c, tx - 100, top + 40, 200, 64, 10); c.fill(); c.stroke();
+    c.fillStyle = '#e03131'; c.font = '900 34px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('SKI JUMP', tx, top + 73);
+    if (!o.used && !o.ride) {
+      // bobbing "land here" arrow over the middle of the in-run
+      var mx2 = U.lerp(x0, x1, 0.42), my = slopeY(mx2) - 120 + Math.sin(t * 6) * 12;
+      c.fillStyle = 'rgba(255,212,59,' + (0.75 + 0.25 * Math.sin(t * 10)) + ')'; c.strokeStyle = '#5c3b14'; c.lineWidth = 5;
+      c.beginPath(); c.moveTo(mx2 - 30, my - 36); c.lineTo(mx2 + 30, my - 36); c.lineTo(mx2 + 30, my); c.lineTo(mx2 + 52, my); c.lineTo(mx2, my + 44); c.lineTo(mx2 - 52, my); c.lineTo(mx2 - 30, my); c.closePath(); c.fill(); c.stroke();
+      c.font = '900 30px system-ui, sans-serif'; c.lineWidth = 6; c.strokeStyle = '#3d2a05'; c.strokeText('LAND ON THE IN-RUN!', mx2, my - 66);
+      c.fillStyle = '#ffd43b'; c.fillText('LAND ON THE IN-RUN!', mx2, my - 66);
+    }
+  }
+  // frozen lake: an ice sheet over the near snow (the dog slides on its far edge), skate marks, ice-fishing huts
+  function drawLake(c, t, o) {
+    var hw = o.w / 2, k;
+    if (o.variant !== 'louise') {
+      var HUT = [['#e03131', -0.34], ['#1c7ed6', 0.12], ['#f59f00', 0.36]];
+      for (k = 0; k < HUT.length; k++) {
+        var hx = HUT[k][1] * o.w;
+        c.fillStyle = HUT[k][0]; c.strokeStyle = INK; c.lineWidth = 4;
+        c.fillRect(hx - 50, -78, 100, 78); c.strokeRect(hx - 50, -78, 100, 78);
+        c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(hx - 62, -74); c.lineTo(hx, -120); c.lineTo(hx + 62, -74); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = '#3b2a1e'; c.fillRect(hx - 14, -48, 28, 48);
+        c.strokeStyle = 'rgba(200,210,225,0.8)'; c.lineWidth = 6; c.beginPath(); c.moveTo(hx + 30, -120); c.quadraticCurveTo(hx + 40 + Math.sin(t * 2 + k) * 10, -170, hx + 26, -210); c.stroke();
+      }
+    }
+    var g = c.createLinearGradient(0, -10, 0, 64); g.addColorStop(0, '#eef8fe'); g.addColorStop(0.5, '#c4e2f4'); g.addColorStop(1, '#94c3e2');
+    c.fillStyle = g; c.strokeStyle = '#7fb0d0'; c.lineWidth = 3;
+    rr(c, -hw, -10, 2 * hw, 74, 37); c.fill(); c.stroke();
+    // cracks + skate swirls + glints
+    c.strokeStyle = 'rgba(255,255,255,0.85)'; c.lineWidth = 2.5;
+    var n = Math.floor(o.w / 260);
+    for (k = 0; k < n; k++) {
+      var sx = -hw + 120 + k * 260 + townHash(k, 1) * 80, sy = 8 + townHash(k, 2) * 40;
+      c.beginPath(); c.moveTo(sx, sy); c.bezierCurveTo(sx + 60, sy - 18, sx + 120, sy + 22, sx + 190, sy + 4); c.stroke();
+    }
+    c.strokeStyle = 'rgba(70,120,160,0.35)'; c.lineWidth = 2;
+    for (k = 0; k < n / 2; k++) { var cx = -hw + 260 + k * 520 + townHash(k, 3) * 160; c.beginPath(); c.moveTo(cx, 20); c.lineTo(cx + 24, 34); c.lineTo(cx + 12, 52); c.stroke(); }
+    c.fillStyle = '#ffffff';
+    for (k = 0; k < n; k++) { var gx = -hw + 80 + k * 260 + townHash(k, 4) * 200, tw = Math.sin(t * 3 + k * 1.9); if (tw > 0.5) { var L = (tw - 0.5) * 22; c.fillRect(gx - L, 30, L * 2, 2); c.fillRect(gx - 1, 31 - L, 2, L * 2); } }
+  }
+  // Banff gondola: base station, cable on a lattice tower up to the summit station on a crag, cabins going up
+  function gondCable(o) {
+    var GD = T.gondola, ax = 110, ay = 210, bx = GD.len - 120, by = GD.top + 120, dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
+    return { ax: ax, ay: ay, bx: bx, by: by, L: L, c: dx / L, s: dy / L };
+  }
+  function gondCabin(c, x, y, sw) {
+    c.strokeStyle = INK; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + sw, y + 40); c.stroke();
+    c.fillStyle = '#e03131'; rr(c, x + sw - 76, y + 40, 152, 120, 22); c.fill(); c.stroke();
+    c.fillStyle = '#cfe8ff'; rr(c, x + sw - 60, y + 58, 120, 50, 10); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.6)'; c.fillRect(x + sw - 52, y + 62, 18, 40);
+    c.fillStyle = '#ffffff'; c.fillRect(x + sw - 76, y + 122, 152, 8);
+  }
+  function drawGondola(c, t, o, w) {
+    var GD = T.gondola, C2 = gondCable(o), len = GD.len, top = GD.top, k;
+    c.lineJoin = 'round';
+    // summit crag
+    c.fillStyle = '#7b8494'; c.strokeStyle = INK; c.lineWidth = 5;
+    c.beginPath(); c.moveTo(len - 620, 0); c.lineTo(len - 380, -top * 0.55); c.lineTo(len - 220, -top * 0.82); c.lineTo(len - 170, -top + 6); c.lineTo(len + 190, -top + 6);
+    c.lineTo(len + 280, -top * 0.7); c.lineTo(len + 460, -top * 0.38); c.lineTo(len + 680, 0); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#9aa3b3'; c.beginPath(); c.moveTo(len - 170, -top + 6); c.lineTo(len + 190, -top + 6); c.lineTo(len + 280, -top * 0.7); c.lineTo(len + 120, -top * 0.5); c.lineTo(len + 60, 0); c.lineTo(len - 140, 0); c.closePath(); c.fill();
+    c.fillStyle = '#ffffff';
+    [[len - 300, -top * 0.66, 70], [len + 240, -top * 0.62, 60], [len + 420, -top * 0.36, 70], [len - 460, -top * 0.3, 80]].forEach(function (s) { c.beginPath(); c.moveTo(s[0] - s[2], s[1] + 26); c.quadraticCurveTo(s[0], s[1] - 18, s[0] + s[2], s[1] + 20); c.closePath(); c.fill(); });
+    // summit station
+    c.fillStyle = '#8a5a3c'; c.strokeStyle = INK; c.lineWidth = 4;
+    c.fillRect(len - 170, -top - 150, 340, 156); c.strokeRect(len - 170, -top - 150, 340, 156);
+    c.fillStyle = '#cfe8ff'; for (k = 0; k < 4; k++) { c.fillRect(len - 150 + k * 80, -top - 120, 60, 54); c.strokeRect(len - 150 + k * 80, -top - 120, 60, 54); }
+    c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(len - 196, -top - 146); c.lineTo(len, -top - 216); c.lineTo(len + 196, -top - 146); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#ffffff'; c.strokeStyle = INK; rr(c, len - 110, -top - 44, 220, 40, 8); c.fill(); c.stroke();
+    c.fillStyle = '#1c4f8a'; c.font = '900 24px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('SUMMIT', len, -top - 23);
+    // mid tower
+    var ms = 0.5, mx = C2.ax + C2.c * C2.L * ms, my = C2.ay + C2.s * C2.L * ms;
+    c.strokeStyle = INK; c.lineWidth = 9; c.beginPath(); c.moveTo(mx - 70, 0); c.lineTo(mx - 16, -my + 30); c.moveTo(mx + 70, 0); c.lineTo(mx + 16, -my + 30); c.stroke();
+    c.strokeStyle = '#8f9bb0'; c.lineWidth = 3;
+    for (var hy = 0; hy > -my + 90; hy -= 110) { var f0 = -hy / my, f1 = (-hy + 110) / my, w0 = 70 - 54 * f0, w1 = 70 - 54 * Math.min(1, f1); c.beginPath(); c.moveTo(mx - w0, hy); c.lineTo(mx + w1, hy - 110); c.moveTo(mx + w0, hy); c.lineTo(mx - w1, hy - 110); c.stroke(); }
+    c.strokeStyle = INK; c.lineWidth = 8; c.beginPath(); c.moveTo(mx - 60, -my + 30); c.lineTo(mx + 60, -my + 30); c.stroke();
+    // base station
+    c.fillStyle = '#8a5a3c'; c.strokeStyle = INK; c.lineWidth = 4;
+    c.fillRect(-160, -220, 320, 220); c.strokeRect(-160, -220, 320, 220);
+    c.fillStyle = '#cfe8ff'; c.fillRect(-130, -180, 260, 70); c.strokeRect(-130, -180, 260, 70);
+    c.fillStyle = '#3b2a1e'; c.fillRect(-40, -90, 80, 90);
+    c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-186, -214); c.lineTo(0, -290); c.lineTo(186, -214); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#ffffff'; rr(c, -130, -262, 260, 44, 10); c.fill(); c.stroke();
+    c.fillStyle = '#e03131'; c.font = '900 26px system-ui, sans-serif'; c.fillText('GONDOLA', 0, -239);
+    // cable
+    c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.moveTo(C2.ax, -C2.ay); c.lineTo(C2.bx, -C2.by); c.stroke();
+    // cabins going up (cosmetic loop) + the dog's own cabin
+    var riding = w && w.player && w.player.tow && w.player.tow.obj === o;
+    for (k = 0; k < 3; k++) {
+      var s = ((t * GD.speed * 0.35 / C2.L + k / 3) % 1 + 1) % 1;
+      if (s < 0.05 || s > 0.95 || (riding && Math.abs(s - o.rideS) < 0.08)) continue;
+      gondCabin(c, C2.ax + C2.c * C2.L * s, -(C2.ay + C2.s * C2.L * s), 0);
+    }
+    if (riding) gondCabin(c, C2.ax + C2.c * C2.L * o.rideS, -(C2.ay + C2.s * C2.L * o.rideS), Math.sin(t * 3) * 6);
+    if (!o.used) {
+      var lx = C2.ax + C2.c * C2.L * 0.22, ly = -(C2.ay + C2.s * C2.L * 0.22) - 70 + Math.sin(t * 5) * 10;
+      c.font = '900 30px system-ui, sans-serif'; c.lineWidth = 6; c.strokeStyle = '#3d2a05'; c.strokeText('GRAB THE GONDOLA ↗', lx, ly);
+      c.fillStyle = '#ffd43b'; c.fillText('GRAB THE GONDOLA ↗', lx, ly);
+    }
+  }
+  // Lake Louise ice castle: ice-block walls with crenellations, three towers with icy cone roofs, a bouncy roof
+  function drawIceCastle(c, t, o) {
+    var hw = o.w / 2, wh = o.h - 30, k;
+    var b = o.phase === 'boing' ? Math.sin(o.t * 24) * Math.max(0, 1 - o.t * 1.6) : 0;
+    c.scale(1 + b * 0.04, 1 - b * 0.08);
+    c.lineJoin = 'round';
+    function tower(x, tw, th) {
+      var g = c.createLinearGradient(x - tw / 2, 0, x + tw / 2, 0); g.addColorStop(0, '#bfe4fb'); g.addColorStop(1, '#e8f6ff');
+      c.fillStyle = g; c.strokeStyle = '#4a7ea8'; c.lineWidth = 4;
+      c.fillRect(x - tw / 2, -th, tw, th); c.strokeRect(x - tw / 2, -th, tw, th);
+      c.fillStyle = '#d0ebff'; c.beginPath(); c.moveTo(x - tw / 2 - 16, -th); c.lineTo(x, -th - tw * 1.1); c.lineTo(x + tw / 2 + 16, -th); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.8)'; c.beginPath(); c.moveTo(x - 6, -th - tw * 1.02); c.lineTo(x - tw / 2 + 4, -th - 4); c.lineTo(x - tw / 4, -th - 4); c.closePath(); c.fill();
+      c.fillStyle = '#4a7ea8'; rr(c, x - 14, -th + 30, 28, 44, 14); c.fill();
+      c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.moveTo(x, -th - tw * 1.1); c.lineTo(x, -th - tw * 1.1 - 60); c.stroke();
+      c.fillStyle = '#e03131'; c.beginPath(); c.moveTo(x, -th - tw * 1.1 - 60); c.lineTo(x + 44, -th - tw * 1.1 - 50 + Math.sin(t * 6 + x) * 4); c.lineTo(x, -th - tw * 1.1 - 38); c.closePath(); c.fill();
+    }
+    tower(-hw + 70, 120, wh + 110); tower(hw - 70, 120, wh + 110); tower(0, 150, wh + 170);
+    // wall
+    var g2 = c.createLinearGradient(0, -wh, 0, 0); g2.addColorStop(0, '#e3f6ff'); g2.addColorStop(1, '#9ccdf0');
+    c.fillStyle = g2; c.strokeStyle = '#4a7ea8'; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-hw, 0); c.lineTo(-hw, -wh);
+    for (var cx = -hw; cx < hw - 1; cx += 76) { c.lineTo(cx, -wh - 34); c.lineTo(cx + 40, -wh - 34); c.lineTo(cx + 40, -wh); c.lineTo(Math.min(hw, cx + 76), -wh); }
+    c.lineTo(hw, 0); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 2;
+    for (var ry = -50, row = 0; ry > -wh; ry -= 50, row++) { c.beginPath(); c.moveTo(-hw + 4, ry); c.lineTo(hw - 4, ry); c.stroke(); for (var bx = -hw + (row % 2 ? 45 : 0) + 90; bx < hw - 10; bx += 90) { c.beginPath(); c.moveTo(bx, ry); c.lineTo(bx, ry + 50); c.stroke(); } }
+    // gate
+    c.fillStyle = '#4f7da6'; c.strokeStyle = '#2f5a80'; c.lineWidth = 4;
+    c.beginPath(); c.moveTo(-70, 0); c.lineTo(-70, -110); c.arc(0, -110, 70, Math.PI, 0); c.lineTo(70, 0); c.closePath(); c.fill(); c.stroke();
+    // BOUNCY ICE CASTLE banner
+    c.fillStyle = '#ffffff'; c.strokeStyle = INK; c.lineWidth = 4; rr(c, -190, -wh + 12, 380, 52, 12); c.fill(); c.stroke();
+    c.fillStyle = '#1c7ed6'; c.font = '900 30px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('BOUNCY ICE CASTLE', 0, -wh + 39);
+    // twinkles
+    c.fillStyle = '#ffffff';
+    for (k = 0; k < 7; k++) { var tw2 = Math.sin(t * 3.2 + k * 2.3); if (tw2 < 0.55) continue; var L = (tw2 - 0.55) * 34, sx = -hw + 40 + townHash(k, 7) * (o.w - 80), sy = -40 - townHash(k, 8) * (wh + 80); c.fillRect(sx - L, sy - 1, L * 2, 2); c.fillRect(sx - 1, sy - L, 2, L * 2); }
+  }
+
   // a stack of round hay bales seen end-on (n = 2 side by side, 3 = a little pyramid), anchored at the ground
   function haySprite(n) {
     return sprite('hay' + n, 300, 280, 150, 262, function (c) {

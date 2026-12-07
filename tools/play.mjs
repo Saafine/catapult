@@ -1047,6 +1047,62 @@ const SCENARIOS = {
     await page.evaluate(() => DL.debug.setTimeScale(1));
   },
 
+  async towns(page) {
+    // towns as arrival set pieces (TUNE.towns): COP ski jump, Ghost Lake skating, Banff gondola, Lake Louise ice castle
+    const r = await page.evaluate(() => {
+      const D = DL.debug, G = DL.Game, O = DL.Objects, U = DL.U, T = O.TUNE, out = { ev: [] };
+      DL.events.on('townHook', (e) => out.ev.push(e.kind));
+      DL.events.on('tow', (e) => out.ev.push('tow:' + e.kind + ':' + e.phase));
+      const town = (type) => T.towns.find((t) => t.type === type);
+      const at = (type, dx, y, vx, vy) => {
+        const tw = town(type), X = U.fromKm(tw.km);
+        D.teleport({ x: X + dx, y, vx, vy }); D.clearObjects();
+        D.setPlayer({ stamina: 0, slip: null, wings: 0, boost: null, cold: 0, frozen: 0, launch: null, onGround: false });
+        return O.spawn(G.world, type, X, 0, Object.assign({ town: tw.name }, tw.opts || {}));
+      };
+      const P = () => G.world.player;
+      // ski jump: come down onto the in-run, ride it, get thrown off the lip
+      let o = at('skijump', -620, 760, 900, -500);
+      D.fastForward(3, () => o.used); out.ski = { used: !!o.used, vx: Math.round(P().vx), vy: Math.round(P().vy), y: Math.round(P().y) };
+      // ...but sliding along the snow under it does nothing
+      o = at('skijump', -900, 0, 900, 0); D.setPlayer({ onGround: true, mode: 'slide' }); D.fastForward(1.2, () => o.ride); out.skiUnder = !!(o.ride || o.used);
+      // Ghost Lake: sliding on the ice speeds the dog up
+      o = at('lake', -o.w / 2 + 200, 0, 700, 0); D.setPlayer({ onGround: true, mode: 'slide' });
+      D.fastForward(1.5, () => false); out.lake = { vx: Math.round(P().vx), onGround: P().onGround };
+      // Banff gondola: fly into a cabin's path, ride to the summit, get thrown off the top
+      o = at('gondola', 0, 0, 0, 0);
+      { const GD = T.gondola, ax = 110, ay = 210, bx = GD.len - 120, by = GD.top + 120, s = 0.3; D.teleport({ x: o.x + ax + (bx - ax) * s - 20, y: ay + (by - ay) * s - 110, vx: 900, vy: 0 }); }
+      D.fastForward(0.2, () => P().tow); out.gTow = P().tow && P().tow.kind;
+      D.fastForward(6, () => !P().tow); out.gond = { used: !!o.used, y: Math.round(P().y), vx: Math.round(P().vx), vy: Math.round(P().vy) };
+      // Lake Louise ice castle: land on the roof -> bounce, up to n times
+      o = at('icecastle', -100, 600, 700, -600);
+      D.fastForward(2, () => o.n > 0); out.castle = { n: o.n, vy: Math.round(P().vy) };
+      // town stretches are kept clear of holes / trampolines / ground pieces
+      let bad = 0;
+      for (let s = 0; s < 6; s++) {
+        D.startRun({ dog: 'maple', seed: 900 + s }); const w = G.world; w.objects = []; w.genCells = {};
+        T.towns.forEach((t) => { const i = Math.floor(U.fromKm(t.km) / 2400); for (let k = i - 2; k <= i + 3; k++) O._genCell(w, k, 0); });
+        w.objects.forEach((ob) => { if (/^(hole|trampoline|hay|pine|avalanche|reindeer)$/.test(ob.type) && O._inTown(ob.x, 0)) bad++; });
+        out.placed = T.towns.every((t) => w.objects.some((ob) => ob.type === t.type && Math.abs(ob.x - U.fromKm(t.km)) < 1));
+      }
+      out.bad = bad;
+      return out;
+    });
+    console.log('   towns:', JSON.stringify(r));
+    check(r.ski.used && r.ski.vy > 1200 && r.ski.vx >= 1600 && r.ev.includes('skijump'), 'COP ski jump: land on the in-run, ride it, launch off the lip (' + JSON.stringify(r.ski) + ')');
+    check(!r.skiUnder, 'sliding under the ski jump does nothing');
+    check(r.lake.vx > 1100 && r.ev.includes('skate'), 'Ghost Lake: sliding on the ice skates the dog faster (' + JSON.stringify(r.lake) + ')');
+    check(r.gTow === 'gondola' && r.gond.used && r.gond.y > 1300 && r.ev.includes('tow:gondola:end'), 'Banff gondola: ride a cabin to the summit (' + JSON.stringify(r.gond) + ')');
+    check(r.castle.n === 1 && r.castle.vy > 1800 && r.ev.includes('castle'), 'Lake Louise ice castle roof bounces (' + JSON.stringify(r.castle) + ')');
+    check(r.placed && r.bad === 0, 'every town set piece is laid out by its ground cell, with no holes / pads in its stretch (' + r.bad + ')');
+    for (const [type, dx, y] of [['skijump', -500, 700], ['lake', 0, 260], ['gondola', 1700, 1100], ['icecastle', -200, 420]]) {
+      await page.evaluate(([type, dx, y]) => { const D = DL.debug, U = DL.U, O = DL.Objects, tw = O.TUNE.towns.find((t) => t.type === type), X = U.fromKm(tw.km); D.teleport({ x: X + dx, y, vx: 1100, vy: 0 }); D.clearObjects(); if (type === 'icecastle') O.spawn(DL.Game.world, 'lake', X, 0, Object.assign({}, O.TUNE.towns.find((t) => t.variant === 'louise' || (t.opts && t.opts.variant === 'louise')).opts)); O.spawn(DL.Game.world, type, X, 0, Object.assign({ town: tw.name }, tw.opts || {})); D.setTimeScale(0.0001); }, [type, dx, y]);
+      await sleep(250);
+      await snap(page, 'town-' + type);
+      await page.evaluate(() => DL.debug.setTimeScale(1));
+    }
+  },
+
   async santa(page) {
     // Santa hat on the sled ride; it flies off at takeoff and lands on the roof / snow
     await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, jumpQuality: 'perfect' }); DL.debug.fastForward(15, () => DL.Game.world.ramp.cue); DL.debug.setTimeScale(0.0001); });
@@ -1792,7 +1848,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'coach', 'chromepos', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;

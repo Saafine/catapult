@@ -1242,7 +1242,7 @@
     } else if (p.tow && p.tow.kind === 'heli') {
       P.mode = 'ufo'; P.expr = 'happy'; P.mouth = 'grin'; P.speed = 700;      // dangling from the skids, loving it
       angle = Math.sin(t * 2.2) * 0.2;
-    } else if (p.tow && p.tow.kind === 'sleigh') {
+    } else if (p.tow && (p.tow.kind === 'sleigh' || p.tow.kind === 'gondola')) {
       P.mode = 'sleigh'; P.expr = 'happy'; P.mouth = 'grin';
     } else if (p.tumble > 0) {
       P.mode = 'tumble'; P.expr = 'dizzy'; P.mouth = 'o';

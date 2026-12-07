@@ -1890,6 +1890,15 @@
     FX.burst('puff', e.x, e.y, { n: 8, speed: 300 });
     FX.shake(0.2); FX.kick(0, -8);
   });
+  // towns as set pieces (objects.js townHook)
+  E.on('townHook', function (e) {
+    if (!e) return;
+    if (e.kind === 'skijump') { FX.banner('SKI JUMP!', { color: '#ffffff', stroke: '#c92a2a', size: 64, sub: 'Canada Olympic Park', style: 'slam', rays: true, rayColor: '#ffc9c9', dur: 1.6 }); FX.shake(0.3); FX.kick(0, -12); }
+    else if (e.kind === 'skijumpIn') FX.popup('ON THE IN-RUN!', e.x, e.y + 120, { color: '#ffffff', size: 30 });
+    else if (e.kind === 'skate') FX.popup('ICE SKATING!', e.x, e.y + 130, { color: '#a5d8ff', size: 36 });
+    else if (e.kind === 'gondola') { FX.banner('GONDOLA RIDE!', { color: '#ffc9c9', stroke: '#5c0d0d', size: 58, sub: 'up to the summit', style: 'pop', dur: 1.6 }); FX.kick(0, -8); }
+    else if (e.kind === 'castle') { FX.popup(e.n > 1 ? 'BOING x' + e.n + '!' : 'CASTLE BOUNCE!', e.x, e.y + 120, { color: '#a5d8ff', size: 38 }); FX.burst('ring', e.x, e.y, { size: 300, color: 'rgba(165,216,255,0.9)', lw: 12 }); FX.shake(0.25); FX.kick(0, -10); }
+  });
   E.on('avalanche', function (e) { if (e) FX.popup('AVALANCHE! fly over it', e.x, e.y + 140, { color: '#a5d8ff', size: 30 }); });
   E.on('trampoline', function (e) {
     FX.popup('BOING!', e.x, 220, { color: '#ffd60a', size: 46 });
@@ -2004,7 +2013,7 @@
     }
     if (e.phase === 'end') {
       FX.burst('sparkle', e.x, e.y, { n: 18, speed: 500, color: e.kind === 'ufo' ? '#b2f2bb' : '#ffe58a' });
-      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
+      FX.popup(e.kind === 'ufo' ? 'BEAMED!' : e.kind === 'heli' ? 'THANKS, FALKER!' : e.kind === 'gondola' ? 'SUMMIT!' : 'THANKS SANTA!', e.x, e.y + 60, { color: e.kind === 'ufo' ? '#b2f2bb' : '#ffd8a8', size: 28 });
       FX.kick(-8, 0);
     }
   });
