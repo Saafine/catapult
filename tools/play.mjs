@@ -74,6 +74,24 @@ const SCENARIOS = {
     const s = await snapshot(page);
     check(s.state === 'gauge' && s.gauge.value > 0, 'gauge oscillating');
     await snap(page, 'gauge');
+    // input guard: a press carried over from the last run (mashing through the crash + results card) in the
+    // first CFG.GAUGE_INPUT_GUARD s doesn't lock the needle at the bottom; a press after it does
+    const r = await page.evaluate(() => {
+      const G = DL.Game, C = DL.CFG, out = {};
+      G.startRun('biscuit');
+      for (let k = 0; k < 4; k++) { DL.Input.press('action'); DL.debug.fastForward(0.06); }
+      out.early = G.world.gauge.locked;
+      DL.debug.fastForward(C.GAUGE_INPUT_GUARD);
+      DL.Input.press('action'); G.step(C.STEP);
+      out.later = G.world.gauge.locked; out.power = G.world.gauge.power;
+      return out;
+    });
+    check(!r.early && r.later && r.power > 0.3, 'gauge ignores presses in its first 0.3 s, then locks ' + JSON.stringify(r));
+    // window blur (alt-tab) pauses the gauge too
+    await page.evaluate(() => { DL.debug.startRun({ dog: 'biscuit' }); window.dispatchEvent(new Event('blur')); });
+    const b = await snapshot(page);
+    check(b.state === 'gauge' && b.paused, 'window blur pauses the gauge (' + b.state + ', paused ' + b.paused + ')');
+    await page.evaluate(() => DL.Game.setPaused(false));
   },
 
   async ramp(page) {

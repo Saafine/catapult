@@ -26,6 +26,8 @@
 
     // power gauge
     GAUGE_SPEED: 1.9,            // oscillation rad/s multiplier
+    GAUGE_INPUT_GUARD: 0.3,      // s after the gauge opens during which presses are ignored (a mash carried over from
+                                 // the last run's crash / results card used to lock it at ~2-7 % power)
     SWEET_MIN: 0.80, SWEET_MAX: 0.92,
     PUSH_MIN: 250, PUSH_MAX: 1150, SWEET_BONUS: 1.12,
 

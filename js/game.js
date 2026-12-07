@@ -153,7 +153,8 @@
     E.emit('pause', { paused: on });
   };
   G.togglePause = function () { G.setPaused(!G.paused); };
-  G.autoPause = function () { if (G.state === 'flight' || G.state === 'ramp') G.setPaused(true); };
+  // window blur (alt-tab, notification click...): pause the gauge too, or the needle keeps sweeping unseen
+  G.autoPause = function () { if (G.state === 'gauge' || G.state === 'flight' || G.state === 'ramp') G.setPaused(true); };
   G.quitToTitle = function () { G.paused = false; E.emit('pause', { paused: false }); G.toTitle(); };
 
   E.on('input', function (e) {
@@ -166,7 +167,9 @@
     if (!g.locked) {
       g.t += dt;
       g.value = (1 - Math.cos(g.t * CFG.GAUGE_SPEED * Math.PI)) / 2;
-      if (Input.consume('action')) lockGauge(g.value);
+      // presses in the first GAUGE_INPUT_GUARD s are dropped: a key mashed through the crash + results card would
+      // otherwise lock the needle at the very bottom 40-90 ms after the gauge opens
+      if (Input.consume('action') && g.t >= CFG.GAUGE_INPUT_GUARD) lockGauge(g.value);
     } else {
       g.lockT += dt;
       if (g.lockT > 0.55) {
