@@ -196,6 +196,8 @@
   var SVG = {
     sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path d="M15.6 8.6a4.8 4.8 0 0 1 0 6.8M18.3 6a8.6 8.6 0 0 1 0 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>',
     muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path d="M16 9.2l5.4 5.6M21.4 9.2L16 14.8" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>',
+    fullscreen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    exitFullscreen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/></svg>',
     alt: '<svg viewBox="0 0 24 24"><path d="M1.5 20.5 9 7l4 6 2.5-3.5 7 11z" fill="#8fb3e8"/><path d="M9 7l-2.7 4.9 1.7-.9 1.4 1.3 1.3-1.2L13 13z" fill="#fff"/></svg>',
     speed: '<svg viewBox="0 0 24 24"><path d="M3 6l6 6-6 6M10 6l6 6-6 6M17 6l6 6-6 6" stroke="#74c0fc" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -232,6 +234,8 @@
     E.on('pause', function (e) { togglePauseOverlay(e.paused); });
     E.on('input', onInput);
     // rebuild the pause card for the new SOUND label, keeping the focused item (it used to jump back to RESUME)
+    document.addEventListener('fullscreenchange', buildChrome);
+    document.addEventListener('webkitfullscreenchange', buildChrome);
     E.on('mute', function () { buildChrome(); if (G.paused && !settingsUI) togglePauseOverlay(true, pauseMenu ? pauseMenu.idx : 0); });
     E.on('runStart', function (e) {
       hudBest = DL.Storage.getBest();
@@ -259,9 +263,32 @@
     window.addEventListener('resize', function () { if (current === 'select') centerSelected(false); });
   };
 
+  // fullscreen (top-right button, F key): the whole page, so the DOM menus come along. Hidden where the browser
+  // has no fullscreen API for pages (iPhone Safari).
+  var FS = {
+    supported: function () { var d = document; return !!(d.fullscreenEnabled || d.webkitFullscreenEnabled); },
+    active: function () { var d = document; return !!(d.fullscreenElement || d.webkitFullscreenElement); },
+    toggle: function () {
+      var d = document, de = d.documentElement;
+      try {
+        var pr = null;
+        if (FS.active()) pr = d.exitFullscreen ? d.exitFullscreen() : d.webkitExitFullscreen && d.webkitExitFullscreen();
+        else if (de.requestFullscreen) pr = de.requestFullscreen({ navigationUI: 'hide' });
+        else if (de.webkitRequestFullscreen) de.webkitRequestFullscreen();
+        if (pr && pr.catch) pr.catch(function () {});
+      } catch (e) { /* refused (no user gesture / not allowed): nothing to do */ }
+    }
+  };
+  UI.fullscreen = FS;
   function buildChrome() {
     if (!chrome) return;
     chrome.innerHTML = '';
+    if (FS.supported()) {
+      var fon = FS.active();
+      var f = btn(fon ? SVG.exitFullscreen : SVG.fullscreen, 'icon-btn fs-btn', function () { FS.toggle(); }, fon ? 'Exit fullscreen (F)' : 'Fullscreen (F)');
+      f.title = fon ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+      chrome.appendChild(f);
+    }
     var muted = DL.Audio && DL.Audio.isMuted();
     var m = btn(muted ? SVG.muted : SVG.sound, 'icon-btn' + (muted ? ' off' : ''), function () { DL.Audio.toggleMute(); }, muted ? 'Unmute sound (M)' : 'Mute sound (M)');
     m.title = muted ? 'Unmute (M)' : 'Mute (M)';
@@ -914,11 +941,12 @@
     hud.fade[key] = cur;
     return cur;
   }
-  /** Screen rect of the DOM mute / pause buttons (css .chrome): a row top-right, a column on narrow screens. */
+  /** Screen rect of the DOM fullscreen / mute / pause buttons (css .chrome): a row top-right, a column on narrow
+   *  screens. n = how many buttons the HUD shows (fullscreen only where the browser supports it). */
   function chromeBox(v) {
-    var k = prefs.uiScale;
-    if (v.w <= 680) return { x0: v.w - (10 + 44) * k, y0: 10 * k, x1: v.w - 10 * k, y1: (10 + 44 * 2 + 10) * k };
-    return { x0: v.w - (12 + 48 * 2 + 10) * k, y0: 12 * k, x1: v.w - 12 * k, y1: (12 + 48) * k };
+    var k = prefs.uiScale, n = 2 + (FS.supported() ? 1 : 0);
+    if (v.w <= 680) return { x0: v.w - (10 + 44) * k, y0: 10 * k, x1: v.w - 10 * k, y1: (10 + 44 * n + 10 * (n - 1)) * k };
+    return { x0: v.w - (12 + 48 * n + 10 * (n - 1)) * k, y0: 12 * k, x1: v.w - 12 * k, y1: (12 + 48) * k };
   }
   /** debug / QA: current bottom-HUD opacities {stamina, timers} and the toast labels on screen */
   UI.hudInfo = function () { return { fade: JSON.parse(JSON.stringify(hud.fade)), toasts: hud.toasts.map(function (t) { return t.label; }), pulse: Object.keys(hud.msPulse) }; };

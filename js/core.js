@@ -243,17 +243,18 @@
   // (gauge / ramp / flight, not paused) ANY key and ANY mouse button is 'action' too ("press any button"), except
   // the keys with their own job: Esc / P pause, M mute, - / = volume, and browser keys (F1-F12, Tab, modifiers,
   // Ctrl/Alt/Meta combos).
-  // Menus also use 'down' (ArrowDown / S), 'left'/'right', 'confirm' (Enter), 'pause' (Esc / P), 'mute' (M).
+  // Menus also use 'down' (ArrowDown / S), 'left'/'right', 'confirm' (Enter), 'pause' (Esc / P), 'mute' (M),
+  // 'fullscreen' (F).
   // ArrowUp / W also set the silent 'up' flag alongside 'action' (menus: previous item).
   var KEYMAP = {
     Space: 'action', ArrowUp: 'action', KeyW: 'action',
     ArrowDown: 'down', KeyS: 'down',
     Escape: 'pause', KeyP: 'pause',
     ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
-    Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute', KeyQ: 'quality'
+    Enter: 'confirm', NumpadEnter: 'confirm', KeyM: 'mute', KeyQ: 'quality', KeyF: 'fullscreen'
   };
   var down = {}, pending = {};
-  var RESERVED = /^(Escape|KeyP|KeyM|KeyQ|Minus|Equal|NumpadSubtract|NumpadAdd|Tab|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|ContextMenu|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|OS(Left|Right)|F\d+|Audio.*|Media.*|Browser.*|Launch.*|Volume.*|Power|Sleep|WakeUp|Unidentified|)$/;
+  var RESERVED = /^(Escape|KeyP|KeyM|KeyQ|KeyF|Minus|Equal|NumpadSubtract|NumpadAdd|Tab|CapsLock|NumLock|ScrollLock|PrintScreen|Pause|ContextMenu|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Meta(Left|Right)|OS(Left|Right)|F\d+|Audio.*|Media.*|Browser.*|Launch.*|Volume.*|Power|Sleep|WakeUp|Unidentified|)$/;
   function inRun() { var G = DL.Game; return !!(G && !G.paused && (G.state === 'gauge' || G.state === 'ramp' || G.state === 'flight')); }
   function typingIn(t) { return !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)); }
   /** true when this key press counts as the one button: mapped to 'action', or any other non-reserved key mid-run */
@@ -270,9 +271,11 @@
   });
   window.addEventListener('keydown', function (e) {
     var b = KEYMAP[e.code];
-    if (b !== 'action' && b !== 'pause' && b !== 'mute' && b !== 'quality' && anyKeyAction(e)) b = 'action';
+    if (b !== 'action' && b !== 'pause' && b !== 'mute' && b !== 'quality' && b !== 'fullscreen' && anyKeyAction(e)) b = 'action';
     if (!b) return;
     if (b === 'quality') { if (!e.repeat && !typingIn(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey) Render.cycleQuality(); return; }
+    // F: fullscreen, toggled right here inside the key event (browsers only allow it from a user gesture)
+    if (b === 'fullscreen') { if (!e.repeat && !typingIn(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey && DL.UI && DL.UI.fullscreen) DL.UI.fullscreen.toggle(); return; }
     if (b === 'action' || b === 'down' || b === 'left' || b === 'right') e.preventDefault();
     if (e.repeat) return;
     down[b] = true;

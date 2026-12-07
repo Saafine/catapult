@@ -832,9 +832,21 @@ const SCENARIOS = {
         const hit = DL.UI.hudZones().filter((z) => z.x1 > b.left && z.x0 < b.right && z.y1 > b.top && z.y0 < b.bottom && !(z.x0 <= b.left && z.y0 <= b.top && z.x1 >= b.right && z.y1 >= b.bottom));
         return { top: b.top, right: innerWidth - b.right, bottom: b.bottom, hit: hit.map((z) => z.tag + ' ' + Math.round(z.x0) + ',' + Math.round(z.y0)) };
       });
-      check(r.top < 20 && r.right < 20 && r.hit.length === 0, w + 'x' + h + ': mute / pause top-right, no HUD panel under them ' + JSON.stringify(r));
+      check(r.top < 20 && r.right < 20 && r.hit.length === 0, w + 'x' + h + ': fullscreen / mute / pause top-right, no HUD panel under them ' + JSON.stringify(r));
+      check(await page.evaluate(() => document.querySelectorAll('.chrome .icon-btn').length === 3 && !!document.querySelector('.chrome .fs-btn')), w + 'x' + h + ': fullscreen button in the top-right row');
       await snap(page, 'chromepos-' + w + 'x' + h);
     }
+    // the fullscreen button (and F) toggles fullscreen; the icon follows
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.click('.chrome .fs-btn');
+    await waitFor(page, () => !!document.fullscreenElement, 2000).catch(() => {});
+    await sleep(250);
+    const fs1 = await page.evaluate(() => ({ on: !!document.fullscreenElement, label: document.querySelector('.chrome .fs-btn').getAttribute('aria-label') }));
+    await page.keyboard.press('KeyF');
+    await waitFor(page, () => !document.fullscreenElement, 2000).catch(() => {});
+    await sleep(250);
+    const fs2 = await page.evaluate(() => ({ on: !!document.fullscreenElement, label: document.querySelector('.chrome .fs-btn').getAttribute('aria-label'), state: DL.Game.state, paused: DL.Game.paused }));
+    check(fs1.on && /Exit/.test(fs1.label) && !fs2.on && !/Exit/.test(fs2.label), 'fullscreen button enters, F leaves (' + JSON.stringify([fs1, fs2]) + ')');
     await page.setViewportSize({ width: 844, height: 390 });
     await page.evaluate(() => DL.debug.skipTo('results', {}));
     await sleep(900);
