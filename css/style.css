@@ -406,7 +406,6 @@ html, body {
 }
 @media (max-height: 520px) {
   .title .chips, .title .hint { display: none; }
-  .result-card .quip { display: none; }
   /* (.settings prefix: these must beat the base settings rules further down) */
   .settings .settings-card { padding-top: 16px; max-width: 860px; }
   .settings .set-list { display: grid; grid-template-columns: 1fr 1fr; }
