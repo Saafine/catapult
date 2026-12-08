@@ -448,6 +448,11 @@
     // (not while the tab is hidden, nor in the first 3 s after load: script parsing and sprite caches make
     //  the first frames slow on every machine)
     if (L.length < 2 || document.hidden || now - ad.t0 < 3) { ad.low = ad.high = 0; return; }
+    // nor while paused or the settings card is up: a full-screen blurred overlay (backdrop-filter) sits over the
+    // canvas, which says nothing about play. On an iPhone the pause card cost enough to step the level down every
+    // 1.5 s, all the way to the bottom, and climbing back takes 10 s of a clean 60 per step.
+    var G = DL.Game;
+    if ((G && G.paused) || (DL.UI && DL.UI.modalOpen && DL.UI.modalOpen())) { ad.low = ad.high = 0; return; }
     ad.changes = ad.changes || 0;
     // A display throttled to 30 Hz (battery saver) reads a steady 30, but so does a GPU-bound frame on a 60 Hz
     // display (every other vsync): on a phone the frame rate snaps to 60 / 30 / 20. So a steady 30 is treated as

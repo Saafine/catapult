@@ -1123,9 +1123,19 @@
   }
   function shake(c, S, v) { if (v.shakeA) { c.translate(S.w / 2, S.h / 2); c.rotate(v.shakeA); c.translate(-S.w / 2, -S.h / 2); } }
 
+  // paused: the scene is frozen under the pause card, so it is redrawn twice a second (and right after a resize)
+  // instead of every frame: the card's backdrop blur then sits on a still image, cheap for the GPU (iPhone)
+  var pauseDrawnAt = 0;
+  E.on('resize', function () { pauseDrawnAt = 0; });
+  E.on('pause', function () { pauseDrawnAt = 0; });
   function render(alpha, realDt) {
     var S = DL.screen, ctx = S.ctx, w = G.world;
     if (!w) return;
+    if (G.paused) {
+      var pnow = performance.now();
+      if (pauseDrawnAt && pnow - pauseDrawnAt < 500) return;
+      pauseDrawnAt = pnow;
+    }
     realUpdate(realDt);
     var v = makeView(alpha), R = DL.Render || {};
     var GLc = R.gl && !R.gl.lost ? R.gl : null, nGL = GLc ? Math.max(0, Math.min(R.glLayers | 0, LAYERS.length)) : 0;

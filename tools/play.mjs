@@ -1435,9 +1435,35 @@ const SCENARIOS = {
     const s = await snapshot(page);
     check(s.paused, 'paused');
     await snap(page, 'pause');
+    // paused: the frozen scene is redrawn ~2x a second, not every frame (the card's blur sits on a still image), and
+    // auto quality doesn't adapt (an iPhone stepped all the way down under the pause card and never came back)
+    const pz = await page.evaluate(async () => {
+      let n = 0; const h = DL.UI.drawHUD; DL.UI.drawHUD = function () { n++; return h.apply(this, arguments); };
+      await new Promise((r) => setTimeout(r, 1200));
+      const drawn = n;
+      const R = DL.Render, lv = R.level, t = performance.now() / 1000 + 100;
+      for (let i = 0; i < 20; i++) R._adapt(20, t + i * 0.5); // 10 s of 20 fps while paused
+      const pausedLevel = R.level;
+      DL.UI.drawHUD = h;
+      return { drawn, lv, pausedLevel, levels: R.levels.length };
+    });
+    check(pz.drawn <= 4, 'paused: scene redrawn ~2x a second, got ' + pz.drawn + ' frames in 1.2 s');
+    check(pz.pausedLevel === pz.lv, 'paused: auto quality holds its level under low fps ' + JSON.stringify(pz));
     await page.keyboard.press('Escape');
     await sleep(100);
     check(!(await snapshot(page)).paused, 'unpaused');
+    const up = await page.evaluate(async () => {
+      let n = 0; const h = DL.UI.drawHUD; DL.UI.drawHUD = function () { n++; return h.apply(this, arguments); };
+      await new Promise((r) => setTimeout(r, 1200));
+      DL.UI.drawHUD = h;
+      const R = DL.Render, lv = R.level, t = performance.now() / 1000 + 200;
+      for (let i = 0; i < 4; i++) R._adapt(20, t + i * 0.5); // in play, low fps still steps down
+      const r = { drawn: n, lv, after: R.level, levels: R.levels.length };
+      R.setQuality('auto', true);
+      return r;
+    });
+    check(up.drawn > Math.max(6, pz.drawn * 2), 'unpaused: every frame drawn again (' + up.drawn + ' in 1.2 s, paused ' + pz.drawn + ')');
+    check(up.levels < 2 || up.after > up.lv, 'in play, low fps still steps quality down ' + JSON.stringify(up));
   },
 
   async pickups(page) {
