@@ -157,6 +157,12 @@ are different, so check phone work on a phone:
   background about 20% (mountain ranges: 5 path fills per peak), dog about 15% (the contrast rim redraws the dog offscreen
   every frame), objects about 13%, sky about 25% in the stratosphere (46 twinkling stars, aurora). `shadowBlur` on one stamp is not measurable.
 * Fill (pixel count) matters at 2.5x: 51 fps where 2x held 60. Auto therefore starts at 2x.
+* Second round (mountains scene, 2x): range strips 15.1 -> 12.4 ms/frame of GPU-process work; snowfall as dot stamps
+  cut the foreground from ~3.8 to ~1.4 ms. What's left: the background at 2x is mostly fill (1.4 ms at 1x, 3.9 ms at 2x:
+  overlapping translucent hills / haze / plains), the rest (~7 ms) is draw calls. In the stratosphere the sky (stars,
+  aurora, sun glow) and the dog's contrast rim (redraws the dog offscreen + 9 stamps) are the biggest pieces.
+* Measuring tip: the phone warms up within minutes and the same A/B then drifts by 20-30%; trust only interleaved pairs
+  and re-run when the base column moves.
 * Audio is real CPU on a phone: the live graph costs about 1/3 of a big core (a third each for the reverb + bus, the
   Valkyries `<audio>`, the synth music) and runs while muted or hidden unless suspended (now it is).
 

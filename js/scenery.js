@@ -367,7 +367,12 @@
     for (i = 0; i < 46; i++) tw.push({ x: r.next(), y: r.next() * 0.8, s: r.range(1.2, 2.6), p: r.range(0, TAU), f: r.range(1.5, 4) });
     C.twinkle = tw;
   }
+  // white disc (radius 16 at 4x) stamped for small round things that move every frame (star cores, snowflakes):
+  // image stamps batch on a GPU canvas, while a path of many arcs is re-tessellated on the CPU every frame
+  var DOT = null;
+  function dot() { return DOT || (DOT = sprite(32, 32, 16, 16, 4, function (x) { x.fillStyle = '#ffffff'; x.beginPath(); x.arc(0, 0, 16, 0, TAU); x.fill(); })); }
   function drawStars(ctx, v, a) {
+    var DOT = dot();
     var T = C.stars.canvas, W = 1024;
     var ox = Math.round(-((v.x * 0.0025) % W + W) % W), oy = Math.round(((v.y * 0.01 - 200) % W + W) % W - W); // whole px: fast copy
     ctx.globalAlpha = a;
@@ -380,7 +385,9 @@
       ctx.globalAlpha = a * (0.35 + 0.65 * tw);
       var L = s.s * (1.5 + tw * 2.5);
       ctx.fillRect(px - L, py - 0.6, L * 2, 1.2); ctx.fillRect(px - 0.6, py - L, 1.2, L * 2);
-      ctx.beginPath(); ctx.arc(px, py, s.s * 0.7, 0, TAU); ctx.fill();
+      // the dot: a stamped sprite (one batched image draw) rather than an arc path fill
+      var rd = s.s * 0.7;
+      ctx.drawImage(DOT.canvas, px - rd, py - rd, rd * 2, rd * 2);
     }
     ctx.globalAlpha = 1;
   }
@@ -681,7 +688,13 @@
     for (var k = 0; k < arr.length; k++) { var X = L.X(arr[k][0]), Y = L.Y(arr[k][1]); if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }
     ctx.closePath();
   }
-  function drawRange(ctx, v, L, M, tint) {
+  function rangeColors(M, tint) {
+    var lit = mixc(M.lit, tint.c, tint.a), shd = mixc(M.shd, tint.c, tint.a), sn = mixc(M.sn, tint.c, tint.a * 0.6), sns = mixc(M.sns, tint.c, tint.a * 0.6);
+    // colour script: the snow catches this stretch's light (alpenglow in the Rockies), the sunlit side most
+    if (tint.pk) { sn = mixc(sn, tint.pk, tint.pa); sns = mixc(sns, tint.pk, tint.pa * 0.45); }
+    return { lit: rgb(lit), shd: rgb(shd), sn: rgb(sn), sns: rgb(sns), crease: rgb(shd, 0.5), n: lit.concat(shd, sn, sns) };
+  }
+  function drawRange(ctx, v, L, M, tint, cols) {
     var maxW = M.hmax * 1.4 * 2.7;
     var i0 = Math.floor((L.lx0 - maxW) / M.S), i1 = Math.ceil((L.lx1 + maxW) / M.S);
     var list = [];
@@ -691,11 +704,8 @@
       list.push(p);
     }
     list.sort(function (a, b) { return b.h - a.h; });
-    var lit = rgb(mixc(M.lit, tint.c, tint.a)), shd = rgb(mixc(M.shd, tint.c, tint.a)), sn = mixc(M.sn, tint.c, tint.a * 0.6), sns = mixc(M.sns, tint.c, tint.a * 0.6);
-    // colour script: the snow catches this stretch's light (alpenglow in the Rockies), the sunlit side most
-    if (tint.pk) { sn = mixc(sn, tint.pk, tint.pa); sns = mixc(sns, tint.pk, tint.pa * 0.45); }
-    sn = rgb(sn); sns = rgb(sns);
-    var crease = rgb(mixc(M.shd, tint.c, tint.a), 0.5);
+    cols = cols || rangeColors(M, tint);
+    var lit = cols.lit, shd = cols.shd, sn = cols.sn, sns = cols.sns, crease = cols.crease;
     for (var j = 0; j < list.length; j++) {
       p = list[j];
       // body
@@ -723,6 +733,39 @@
       }
     }
   }
+  // GPU canvas: each range is cached as one wide strip (the visible stretch + a margin each side, rendered at
+  // up to 1.25x the drawn scale) and drawn as a single image, instead of ~5 path fills per peak every frame
+  // (~130 draw calls for the two ranges; draw calls, not pixels, are what limit a phone). The strip is redrawn
+  // when the view scrolls past the margin, the scale leaves [0.8, 1] of the strip's, or a colour moves by > 2/255.
+  // Software canvases keep drawing the paths (a scaled image copy is the slow path there).
+  var RC = {}, RANGE_PAD = 2;
+  Sc.rangeCache = true;   // (A/B switch for measurements)
+  function rangeLayer(ctx, v, L, M, tint) {
+    var cols = rangeColors(M, tint);
+    if (!(DL.Render.gpu && Sc.rangeCache)) return drawRange(ctx, v, L, M, tint, cols);
+    var dpr = v.dpr || 1, c = RC[M.id] || (RC[M.id] = { cv: null }), Hmax = M.hmax * 1.32;
+    var fresh = c.cv && c.dpr === dpr && L.sc <= c.sc && L.sc >= c.sc * 0.8 && L.lx0 >= c.lx0 && L.lx1 <= c.lx1;
+    if (fresh) for (var i = 0; i < cols.n.length; i++) if (Math.abs(cols.n[i] - c.n[i]) > 2) { fresh = false; break; }
+    if (!fresh) {
+      var sc = L.sc * 1.12, span = (L.lx1 - L.lx0), mg = span * 0.5;
+      var W = Math.ceil((span + 2 * mg) * sc * dpr), H = Math.ceil((Hmax * sc + 2 * RANGE_PAD) * dpr);
+      if (W > 4096) { mg = Math.max(0, (4096 / (sc * dpr) - span) / 2); W = Math.ceil((span + 2 * mg) * sc * dpr); }
+      if (W > 4096 || H > 4096 || W < 1 || H < 1) return drawRange(ctx, v, L, M, tint, cols);
+      if (!c.cv) { c.cv = document.createElement('canvas'); c.x = c.cv.getContext('2d'); }
+      if (c.cv.width !== W || c.cv.height !== H) { c.cv.width = W; c.cv.height = H; } else { c.x.setTransform(1, 0, 0, 1, 0, 0); c.x.clearRect(0, 0, W, H); }
+      c.dpr = dpr; c.sc = sc; c.lx0 = L.lx0 - mg; c.lx1 = L.lx1 + mg; c.n = cols.n; c.W = W; c.H = H; c.builds = (c.builds || 0) + 1;
+      var lx0 = c.lx0, Lc = {
+        sc: sc, lx0: c.lx0, lx1: c.lx1,
+        X: function (lx) { return (lx - lx0) * sc; },
+        Y: function (ly) { return RANGE_PAD + (Hmax - ly) * sc; }
+      };
+      c.x.setTransform(dpr, 0, 0, dpr, 0, 0); c.x.globalAlpha = 1; c.x.globalCompositeOperation = 'source-over';
+      drawRange(c.x, v, Lc, M, tint, cols);
+    }
+    var r = L.sc / c.sc;
+    ctx.drawImage(c.cv, 0, 0, c.W, c.H, L.X(c.lx0), L.Y(Hmax) - RANGE_PAD * r, c.W / dpr * r, c.H / dpr * r);
+  }
+  Sc._rangeCache = function () { var o = {}; for (var k in RC) o[k] = { builds: RC[k].builds, w: RC[k].W, h: RC[k].H }; return o; };
   function drawTreeline(ctx, v, L, hgt, col, seed) {
     var step = 9, n = Math.ceil(v.w / step) + 2, yb = Math.min(v.h + 2, L.base + 4 * L.sc);
     ctx.beginPath(); ctx.moveTo(-step, yb);
@@ -1314,13 +1357,13 @@
       var TR = terrainAt(km), prox = TR.prox;
       var Lf = scaleLayer(layer(v, 0.016, 0.05, 0.5, 40), v, 1 + 1.0 * prox);
       var gA = 1 - hiHaze * 0.6;   // distance light on the peaks, washed out by altitude haze
-      drawRange(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze, pk: DP.peak, pa: DP.pa * gA });
+      rangeLayer(ctx, v, Lf, MT.far, { c: SKY.hor, a: 0.18 + 0.1 * hiHaze, pk: DP.peak, pa: DP.pa * gA });
       plain(ctx, v, Lf, 0.3);
       hazeBand(ctx, v, Lf, MT.far.hmax * 1.2, 0.06, lerp(0.55, 0.35, prox), 0.2);
       // --- front ranges: small near Calgary, towering by Canmore/Banff
       var gm = TR.front;
       var Lm = scaleLayer(layer(v, MID_PX, 0.09, 0.56, 10), v, gm);
-      drawRange(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox), pk: DP.peak, pa: DP.pa * 0.45 * gA });
+      rangeLayer(ctx, v, Lm, MT.mid, { c: SKY.hor, a: lerp(0.32, 0.04, prox), pk: DP.peak, pa: DP.pa * 0.45 * gA });
       plain(ctx, v, Lm, 0.2);
       drawTreeline(ctx, v, Lm, 70, rgb(mixc([34, 60, 54], SKY.hor, lerp(0.45, 0.15, prox))), 3);
       hazeBand(ctx, v, Lm, MT.mid.hmax * 1.2, 0.02, lerp(0.42, 0.18, prox) + hiHaze * 0.2, 0.12 + hiHaze * 0.2);
@@ -2410,20 +2453,22 @@
     // snowfall: only below the cloud deck
     var snow = 1 - ss(CFG.CLOUD_Y * 0.7, CFG.CLOUD_Y * 1.05, alt);
     if (snow > 0.02) {
-      var W = v.w + 40, H = v.h + 40;
+      var W = v.w + 40, H = v.h + 40, gpu = DL.Render.gpu, D = gpu ? dot().canvas : null;
       for (var d = 0; d < 3; d++) {
-        ctx.fillStyle = d === 2 ? 'rgba(255,255,255,' + (0.35 * snow) + ')' : 'rgba(255,255,255,' + ((d ? 0.85 : 0.7) * snow) + ')';
-        ctx.beginPath();
+        var fa = d === 2 ? 0.35 * snow : (d ? 0.85 : 0.7) * snow;
+        if (gpu) ctx.globalAlpha = fa; else { ctx.fillStyle = 'rgba(255,255,255,' + fa + ')'; ctx.beginPath(); }
         for (var i = 0; i < flakes.length; i++) {
           var f = flakes[i];
           if (f.d !== d) continue;
           var par = [0.12, 0.35, 0.8][d];
           var x = ((f.x * W - v.x * v.z * par + Math.sin(v.t * 0.9 + f.ph) * 14) % W + W) % W - 20;
           var y = ((f.y * H + v.t * 46 * f.sp + v.y * v.z * par) % H + H) % H - 20;
-          ctx.moveTo(x + f.s, y); ctx.arc(x, y, f.s, 0, TAU);
+          if (gpu) ctx.drawImage(D, x - f.s, y - f.s, f.s * 2, f.s * 2);
+          else { ctx.moveTo(x + f.s, y); ctx.arc(x, y, f.s, 0, TAU); }
         }
-        ctx.fill();
+        if (!gpu) ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
     // vignette
     // built once at full strength; the altitude-dependent strength is applied as globalAlpha (no rebuilds)
