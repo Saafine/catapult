@@ -11,6 +11,7 @@
   var K_SCORES = 'woofwest.scores.v1';
   var K_FLIGHTS = 'woofwest.flights.v1';
   var K_SETTINGS = 'woofwest.settings.v1';
+  var K_BANNERS = 'woofwest.banners.v1';
   var mem = {};     // fallback when localStorage is unavailable
   var memOnly = {}; // keys whose last write failed (quota full, Safari private mode): mem holds the newest copy
 
@@ -33,6 +34,12 @@
 
   var Storage = (DL.Storage = {
     MAX_SCORES: 10,
+    /** the banners this player has seen most, [{t: text, o: options, n: count}] (FX: pre-baked at start-up) */
+    getSeenBanners: function () {
+      var s = read(K_BANNERS, []);
+      return Array.isArray(s) ? s.filter(function (e) { return e && typeof e.t === 'string' && e.t.length < 80 && e.o && typeof e.o === 'object'; }).slice(0, 30) : [];
+    },
+    setSeenBanners: function (list) { write(K_BANNERS, (list || []).slice(0, 30)); },
     /** ts of the most recently added score entry (used to highlight / rename it) */
     lastEntryTs: 0,
 

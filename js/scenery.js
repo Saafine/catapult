@@ -243,6 +243,13 @@
     var dpr = v.dpr || 1;
     ctx.drawImage(c.c, 0, Math.round((y || 0) * dpr) / dpr, c.W / dpr, c.H / dpr);
   }
+  // a screen-sized soft layer drawn by draw(x, w, h) (gradient fills only) at y: on the 2D canvas the cached image
+  // above; with WebGL drawn directly, where a gradient fill is cheap and rebuilding the image meant re-uploading
+  // ~9 MB (~30 ms on the phone, every ~0.5 s while the sun glow changes colour during the climb)
+  function screenImage(ctx, v, name, extraH, key, draw, y) {
+    if (ctx.isGL) { ctx.save(); ctx.translate(0, y || 0); draw(ctx, v.w, v.h + extraH); ctx.restore(); return; }
+    blitCached(ctx, v, cachedImage(name, v, extraH, key, draw), y);
+  }
 
   Sc.drawSky = function (ctx, v) {
     if (!ready) Sc.init();
@@ -294,7 +301,7 @@
     sp = Math.round(sp * 25) / 25;
     var gc = DP.glow, q = function (n) { return Math.round(n / 8) * 8; };
     var gr = q(gc[0]), gg = q(gc[1]), gb = q(gc[2]);
-    var c = cachedImage('sunGlow', v, m, sp + '|' + gr + ',' + gg + ',' + gb, function (x, w, h) {
+    screenImage(ctx, v, 'sunGlow', m, sp + '|' + gr + ',' + gg + ',' + gb, function (x, w, h) {
       var sx = w * 0.8, sy = sy0;
       var R = Math.max(w, v.h) * lerp(0.55, 0.3, sp);
       var g = x.createRadialGradient(sx, sy, 0, sx, sy, R);
@@ -312,8 +319,7 @@
         g.addColorStop(1, 'rgba(200,220,255,0)');
       }
       x.fillStyle = g; x.fillRect(0, 0, w, h);
-    });
-    blitCached(ctx, v, c, P.y - sy0);
+    }, P.y - sy0);
   }
   function drawSun(ctx, v, sp, alt) {
     var P = sunPos(v, alt), k = P.k, sx = P.x, sy = P.y;
@@ -494,11 +500,11 @@
     lg.addColorStop(0, 'rgba(120,180,255,0)'); lg.addColorStop(0.7, 'rgba(140,200,255,0.25)'); lg.addColorStop(1, 'rgba(190,230,255,0.9)');
     ctx.fillStyle = lg; ctx.fillRect(0, capTop - 2, v.w, th + 4);
     // night side: a fixed horizontal gradient, cached as a screen image (horizontal gradients are slow)
-    blitCached(ctx, v, cachedImage('earthNight', v, 0, 1, function (x, w, h) {
+    screenImage(ctx, v, 'earthNight', 0, 1, function (x, w, h) {
       var ng = x.createLinearGradient(0, 0, w, 0);
       ng.addColorStop(0, 'rgba(4,8,24,0.55)'); ng.addColorStop(0.45, 'rgba(4,8,24,0)'); ng.addColorStop(1, 'rgba(255,220,180,0.08)');
       x.fillStyle = ng; x.fillRect(0, 0, w, h);
-    }), 0);
+    }, 0);
     ctx.restore();
     // bright rim line
     ctx.save(); ctx.globalAlpha = e;
@@ -2476,13 +2482,13 @@
     // vignette
     // built once at full strength; the altitude-dependent strength is applied as globalAlpha (no rebuilds)
     var va = lerp(0.22, 0.4, sp);
-    var vig = cachedImage('vignette', v, 0, 1, function (x, w, h) {
+    var vig = function (x, w, h) {
       var g = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.78);
       g.addColorStop(0, 'rgba(6,10,30,0)'); g.addColorStop(1, 'rgba(6,10,30,1)');
       x.fillStyle = g; x.fillRect(0, 0, w, h);
-    });
+    };
     ctx.globalAlpha = va;
-    unrotated(ctx, v, function () { blitCached(ctx, v, vig, 0); });
+    unrotated(ctx, v, function () { screenImage(ctx, v, 'vignette', 0, 1, vig, 0); });
     ctx.globalAlpha = 1;
   };
 })();

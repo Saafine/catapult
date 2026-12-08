@@ -460,6 +460,7 @@
   FX.banner = function (text, o) {
     o = o || {};
     text = String(text);
+    noteSeen(text, o);
     var slot = o.slot || 'main';
     if (slot === 'main' && (o.size || 64) >= 86) bqueue.length = 0;
     else {
@@ -503,6 +504,14 @@
       if (!b.fading && b.t < b.dur - 0.1) replacing = true;
       fadeOut(b);
     }
+    var bn = newBanner(text, o, replacing);
+    banners.push(bn);
+    if (banners.length > 6) banners.shift();
+    return bn;
+  }
+  // a banner object (not shown: makeBanner adds it; the warm-up only bakes it)
+  function newBanner(text, o, replacing) {
+    var slot = o.slot || 'main', i;
     var style = o.style || (slot === 'sub' ? 'drop' : 'pop');
     mctx.font = '900 100px ' + FONT;
     var bn = {
@@ -523,8 +532,6 @@
     if (bn.split > 0) bn.w100b = best * 1.06 + 30 + (o.tape ? 95 : 0);
     if (bn.sub) { mctx.font = '800 100px ' + FONT; bn.sw100 = mctx.measureText(bn.sub).width + 60; }
     for (i = 0; i < text.length; i++) bn.jit.push(R(-0.07, 0.07));
-    banners.push(bn);
-    if (banners.length > 6) banners.shift();
     return bn;
   }
   function fadeOut(b, dur) { if (b.fading) return; b.fading = true; b.fadeStart = Math.max(0, b.t); b.fadeDur = dur || 0.15; }
@@ -532,21 +539,28 @@
   // Baked letters and sub lines are shared by all banners (least recently used dropped first): the same banners
   // come back every run (GOOD JUMP! at every takeoff), and baking one costs a canvas raster (on WebGL also a
   // texture upload) in the frame it first shows: a visible hitch at the jump. Banner px is the same for the
-  // same text on the same screen, so repeats hit. 88 entries (a letter is ~365 KB at 80 px, 2.5x) bound the memory.
-  var BAKED = new Map(), BAKED_MAX = 88;
+  // same text on the same screen, so repeats hit. Bounded by pixel memory (32 MB; a phone session's banners take
+  // ~3 MB, a letter is ~30-350 KB by banner size); the jump banners, pinned by the warm-up, are never dropped.
+  var BAKED = new Map(), BAKED_BYTES = 32 << 20, bakedBytes = 0, bakePin = false;
   function bakedLetterCache(key, make) {
     var v = BAKED.get(key);
-    if (v) { BAKED.delete(key); BAKED.set(key, v); return v; }
+    if (v) { BAKED.delete(key); BAKED.set(key, v); if (bakePin) v.pin = true; return v; }
     v = make(); v.c.__glKeep = true;   // (WebGL keeps its texture between runs: released on eviction)
-    BAKED.set(key, v);
-    if (BAKED.size > BAKED_MAX) {
-      var k0 = BAKED.keys().next().value, old = BAKED.get(k0); BAKED.delete(k0);
-      old.c.__glKeep = false;   // (a banner still showing it re-uploads it as an ordinary, swept texture)
-      var gl = DL.Render && DL.Render.gl; if (gl && gl.release) gl.release(old.c);
+    v.bytes = v.c.width * v.c.height * 4; v.pin = bakePin;
+    BAKED.set(key, v); bakedBytes += v.bytes;
+    if (bakedBytes > BAKED_BYTES) {
+      var drop = [];
+      BAKED.forEach(function (e, k) { if (bakedBytes > BAKED_BYTES && !e.pin && e !== v) { drop.push(k); bakedBytes -= e.bytes; } });
+      for (var i = 0; i < drop.length; i++) {
+        var old = BAKED.get(drop[i]); BAKED.delete(drop[i]);
+        old.c.__glKeep = false;   // (a banner still showing it re-uploads it as an ordinary, swept texture)
+        var gl = DL.Render && DL.Render.gl; if (gl && gl.release) gl.release(old.c);
+      }
     }
     return v;
   }
   FX._bakedCount = function () { return BAKED.size; };
+  FX._bakedBytes = function () { return bakedBytes; };
   function letterOf(ch, px, dpr, st) {   // (st.c0 / c2 derive from c1, shadow is fixed)
     var L = bakedLetterCache('L|' + ch + '|' + px + '|' + dpr + '|' + st.c1 + '|' + st.stroke, function () { return bakeLetter(ch, px, dpr, st); });
     return { c: L.c, w: L.w, cw: L.cw, chh: L.chh, cy: L.cy, x: 0 };   // (bake() sets row / x on its own copy)
@@ -604,6 +618,53 @@
     bn.subC = bn.sub ? bakedLetterCache('T|' + bn.sub + '|' + spx + '|' + dpr + '|' + bn.stroke, function () { return bakeText(bn.sub, spx, dpr, '#ffffff', bn.stroke); }) : null;
     bn.tapeC = bn.tape ? bakeTape(bn.width + px * 0.95, px * 1.08 + (rows - 1) * px * 1.12, dpr, px * 0.216) : null; // 2 rows: taller plate, same stripes
   }
+  // ---- warm-up (DL.Warm, core.js): banner letters and the screen overlays baked ahead in idle time on the menus.
+  // Which banners: the jump banners (one at every takeoff) and the ones this player has seen most (counted here,
+  // saved at the end of each run: DL.Storage seen banners), so whatever shows up in their runs is ready from the
+  // next visit on. A baked banner's letters land in the shared letter cache, keyed by the same size and colours
+  // a real banner on this screen looks up.
+  var seen = null, seenDirty = false;
+  function seenMap() {
+    if (seen) return seen;
+    seen = {};
+    var l = DL.Storage && DL.Storage.getSeenBanners ? DL.Storage.getSeenBanners() : [];
+    for (var i = 0; i < l.length; i++) seen[l[i].t + '|' + JSON.stringify(l[i].o)] = { t: l[i].t, o: l[i].o, n: +l[i].n || 1 };
+    return seen;
+  }
+  function noteSeen(text, o) {
+    var m = seenMap(), k = text + '|' + JSON.stringify(o), e = m[k];
+    if (e) e.n++; else m[k] = { t: text, o: JSON.parse(JSON.stringify(o)), n: 1 };
+    seenDirty = true;
+  }
+  function seenTop(n) {
+    var m = seenMap(), l = [];
+    for (var k in m) l.push(m[k]);
+    return l.sort(function (a, b) { return b.n - a.n; }).slice(0, n);
+  }
+  E.on('results', function () {
+    if (seenDirty && DL.Storage && DL.Storage.setSeenBanners) { DL.Storage.setSeenBanners(seenTop(30)); seenDirty = false; }
+  });
+  function warmBanner(text, o, v, pin) {
+    var bn = newBanner(String(text), o || {}, false), out = [];
+    bakePin = !!pin;
+    try { bake(bn, bannerPx(bn, v), Math.min(2.5, v.dpr || 1)); } finally { bakePin = false; }
+    for (var i = 0; i < bn.letters.length; i++) if (bn.letters[i].c) out.push(bn.letters[i].c);
+    if (bn.subC) out.push(bn.subC.c);   // (not the hazard-tape plate: it is per banner, not cached)
+    return out;
+  }
+  if (DL.Warm) DL.Warm.add(function (v) {
+    var L = [], k, i;
+    var jump = [['perfect'], ['good', 'timing 72%'], ['great', 'timing 93% \u00b7 almost perfect!'], ['weak', 'timing 41% \u00b7 jump closer to the lip!'], ['early']];
+    L.push(function () { BAKED.forEach(function (e) { e.pin = false; }); });   // (pins of an old screen size go)
+    for (i = 0; i < jump.length; i++) (function (j) { L.push(function () { return warmBanner(JB[j[0]][0], jbOpts(j[0], j[1]), v, true); }); })(jump[i]);
+    var top = seenTop(30);
+    for (i = 0; i < top.length; i++) (function (b) { L.push(function () { return warmBanner(b.t, b.o, v); }); })(top[i]);
+    // screen overlays at this screen size (frost, heat vignette, dark vignette)
+    L.push(function () { k = v.w + 'x' + v.h; if (frostKey !== k) { frostC = buildFrost(Math.round(v.w), Math.round(v.h)); frostKey = k; } return frostC; });
+    L.push(function () { k = v.w + 'x' + v.h; if (heatKey !== k) { heatC = buildHeatVignette(v.w, v.h); heatKey = k; } return heatC; });
+    L.push(function () { k = v.w + 'x' + v.h; if (vignKey !== k) { vignC = buildVignette(v.w, v.h); vignKey = k; } return vignC; });
+    return L;
+  });
   // comic hazard-tape plate (FALK OFF THE ROOF! / Falker mishap lines): dark band with yellow/black caution stripes top + bottom, torn ends
   function bakeTape(w, h, dpr, stripe) {
     var pad = 6, c = cv((w + pad * 2) * dpr, (h + pad * 2) * dpr), x = c.getContext('2d');
@@ -1836,10 +1897,20 @@
   E.on('jumpCue', function (e) {
     cueRing = 0;
   });
+  // the jump banners (one shows at every takeoff, so the warm-up pre-bakes them; see warmList)
+  var JB = {
+    perfect: ['PERFECT JUMP!', { color: '#ffd60a', size: 80, dur: 1.9, rays: true, style: 'pop', sub: 'SPEED BOOST!' }],
+    great: ['GREAT JUMP!', { color: '#b2f2bb', stroke: '#0f3d22', size: 70, style: 'pop', rays: true, rayColor: '#8ce99a' }],
+    weak: ['WEAK JUMP', { color: '#ffc078', stroke: '#4a2405', size: 56, style: 'drop' }],
+    good: ['GOOD JUMP!', { color: '#8ce99a', stroke: '#14432a', size: 62, style: 'pop' }],
+    early: ['EARLY JUMP', { color: '#ffa94d', stroke: '#4a2405', size: 54, style: 'drop' }]
+  };
+  function jbOpts(k, sub) { var o = {}, b = JB[k][1]; for (var n in b) o[n] = b[n]; if (sub != null) o.sub = sub; return o; }
+  function jumpBanner(k, sub) { FX.banner(JB[k][0], jbOpts(k, sub)); }
   E.on('jump', function (e) {
     if (e.quality === 'perfect') {
       FX.hitstop(0.09);
-      FX.banner('PERFECT JUMP!', { color: '#ffd60a', size: 80, dur: 1.9, rays: true, style: 'pop', sub: 'SPEED BOOST!' });
+      jumpBanner('perfect');
       FX.flash('#ffffff', 0.55); FX.shake(0.5); FX.kick(0, -14);
       FX.burst('sparkle', e.x, e.y, { n: 46, speed: 950 });
       FX.burst('ring', e.x, e.y, { size: 420, color: 'rgba(255,214,10,0.95)', flat: 1, lw: 16, add: true });
@@ -1850,23 +1921,23 @@
       // graded by timing: GREAT (near-perfect) / GOOD / WEAK, with the timing % so players see how close they were
       var pct = 'timing ' + Math.round((e.acc != null ? e.acc : 0.5) * 100) + '%';
       if (e.tier === 'great') {
-        FX.banner('GREAT JUMP!', { color: '#b2f2bb', stroke: '#0f3d22', size: 70, style: 'pop', rays: true, rayColor: '#8ce99a', sub: pct + ' \u00b7 almost perfect!' });
+        jumpBanner('great', pct + ' \u00b7 almost perfect!');
         FX.shake(0.36); FX.kick(0, -11); FX.flash('#ffffff', 0.25);
         FX.burst('sparkle', e.x, e.y, { n: 32, speed: 800 });
         FX.burst('ring', e.x, e.y, { size: 340, color: 'rgba(178,242,187,0.95)', flat: 1, lw: 13, add: true });
       } else if (e.tier === 'weak') {
         // forgiven: a first-ever jump pressed too early was held and turned into a weak jump instead of a crash
-        FX.banner('WEAK JUMP', { color: '#ffc078', stroke: '#4a2405', size: 56, style: 'drop', sub: e.forgiven ? 'too early! the crew held you back this time' : pct + ' \u00b7 jump closer to the lip!' });
+        jumpBanner('weak', e.forgiven ? 'too early! the crew held you back this time' : pct + ' \u00b7 jump closer to the lip!');
         FX.shake(0.16);
         FX.burst('sparkle', e.x, e.y, { n: 8, speed: 400 });
       } else {
-        FX.banner('GOOD JUMP!', { color: '#8ce99a', stroke: '#14432a', size: 62, style: 'pop', sub: pct });
+        jumpBanner('good', pct);
         FX.shake(0.28); FX.kick(0, -8);
         FX.burst('sparkle', e.x, e.y, { n: 20, speed: 600 });
         FX.burst('ring', e.x, e.y, { size: 260, color: 'rgba(140,233,154,0.9)', flat: 1, lw: 10 });
       }
     } else {
-      FX.banner('EARLY JUMP', { color: '#ffa94d', stroke: '#4a2405', size: 54, style: 'drop' });
+      jumpBanner('early');
       FX.shake(0.12);
     }
     FX.burst('snow', e.x, e.y - 20, { n: 28, speed: 650, vx: e.vx });

@@ -561,6 +561,59 @@
   };
 })();
 
+/* ------------------------------------------------------------ warm-up */
+// DL.Warm: first-use work done ahead, in idle time on the menus, so the first storm / jump / freeze of a session
+// doesn't stutter (each first sight cost a 15-25 ms frame on the phone: building a sprite, baking banner letters,
+// uploading a texture). Modules register list makers: DL.Warm.add(fn), fn(view) -> array of tasks; a task builds
+// one thing and may return image sources (canvases) whose textures are then uploaded too (WebGL). Runs only on the
+// title / select / results / scores screens, never during a run, one task at a time in idle slices (a single big
+// sprite may still take one frame there: harmless on a menu). Starts once the title is up and again after a
+// resize or a render-level change (banner letters and screen overlays depend on the screen); cached work makes a
+// repeat nearly free. DL.Warm.info() -> {done, total} (tests).
+(function () {
+  'use strict';
+  var DL = window.DL;
+  var Warm = DL.Warm = { makers: [], queue: [], done: 0, total: 0, MENUS: { title: 1, select: 1, results: 1, scores: 1 } };
+  var pending = false, restartT = 0;
+  Warm.add = function (fn) { Warm.makers.push(fn); };
+  Warm.info = function () { return { done: Warm.done, total: Warm.total, left: Warm.queue.length }; };
+  Warm.start = function () {
+    var v = DL.Game && DL.Game.view;
+    if (!v || !v.w) { setTimeout(Warm.start, 300); return; }
+    var q = [];
+    for (var i = 0; i < Warm.makers.length; i++) {
+      try { q = q.concat(Warm.makers[i](v) || []); } catch (e) { console.error('[DL.Warm] list', e); }
+    }
+    Warm.queue = q; Warm.total = q.length; Warm.done = 0;
+    schedule();
+  };
+  function schedule() {
+    if (pending || !Warm.queue.length) return;
+    pending = true;
+    if (window.requestIdleCallback) requestIdleCallback(slice, { timeout: 400 }); else setTimeout(slice, 50);
+  }
+  function slice(dl) {
+    pending = false;
+    var st = DL.Game && DL.Game.state;
+    if (!Warm.MENUS[st] || document.hidden) { setTimeout(schedule, 400); return; }
+    var t0 = performance.now(), gl = DL.Render && DL.Render.gl;
+    do {
+      var task = Warm.queue.shift(), out = null;
+      try { out = task(); } catch (e) { console.error('[DL.Warm] task', e); }
+      if (out && gl && !gl.lost) {
+        out = [].concat(out);
+        for (var k = 0; k < out.length; k++) if (out[k]) gl.preload(out[k], true);
+      }
+      Warm.done++;
+    } while (Warm.queue.length && (dl && dl.timeRemaining ? dl.timeRemaining() > 6 : performance.now() - t0 < 6));
+    schedule();
+  }
+  function restart() { clearTimeout(restartT); restartT = setTimeout(Warm.start, 500); }
+  DL.events.on('ready', function () { setTimeout(Warm.start, 800); });
+  DL.events.on('resize', restart);
+  DL.events.on('renderQuality', restart);
+})();
+
 /* ------------------------------------------------------------ update check */
 // DL.Update: GitHub Pages caches files for 10 min and a phone tab can stay open for days. index.html carries
 // <meta name="build"> and ?v=<hash> on every script (tools/stamp.mjs, run by the pre-commit hook), so loading

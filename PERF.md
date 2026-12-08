@@ -197,6 +197,13 @@ triangulated in JS, gradients and images are textures, and a frame is ~40-50 dra
   WebGL). Phone, launch .. takeoff + 1.5 s: dropped frames 9 -> 0 (first launch after load 11-13 -> 0), longest gap
   117 -> 23 ms, takeoff-frame JS 18 -> 5 ms, texture uploads ~850 -> ~20. A 3-minute autopilot session: mean 59.6 fps,
   every sample >= 57. To find such hitches: `?fps` keeps `min N FPS / M ms` since load.
+* First-time hitches and the warm-up (Dec 2026): measured over full autopilot runs on the phone (every frame over
+  budget, with what it created / uploaded). In every run the first ~20 s of flight dropped a frame every ~0.5 s: the
+  sun-glow screen image (1028x2297 at 2.5x) was rebuilt and re-uploaded whenever its colour key changed, ~30 ms each
+  (with WebGL it is now drawn directly). The rest were first sights: the storm sprite (25 ms), wind sprites (16 ms),
+  the frost overlay (14 ms), each new banner (13-20 ms). `DL.Warm` builds those on the title screen (~0.3-1 s on
+  the phone, a few dropped frames on a static menu). Dropped frames per run: ~100 -> 18 (sun glow) -> 2-4 (warm-up);
+  what remains is glyph-atlas refills (~12-16 ms, mostly no drop) and banners a player sees for the first time.
 * A `bufferSubData` into a preallocated vertex buffer stalled the pipeline on the phone (51 vs 60 fps): the renderer
   re-specifies the buffer with `bufferData` every flush.
 

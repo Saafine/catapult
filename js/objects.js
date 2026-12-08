@@ -1489,6 +1489,20 @@
     return s;
   }
   function blit(c, s, k) { k = k || 1; c.drawImage(s.c, -s.ax * k, -s.ay * k, s.w * k, s.h * k); }
+  // DL.Warm (core.js): every sprite built ahead in idle time on the menus, the common ones first (the storm cloud
+  // alone cost a ~25 ms frame on the phone when the first storm came into view)
+  if (DL.Warm) DL.Warm.add(function () {
+    var L = [], k;
+    function one(f) { L.push(function () { return f().c; }); }
+    function each(f, n) { for (var i = 0; i < n.length; i++) (function (a) { one(function () { return f(a); }); })(n[i]); }
+    each(presentSprite, [0, 1, 2, 3, 4, 5]);
+    one(rocketSprite);
+    each(stormSprite, [false, true]);
+    one(windPuffSprite); one(windFaceSprite); each(windBillowSprite, [0, 1, 2, 3]); each(leafSprite, [0, 1, 2, 3]);
+    one(sleighSprite); one(pineSprite); each(haySprite, [2, 3]); one(truckSprite); one(heliSprite);
+    one(ufoSprite); one(spaceRocketSprite); each(satelliteSprite, [0, 1]); each(debrisSprite, [0, 1]); one(stationSprite);
+    return L;
+  });
 
   function lerpPos(o, v) {
     var a = v.alpha;

@@ -527,6 +527,25 @@
       }
       return te;
     }
+    var e = this._texEntry(src);
+    if (!e) return null;
+    e.used = this.frame;
+    if (e.batch !== this.batch) {
+      if (this.nSlots >= this.slots) this.flush();
+      e.slot = 1 + this.nSlots; this.slotTex[this.nSlots++] = e.tex; e.batch = this.batch;
+    }
+    return e;
+  };
+  // upload an image source's texture now, without drawing it (DL.Warm: first-use work done in idle time);
+  // keep: the source is a permanent cache (a sprite), so its texture is not swept while it waits to be drawn
+  G.preload = function (src, keep) {
+    if (!src || src.__glTarget || src.__glTex || this.lost || !src.width || !src.height) return;
+    if (keep) src.__glKeep = true;
+    var e = this._texEntry(src);
+    if (e) { e.used = this.frame; if (keep) e.keep = true; }
+  };
+  // the texture entry of an image source, created / (re)uploaded when new or drawn into since
+  G._texEntry = function (src) {
     var gl = this.gl, e = this.texMap.get(src), up = false;
     if (!e || !e.tex || e.gen !== this.gen) {
       e = { tex: gl.createTexture(), gen: this.gen, batch: -1, slot: 0, used: 0, keep: !!src.__glKeep };
@@ -541,11 +560,6 @@
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex);
       try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); } catch (err) { return null; }
       src.__gld = 0; this._sUploads++;   // (unit 1 is rebound to its batch texture at flush)
-    }
-    e.used = this.frame;
-    if (e.batch !== this.batch) {
-      if (this.nSlots >= this.slots) this.flush();
-      e.slot = 1 + this.nSlots; this.slotTex[this.nSlots++] = e.tex; e.batch = this.batch;
     }
     return e;
   };

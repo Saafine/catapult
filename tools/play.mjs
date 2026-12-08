@@ -821,6 +821,33 @@ const SCENARIOS = {
   },
 
 
+  async warmup(page) {
+    // DL.Warm: on the title, idle-time warm-up builds the object sprites, bakes the jump banners' letters (pinned)
+    // and the screen overlays; banners seen in a run are saved at its end and warmed on the next visit
+    await page.evaluate(() => DL.Storage.setSeenBanners([]));
+    await page.goto(URL_BASE + (GL ? '?gl=99' : ''));
+    await page.waitForFunction(() => DL.Warm && DL.Warm.total > 0 && !DL.Warm.queue.length, null, { timeout: 60000 });
+    const w0 = await page.evaluate(() => ({ info: DL.Warm.info(), baked: DL.FX._bakedCount(), state: DL.Game.state }));
+    check(w0.info.total >= 40 && w0.info.done === w0.info.total && w0.baked >= 30 && w0.state === 'title', 'warm-up done on the title (' + JSON.stringify(w0) + ')');
+    // nothing first-time left at the takeoff: no canvas is created there (jump banner letters, sprites ready)
+    await page.evaluate(() => { const ce = Document.prototype.createElement; window.__cv = 0; window.__cvOn = false;
+      Document.prototype.createElement = function (t) { if (window.__cvOn && String(t).toLowerCase() === 'canvas') window.__cv++; return ce.apply(this, arguments); };
+      DL.events.on('takeoff', () => { window.__cvOn = true; setTimeout(() => { window.__cvOn = false; window.__toDone = true; }, 0); });
+      DL.debug.startRun({ dog: 'maple', autopilot: true }); DL.debug.setTimeScale(4); });
+    await page.waitForFunction(() => window.__toDone, null, { timeout: 30000 });
+    // (the takeoff's own frame: the jump banner is made in the takeoff event and baked when first drawn)
+    await sleep(150);
+    const cvAtTakeoff = await page.evaluate(() => window.__cv);
+    await page.waitForFunction(() => DL.Game.state === 'results', null, { timeout: 120000 });
+    const seen = await page.evaluate(() => DL.Storage.getSeenBanners().map((b) => b.t));
+    check(seen.length > 0, 'banners seen in a run are saved (' + seen.slice(0, 6).join(', ') + ')');
+    await page.reload();
+    await page.waitForFunction(() => DL.Warm && DL.Warm.total > 0 && !DL.Warm.queue.length, null, { timeout: 60000 });
+    const w1 = await page.evaluate(() => DL.Warm.info());
+    check(w1.total >= w0.info.total + Math.min(seen.length, 30) - 6, 'next visit warms the seen banners too (' + w0.info.total + ' -> ' + w1.total + ')');
+    console.log('   warm-up:', w0.info.total, 'tasks,', w0.baked, 'letters | canvases made at takeoff:', cvAtTakeoff, '| next visit', w1.total, 'tasks');
+  },
+
   async webgl(page) {
     // the WebGL renderer (DL.GLCanvas, on by default on a real GPU; headless Chrome has none, so ?gl=99 forces it):
     // it draws every layer and the 2D canvas is hidden; a lost WebGL context falls back to the 2D canvas, and a
@@ -1992,7 +2019,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'webgl', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'webgl', 'warmup', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
