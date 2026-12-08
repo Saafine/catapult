@@ -129,6 +129,7 @@ const VIEWS = [{ w: 1280, h: 720, dpr: 1, tag: '' }, { w: 390, h: 844, dpr: 2, t
 for (const V of VIEWS) {
   const ctx = await browser.newContext({ viewport: { width: V.w, height: V.h }, deviceScaleFactor: V.dpr });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
   const errs = [];
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });

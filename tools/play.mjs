@@ -794,6 +794,63 @@ const SCENARIOS = {
     await snap(page, 'why-landed');
   },
 
+  async tutorial(page) {
+    // first-run tutorial: a player's first run stops time twice and waits for a tap. jump: presses before the stop
+    // do nothing (GET READY / NOT YET!), time stops in the PERFECT band and the tap jumps PERFECT; flap: the first time
+    // the dog falls below CFG.TUTORIAL_FLAP_Y, the tap flaps. Then saved: the next run has no stops. Debug runs never.
+    const st = () => page.evaluate(() => { const G = DL.Game, w = G.world, r = w.ramp, p = w.player;
+      return { state: G.state, stop: G.tutStop && G.tutStop.kind, ts: G.timeScale(), s: r.s, ttl: r.ttl, jumped: r.jumped, held: !!r.held, early: !!r.early,
+        q: w.stats.jumpQuality, flaps: w.stats.flaps, y: p.y, vy: p.vy, x: p.x, tut: !!w.assist.tutorial, saved: DL.Storage.get('tutorial', 0), jumps: DL.Storage.get('jumps', 0) }; });
+    let s = await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86 }); return !!DL.Game.world.assist.tutorial; });
+    check(!s, 'debug run: no tutorial');
+    await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, player: true }); DL.debug.fastForward(15, () => DL.Game.world.ramp.cue && DL.Game.world.ramp.ttl < 0.6); });
+    s = await st();
+    check(s.tut && s.state === 'ramp', 'first player run is a tutorial run ' + JSON.stringify(s));
+    await page.keyboard.press('Space'); // early: ignored, not held
+    await page.evaluate(() => DL.debug.fastForward(0.05));
+    s = await st();
+    check(!s.jumped && !s.held && !s.early, 'early press in the tutorial does nothing ' + JSON.stringify(s));
+    await sleep(150);
+    await snap(page, 'tutorial-wait');
+    await page.evaluate(() => DL.debug.fastForward(15, () => DL.Game.tutStop));
+    s = await st();
+    check(s.stop === 'jump' && s.ts === 0 && s.ttl > 0.04 && s.ttl < 0.07 && !s.jumped, 'time stops at the lip ' + JSON.stringify(s));
+    await sleep(120);
+    await page.keyboard.press('Space'); // inside the guard: dropped
+    await sleep(120);
+    const s1 = await st();
+    check(s1.stop === 'jump' && s1.s === s.s, 'stopped: nothing moves, a mashed press is dropped ' + JSON.stringify(s1));
+    await sleep(400);
+    await snap(page, 'tutorial-jump');
+    await page.keyboard.press('Space');
+    await waitState(page, 'flight', 3000);
+    s = await st();
+    check(s.q === 'perfect' && s.jumps === 0, 'the tap jumps PERFECT (no forgiven jump used) ' + JSON.stringify(s));
+    await waitFor(page, () => DL.Game.tutStop, 8000);
+    s = await st();
+    check(s.stop === 'flap' && s.y < 800 && s.vy < 0 && s.flaps === 0 && s.saved === 0, 'flap stop on the way down ' + JSON.stringify(s));
+    await sleep(500);
+    await snap(page, 'tutorial-flap');
+    await page.keyboard.press('Space');
+    await sleep(300);
+    s = await st();
+    check(!s.stop && s.flaps === 1 && s.saved === 1, 'the tap flaps, tutorial saved as done ' + JSON.stringify(s));
+    await sleep(500);
+    await snap(page, 'tutorial-keep');
+    s = await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, player: true }); return !!DL.Game.world.assist.tutorial; });
+    check(!s, 'next player run: no tutorial');
+    // a player who flaps on their own before the flap stop gets none
+    await page.evaluate(() => { DL.debug.clearStorage(); DL.debug.startRun({ dog: 'maple', power: 0.86, player: true });
+      DL.debug.fastForward(15, () => DL.Game.tutStop); });
+    await sleep(450);
+    await page.keyboard.press('Space');
+    await waitState(page, 'flight', 3000);
+    s = await page.evaluate(() => { const G = DL.Game, p = G.world.player;
+      DL.debug.fastForward(10, () => p.vy < -100 && p.y < 1000); DL.Input.press('action'); DL.debug.fastForward(10, () => p.y < 500 || G.tutStop || G.state !== 'flight');
+      return { stop: !!G.tutStop, flaps: G.world.stats.flaps, saved: DL.Storage.get('tutorial', 0) }; });
+    check(!s.stop && s.flaps === 1 && s.saved === 1, 'flapped on their own: no flap stop, tutorial done ' + JSON.stringify(s));
+  },
+
   async forgive(page) {
     // UX 1: a player's first CFG.FORGIVE_JUMPS jumps ever: an EARLY press is held and becomes a WEAK jump; debug /
     // autopilot runs (no opts.player) keep the fatal early press
@@ -2019,7 +2076,7 @@ const SCENARIOS = {
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'webgl', 'warmup', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'tutorial', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'webgl', 'warmup', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
@@ -2030,6 +2087,7 @@ async function main() {
     const mob = MOBILE || name === 'touch';
     const context = await browser.newContext({ viewport: mob ? { width: 390, height: 844 } : { width: W, height: H }, deviceScaleFactor: mob ? 3 : DPR, hasTouch: mob, isMobile: name === 'touch' });
     const page = await context.newPage();
+    if (name !== 'tutorial') await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // first-run tutorial stops only in its own scenario
     page.on('console', (m) => { if (m.type() === 'error') errors.push('[' + name + '] console.error: ' + m.text()); });
     page.on('pageerror', (e) => errors.push('[' + name + '] pageerror: ' + (e.stack || e.message)));
     console.log('-> ' + name);

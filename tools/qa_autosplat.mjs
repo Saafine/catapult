@@ -7,6 +7,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const N = +(process.argv[2] || 160), SEED = +(process.argv[3] || 1000);
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
+await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
 const errs = [];
 page.on('pageerror', (e) => errs.push(e.message));
 await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);

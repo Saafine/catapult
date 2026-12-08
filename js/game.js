@@ -54,6 +54,7 @@
     paused: false,
     debugTimeScale: 1,
     cueSlow: 1,
+    tutStop: null,     // first-run tutorial: {kind:'jump'|'flap', t (real s shown)} while time is stopped for a tap
     hooks: { preStep: [], postStep: [] },
     view: null
   });
@@ -100,7 +101,8 @@
       stats: { maxAlt: 0, maxSpeed: 0, airTime: 0, bounces: 0, presents: 0, flaps: 0, jumpQuality: null, boosts: 0, sweet: false, power: 0 },
       flags: { milestones: {}, signposts: {}, ufoUsed: false, inSpace: false, meteorWarned: false },
       result: null, endTimer: 0,
-      assist: { forgive: false }, // player helpers (G.startRun opts.player); always off for debug / autopilot / simulate
+      assist: { forgive: false, tutorial: false }, // player helpers (G.startRun opts.player); always off for debug / autopilot / simulate
+      tut: { jump: false, flap: false }, // first-run tutorial stops done this run
       why: { blackouts: 0 }, // what happened, for the results card's "what happened -> try this" line (not hashed, no gameplay effect)
       debugJump: null, autopilot: false
     };
@@ -123,12 +125,14 @@
   G.toTitle = function () {
     G.paused = false;
     G.cueSlow = 1; // quitting during the jump cue must not leave the menus in slow-mo
+    G.tutStop = null;
     G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
     setState('title');
   };
   G.toSelect = function () {
     G.paused = false;
     G.cueSlow = 1;
+    G.tutStop = null;
     if (!G.world || G.state !== 'title') G.world = newWorld(G.world ? G.world.dogId : DL.Dogs.list[0].id, {});
     setState('select');
   };
@@ -138,19 +142,56 @@
    *  first CFG.FORGIVE_JUMPS jumps ever; debug / autopilot / simulate runs get none unless
    *  opts.assist says so. */
   function runAssist(opts) {
-    var a = { forgive: false, jump: 'off' };
+    var a = { forgive: false, jump: 'off', tutorial: false };
     if (opts.player) {
       try {
         a.jump = DL.Storage.prefs().jumpAssist; // settings: 'off' | 'wide' (early presses held, PERFECT band x1.6) | 'auto'
         a.forgive = (DL.Storage.get('jumps', 0) || 0) < CFG.FORGIVE_JUMPS;
+        var force = tutorialOverride();
+        a.tutorial = force != null ? force : !DL.Storage.get('tutorial', 0);
       } catch (e) {}
     }
     if (opts.assist) for (var k in opts.assist) a[k] = opts.assist[k];
     return a;
   }
+  /** ?tutorial / ?tutorial=1: every player run is a tutorial run (try it out); ?tutorial=0 or window.DL_TUTORIAL = 0
+   *  (test harnesses): never. null = go by the saved settings.tutorial. */
+  function tutorialOverride() {
+    if (window.DL_TUTORIAL != null) return !!window.DL_TUTORIAL;
+    var m = /[?&]tutorial(?:=([^&]*))?/.exec(location.search);
+    return m ? m[1] !== '0' : null;
+  }
+
+  /* ---- first-run tutorial: two time stops that wait for a tap. jump: the sled freezes in the PERFECT band
+   * (presses before it are ignored, the cue says GET READY); flap: the first time the dog falls below
+   * CFG.TUTORIAL_FLAP_Y. The sim doesn't step while stopped (timeScale 0); the tap that ends the stop stays pending
+   * in Input and is consumed by the next step, so it is the jump / the flap. */
+  function tutStart(kind) {
+    var w = G.world;
+    w.tut[kind] = true;
+    G.tutStop = { kind: kind, t: 0 };
+    Input.consume('action');
+    E.emit('tutorial', { kind: kind, phase: 'stop', x: w.player.x, y: w.player.y });
+  }
+  function tutReal(realDt) {
+    var s = G.tutStop;
+    if (!s) return;
+    s.t += realDt;
+    if (s.t < CFG.TUTORIAL_GUARD) { Input.consume('action'); return; } // a press mashed into the stop doesn't count
+    if (!Input.peek('action')) return;
+    G.tutStop = null;
+    if (s.kind === 'flap') tutDone();
+    E.emit('tutorial', { kind: s.kind, phase: 'go' });
+  }
+  function tutDone() {
+    try { DL.Storage.set('tutorial', 1); } catch (e) {}
+  }
+  G.tutorialActive = function () { var w = G.world; return !!(w && w.assist && w.assist.tutorial); };
+
   G.startRun = function (dogId, opts) {
     G.paused = false;
     G.cueSlow = 1;
+    G.tutStop = null;
     opts = opts || {};
     if (opts.seed == null && DL.debug && DL.debug.seed != null) opts.seed = DL.debug.seed;
     G.world = newWorld(dogId || (G.world && G.world.dogId) || DL.Dogs.list[0].id, opts);
@@ -243,6 +284,12 @@
     }
     if (r.cue) r.cueT += dt;
     var pressed = Input.consume('action');
+    var tutJump = w.assist.tutorial && !w.tut.jump;
+    if (tutJump && pressed) {
+      // tutorial: presses before the stop don't jump (or get held); the cue says GET READY, time stops at the lip
+      pressed = false;
+      if (r.cue) E.emit('tutorial', { kind: 'jump', phase: 'wait', ttl: r.ttl });
+    }
     if (w.debugJump && r.cue && !r.jumped) {
       var q = w.debugJump;
       if ((q === 'perfect' && r.ttl < G.jumpPerfectMid()) ||
@@ -269,7 +316,7 @@
       }
     }
     // jump assist 'auto': no press by ASSIST_AUTO_TTL before the lip -> the game jumps for you (a GOOD jump)
-    if (w.assist.jump === 'auto' && r.cue && !r.jumped && !r.early && !r.held && r.ttl <= CFG.ASSIST_AUTO_TTL) {
+    if (w.assist.jump === 'auto' && !tutJump && r.cue && !r.jumped && !r.early && !r.held && r.ttl <= CFG.ASSIST_AUTO_TTL) {
       r.autoJump = true;
       placeOnRamp(r.s);
       doJump('good', a, false, G.jumpAccuracy(r.ttl));
@@ -288,6 +335,9 @@
     }
     placeOnRamp(r.s);
     G.cueSlow = r.cue && !r.early ? CFG.CUE_SLOWMO : 1;
+    // tutorial stop just before the PERFECT band's centre: ttl drops ~1 STEP per step, so the tap that ends the
+    // stop is judged on the next step, right in the middle of the band
+    if (tutJump && r.cue && !r.jumped && r.ttl <= G.jumpPerfectMid() + CFG.STEP * 1.5) tutStart('jump');
   }
 
   function takeoffCommon(quality) {
@@ -330,7 +380,8 @@
     sl.vx = Math.cos(a.angle) * r.v * 0.9; sl.vy = Math.sin(a.angle) * r.v * 0.9 - 100; sl.spin = 2.5;
     takeoffCommon(quality);
     E.emit('jump', { quality: quality, tier: tier, acc: acc, late: !!late, forgiven: !!r.forgiven, x: p.x, y: p.y, speed: speed, vx: p.vx, vy: p.vy });
-    if (w.assist.forgive) { try { DL.Storage.set('jumps', (DL.Storage.get('jumps', 0) || 0) + 1); } catch (e) {} }
+    // (the guided tutorial jump doesn't use up a forgiven one)
+    if (w.assist.forgive && !w.assist.tutorial) { try { DL.Storage.set('jumps', (DL.Storage.get('jumps', 0) || 0) + 1); } catch (e) {} }
     if (quality === 'perfect') {
       p.slip = { t: CFG.PERFECT_SLIP.t, ax: CFG.PERFECT_SLIP.ax };
       E.emit('perfectJump', { x: p.x, y: p.y, speed: speed });
@@ -646,6 +697,14 @@
       st.airTime += dt;
     }
 
+    // ---- tutorial flap stop: coming down after the jump (or already sliding), time stops until a tap = a flap.
+    // A player who flapped on their own already knows: no stop.
+    if (w.assist.tutorial && !w.tut.flap && !p.doomed) {
+      if (st.flaps > 0) { w.tut.flap = true; tutDone(); }
+      else if (!p.tow && !(p.frozen > 0) && !p.meteor && !p.blackout && p.flapCd <= 0 && p.stamina >= CFG.FLAP_COST * dog.flapCost &&
+               ((p.vy < -150 && p.y < CFG.TUTORIAL_FLAP_Y) || p.onGround)) tutStart('flap');
+    }
+
     // ---- angle (visual): along velocity, with tumble spin
     var target = Math.atan2(p.vy, Math.max(1, p.vx));
     if (p.onGround || (p.tow && p.tow.kind === 'gondola')) target = 0;   // sits level in the gondola cabin
@@ -945,7 +1004,7 @@
   /* ------------------------------------------------------------ step */
   function step(dt) {
     var w = G.world;
-    if (!w) return;
+    if (!w || G.tutStop) return; // tutorial stop: nothing moves (also for DL.debug.fastForward) until the tap
     var p = w.player, c = w.cam;
     // snapshot for interpolation
     p.px = p.x; p.py = p.y; p.pangle = p.angle;
@@ -976,7 +1035,7 @@
   G.step = step;
 
   function timeScale() {
-    if (G.paused) return 0;
+    if (G.paused || G.tutStop) return 0;
     var fx = DL.FX && DL.FX.timeScale ? DL.FX.timeScale() : 1;
     return G.debugTimeScale * fx * G.cueSlow;
   }
@@ -1098,6 +1157,7 @@
   function realUpdate(realDt) {
     var w = G.world;
     if (G.paused) return;
+    tutReal(realDt);
     if (G.state === 'end') {
       w.endTimer -= realDt * Math.max(1, G.debugTimeScale);
       if (w.endTimer <= 0) finishResults();

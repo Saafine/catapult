@@ -4,6 +4,7 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
+await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
 await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
 await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title');
 const out = await page.evaluate(() => {

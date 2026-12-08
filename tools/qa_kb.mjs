@@ -17,6 +17,7 @@ const errs = [];
 async function oneRun(idx) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);

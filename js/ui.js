@@ -248,8 +248,16 @@
       DL.Dogs.list.forEach(function (d, i) { if (d.id === e.dogId) selIndex = i; });
       try { DL.Storage.setLastDog(e.dogId); } catch (err) {}
     });
-    E.on('takeoff', function () { var w = G.world; hud.tutFlapUntil = (w ? w.runTime : 0) + 2.8; });
+    // FLAP! hint after takeoff (not in a tutorial run: its flap stop teaches it)
+    E.on('takeoff', function () { var w = G.world; hud.tutFlapUntil = G.tutorialActive && G.tutorialActive() ? -1 : (w ? w.runTime : 0) + 2.8; });
     E.on('flap', function () { hud.tutFlapUntil = -1; });
+    // first-run tutorial: an early press shows WAIT FOR IT; after the flap stop, KEEP FLAPPING for a few seconds
+    E.on('tutorial', function (e) {
+      if (e.phase === 'wait') hud.tutWaitAt = uiT;
+      if (e.phase === 'stop') hud.tutStopAt = uiT;
+      if (e.phase === 'go' && e.kind === 'flap') hud.tutKeepUntil = uiT + 3.4;
+    });
+    E.on('runStart', function () { hud.tutWaitAt = -9; hud.tutKeepUntil = -1; });
     E.on('gaugeLock', function () { hud.lockFlash = 1; });
     // milestone channels: every milestone pulses its altimeter tick; the small ones (HIGH FLYER, ABOVE THE CLOUDS)
     // also get a HUD toast, SPACE / ORBIT / MOON SHOT get FX's big main banner instead (no toast on top of it)
@@ -1161,12 +1169,14 @@
   }
 
   UI.drawHUD = function (ctx, v, w, game) {
-    var st = game.state, L = layout(v);
+    var st = game.state, L = layout(v), ts = game.tutStop;
     zones.length = 0; zoneOn = true;
     ctx.save();
+    if (ts) drawTutorialDim(ctx, v, ts);   // under the HUD: the jump cue's meter (marker in the gold band) stays bright
     if (st === 'gauge') drawGauge(ctx, v, w, L);
     else if (st === 'ramp') drawRampHud(ctx, v, w, L);
     else if (st === 'flight' || st === 'end') drawFlightHud(ctx, v, w, L, st);
+    if (ts) drawTutorialStop(ctx, v, w, L, ts);
     ctx.restore();
     zoneOn = false;
     // DOM mute / pause buttons: top-right during the HUD too (out of the thumb zone where taps flap)
@@ -1322,6 +1332,11 @@
     var zc = zone === 'perfect' ? '#ffd60a' : zone === 'good' ? '#8ce99a' : '#ffffff';
     var sc = S * (1 + kk * 0.22);
     var cw = capWidth(1.15 * sc), label = 'JUMP!';
+    // first-run tutorial: time stops at the right moment, so until then the cue says wait
+    if (w.assist && w.assist.tutorial && !w.tut.jump) {
+      var nope = uiT - (hud.tutWaitAt || -9) < 0.7;
+      label = nope ? 'NOT YET!' : 'GET READY…'; zc = nope ? '#ffa94d' : '#ffffff';
+    }
     ctx.font = font(52 * sc, 900);
     var tw = ctx.measureText(label).width, gap = 18 * sc, tot = cw + gap + tw;
     var capX = x - tot / 2 + cw / 2;
@@ -1645,6 +1660,7 @@
     var o2 = p.oxygen != null ? p.oxygen : 1, o2show = (p.helmet || o2 < 0.999) && !p.crashed, o2low = o2show && ((p.helmet && o2 < CFG.OXYGEN_LOW) || p.blackout); // refilling below the helmet line: calm
     var o2h = o2show ? (o2low ? 40 : 30) * S : 0;
     var x = L.pad, panelH = 54 * S + o2h, y = v.h - L.pad - panelH;
+    hud.stamBox = { x: x, y: y, w: bw + 28 * S, h: panelH }; // the tutorial flap stop points at it
     var max = CFG.STAMINA_MAX * w.dog.stats.stamina, k = U.clamp(p.stamina / max, 0, 1);
     var cost = CFG.FLAP_COST * w.dog.stats.flapCost;
     var wings = p.wings > 0, low = k * max < cost * 1.5 && !wings && G.state === 'flight';
@@ -1786,6 +1802,64 @@
   /** debug / QA: last placement of the super-rocket ride label ({x, y, hw, hh, clear: off the hull}) or null. */
   UI.towLabelInfo = function () { var s = hud.srLbl; return s && performance.now() - s.at < 400 ? { x: s.x, y: s.y, hw: s.hw, hh: s.hh, clear: s.clear } : null; };
 
+  /* ---------------------------------------------------------- first-run tutorial stops */
+  // time stopped (G.tutStop): the scene dims except a spotlight on the dog...
+  function drawTutorialDim(ctx, v, ts) {
+    var a = U.clamp(ts.t / 0.18, 0, 1), px = v.sx(v.player.x), py = v.sy(v.player.y), R = Math.max(v.w, v.h) * 0.8;
+    var g = ctx.createRadialGradient(px, py, 0, px, py, R);
+    g.addColorStop(0, 'rgba(6,14,36,0)'); g.addColorStop(0.16, 'rgba(6,14,36,0)'); g.addColorStop(0.5, 'rgba(6,14,36,' + (0.5 * a).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(6,14,36,' + (0.68 * a).toFixed(3) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, v.w, v.h);
+  }
+  // ...and a card says what to press and why (on the far side of the screen from the dog), with a ring on the dog
+  function drawTutorialStop(ctx, v, w, L, ts) {
+    var S = L.S, t = uiT, a = U.clamp(ts.t / 0.18, 0, 1), jump = ts.kind === 'jump';
+    var px = v.sx(v.player.x), py = v.sy(v.player.y), ready = ts.t >= CFG.TUTORIAL_GUARD;
+    ctx.save();
+    ctx.globalAlpha = a;
+    // pulsing ring on the dog
+    var rk = (t * 1.3) % 1;
+    ctx.strokeStyle = 'rgba(255,214,10,' + (0.9 * (1 - rk)).toFixed(3) + ')'; ctx.lineWidth = 4 * S;
+    ctx.beginPath(); ctx.arc(px, py, (70 + 50 * rk) * S, 0, Math.PI * 2); ctx.stroke();
+    if (!jump) {
+      // point at the stamina panel: flaps cost stamina
+      var sb = hud.stamBox;
+      if (sb) {
+        ctx.strokeStyle = Math.sin(t * 8) > 0 ? '#ffd60a' : 'rgba(255,214,10,0.45)'; ctx.lineWidth = 3 * S;
+        rr(ctx, sb.x - 5 * S, sb.y - 5 * S, sb.w + 10 * S, sb.h + 10 * S, 17 * S); ctx.stroke();
+        text(ctx, 'each flap uses stamina ↓', sb.x + 4 * S, sb.y - 20 * S, 14 * S, '#ffd60a', 'left', 900);
+      }
+    }
+    // the card
+    var aw = UI.actionWord(), verb = jump ? 'JUMP' : 'FLAP';
+    var head = (aw === 'A' ? 'PRESS A' : aw) + ' TO ' + verb + '!';
+    var sub = jump ? 'Jump right at the edge for a PERFECT launch!' : 'Flapping keeps you flying — tap before you land!';
+    var hs = (L.narrow ? 30 : 40) * S, ss = (L.narrow ? 13 : 16) * S, sc = (L.narrow ? 0.85 : 1) * S;
+    ctx.font = font(hs, 900); var hw = ctx.measureText(head).width;
+    ctx.font = font(ss, 700); var sw = ctx.measureText(sub).width;
+    var cw = capWidth(sc), gap = 14 * S, rowW = cw + gap + hw;
+    var cardW = Math.min(v.w - 2 * L.pad, Math.max(rowW, sw) + 48 * S), cardH = (L.narrow ? 112 : 128) * S;
+    if (sw > cardW - 28 * S) ss *= (cardW - 28 * S) / sw; // narrow phones: shrink the line to fit the card
+    var cx = v.w / 2, cy;
+    // jump: below the sled (the cue + timing meter, its marker in the gold band, sit above it); flap: away from the dog
+    if (jump) cy = Math.min(py + 110 * S + cardH / 2, v.h - cardH / 2 - 20 * S);
+    else cy = U.clamp(py > v.h * 0.5 ? v.h * 0.3 : v.h * 0.7, cardH / 2 + 150 * S, v.h - cardH / 2 - 130 * S);
+    var bob = Math.sin(t * 4) * 3 * S;
+    panel(ctx, cx - cardW / 2, cy - cardH / 2 + bob, cardW, cardH, 20 * S, 'rgba(10,22,50,0.86)');
+    ctx.strokeStyle = 'rgba(255,214,10,0.8)'; ctx.lineWidth = 2.5 * S;
+    rr(ctx, cx - cardW / 2, cy - cardH / 2 + bob, cardW, cardH, 20 * S); ctx.stroke();
+    // TUTORIAL 1/2 tab
+    var tab = 'TUTORIAL ' + (jump ? '1' : '2') + '/2  ·  TIME STOPPED', tbs = 11 * S;
+    ctx.font = font(tbs, 900); var tbw = ctx.measureText(tab).width + 24 * S, tby = cy - cardH / 2 + bob;
+    rr(ctx, cx - tbw / 2, tby - 11 * S, tbw, 22 * S, 11 * S); ctx.fillStyle = '#ffd60a'; ctx.fill();
+    plain(ctx, tab, cx, tby + 1, tbs, '#1d2333', 'center', 900);
+    var ry = cy - 10 * S + bob, x0 = cx - rowW / 2;
+    actionCap(ctx, x0 + cw / 2, ry, sc, t, ready && Math.sin(t * 7) > 0.3);
+    text(ctx, head, x0 + cw + gap, ry + 3 * S, hs, '#ffd60a', 'left', 900);
+    text(ctx, sub, cx, cy + cardH / 2 - 24 * S + bob, ss, '#e9f1ff', 'center', 700);
+    ctx.restore();
+  }
+
   function drawPrompts(ctx, v, w, L, t) {
     var p = w.player, S = L.S;
     if (p.doomed) return; // missed jump: falling off the roof, nothing to press
@@ -1841,6 +1915,19 @@
       actionCap(ctx, bx - tot2 / 2 + cw2 / 2, by, sc2, t, Math.sin(t * 8) > 0);
       text(ctx, lbl2, bx - tot2 / 2 + cw2 + 14 * S, by + 3 * S, 30 * S, '#fff', 'left', 900);
       text(ctx, touchMode ? 'tap anywhere to flap  ·  flaps use stamina' : inputMode === 'mouse' ? 'click to flap  ·  flaps use stamina' : 'tap to flap  ·  flaps use stamina', bx, by + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
+      ctx.restore();
+    }
+    // tutorial, after the flap stop: keep it going for a few seconds (real time), gone once sliding
+    if (hud.tutKeepUntil > uiT && !p.onGround && !p.frozen) {
+      var ka = U.clamp((hud.tutKeepUntil - uiT) / 0.4, 0, 1) * U.clamp((uiT - hud.tutKeepUntil + 3.4) / 0.25, 0, 1);
+      ctx.save(); ctx.globalAlpha = ka;
+      var sc3 = 0.95 * S, cw3 = capWidth(sc3), aw3 = UI.actionWord();
+      ctx.font = font(30 * S, 900);
+      var lbl3 = 'KEEP FLAPPING!', tw3 = ctx.measureText(lbl3).width, tot3 = cw3 + 14 * S + tw3;
+      var kx = v.w / 2, ky = v.h - (L.narrow ? 140 : 96) * S + Math.sin(t * 6) * 4 * S;
+      actionCap(ctx, kx - tot3 / 2 + cw3 / 2, ky, sc3, t, Math.sin(t * 8) > 0);
+      text(ctx, lbl3, kx - tot3 / 2 + cw3 + 14 * S, ky + 3 * S, 30 * S, '#ffd60a', 'left', 900);
+      text(ctx, (aw3 === 'A' ? 'press A' : aw3.toLowerCase()) + ' again and again to stay up  ·  grab gifts for stamina', kx, ky + 38 * S, 13 * S, '#cfe3ff', 'center', 700);
       ctx.restore();
     }
   }

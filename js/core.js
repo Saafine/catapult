@@ -45,6 +45,9 @@
     ASSIST_PERFECT_K: 1.6,       // jump assist 'wide': PERFECT band x this (early presses are held as with FORGIVE_JUMPS)
     ASSIST_AUTO_TTL: 0.23,       // jump assist 'auto': jumps by itself this many s before the lip (a GOOD jump, ~55%)
     FORGIVE_JUMPS: 2,            // a player's first N jumps ever: an EARLY press is held and becomes a WEAK jump, not a crash
+    // first-run tutorial (player runs until settings.tutorial is set): time stops twice and waits for a tap
+    TUTORIAL_FLAP_Y: 800,        // flap stop: the first time the dog falls below this after the jump (apex ~1100-1270)
+    TUTORIAL_GUARD: 0.35,        // real s after a stop opens during which presses are dropped (no mashed-through stop)
     // PERFECT = a real speed advantage: more takeoff speed, a flatter (forward) kick and a short slipstream
     // push after takeoff (was 1.22 / 780 kick, which spent the bonus going UP: less vx than GOOD, ~9% more distance)
     JUMP_MULT: { perfect: 1.45, good: 1.06, early: 0.94, missed: 0.55 },

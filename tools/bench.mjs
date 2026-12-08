@@ -175,6 +175,7 @@ const shotTaken = {};
 async function runOnce(browser, dir, side) {
   const ctx = await browser.newContext({ viewport: { width: cfg.size[0], height: cfg.size[1] }, deviceScaleFactor: cfg.dpr });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
   const errs = [];
   page.on('pageerror', (e) => errs.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });

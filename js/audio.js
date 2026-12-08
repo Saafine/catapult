@@ -838,7 +838,7 @@
     if (!ctx) return;
     try {
       var G = DL.Game, w = G && G.world, p = w && w.player, st = G && G.state, now = ctx.currentTime;
-      var paused = !!(G && G.paused);
+      var paused = !!(G && (G.paused || G.tutStop)); // a tutorial time stop sounds like pause: loops off, music muffled
       var ts = DL.FX && DL.FX.timeScale ? DL.FX.timeScale() : 1;
       if (G && G.cueSlow) ts *= G.cueSlow;
       if (G && G.debugTimeScale != null && G.debugTimeScale < 0.05) ts = 0.3;
@@ -972,6 +972,7 @@
     else if (e.code === 'Equal' || e.code === 'NumpadAdd') { A.unlock(); A.setVolume(volume + 0.1); }
   });
   on('pause', function (e) { A.play(e.paused ? 'pause' : 'unpause'); });
+  on('tutorial', function (e) { if (e.phase === 'stop') A.play('pause'); }); // first-run tutorial: time stops
   on('gaugeStart', function () { A.play('gaugeStart'); });
   on('gaugeLock', function (e) { A.play('push'); if (e.sweet) A.play('sweet'); });
   on('launch', function () { A.play('launch'); A.play('woof', { pitch: dogPitch() }); });

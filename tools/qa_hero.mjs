@@ -100,6 +100,7 @@ for (const [name, fn] of Object.entries(SC)) {
   if (want.length && !want.includes(name)) continue;
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: DPR });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
   page.on('console', (m) => { if (m.type() === 'error') errors.push(name + ': ' + m.text()); });
   page.on('pageerror', (e) => errors.push(name + ': ' + e.message));
   await page.goto(URL_BASE);

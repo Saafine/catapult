@@ -8,6 +8,7 @@ const RUNS = +(process.argv[2] || 4);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
 const errs = [];
 page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type() + ': ' + m.text()); });
 page.on('pageerror', e => errs.push('pageerror ' + e.stack));

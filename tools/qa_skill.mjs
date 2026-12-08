@@ -18,6 +18,7 @@ const N = +(process.argv[2] || 40);
 const POLICIES = (process.argv[3] || 'none,poor,kb,pro').split(',');
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
+await page.addInitScript(() => { window.DL_TUTORIAL = 0; }); // no first-run tutorial stops in QA runs
 const errs = [];
 page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
 page.on('pageerror', (e) => errs.push(e.message));
