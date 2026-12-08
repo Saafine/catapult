@@ -48,11 +48,14 @@
       stats: { ramp: 0.98, jump: 1, flap: 0.97, flapCost: 1.05, stamina: 1, bounce: 1.16, drag: 1.04, weight: 0.97, freezeRes: 1 }
     },
     {
-      id: 'dash', name: 'Dash', breed: 'Dachshund',
-      blurb: 'Aerodynamic sausage. Fastest down the ramp.',
-      look: { fur: '#a4532a', fur2: '#7d3a1b', light: '#d99a63', eye: '#3a2416', len: 80, dep: 25, leg: 11, legW: 8, head: 18, snL: 22, snH: 8,
-        ear: 'long', tail: 'thin', marks: 'dox' },
-      cape: '#ffb703', scarf: '#6a4c93',
+      // Coco (id stays 'dash' so saved scores / last-dog picks carry over): sable corgi mix, tan coat with a
+      // dark saddle and face mask, big upright ears, white chest / legs / muzzle, long white-tipped tail,
+      // blue collar (scarf) and orange harness (cape)
+      id: 'dash', name: 'Coco', breed: 'Corgi mix',
+      blurb: 'Long, low and sable. Fastest down the ramp.',
+      look: { fur: '#b8844f', fur2: '#5c3d25', light: '#f6f1ea', eye: '#2b1a0e', len: 76, dep: 29, leg: 13, legW: 9, head: 20, snL: 17, snH: 8.5,
+        ear: 'big', tail: 'brush', marks: 'coco' },
+      cape: '#f26b1d', scarf: '#2f86d6',
       stats: { ramp: 1.08, jump: 1.02, flap: 0.98, flapCost: 1, stamina: 0.88, bounce: 0.95, drag: 0.82, weight: 1, freezeRes: 0.8 }
     },
     {
@@ -319,6 +322,19 @@
         var a = lerp(0.25, -0.05, stream) + wag * 0.8;
         thick(function () { ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-20, 4 + a * 30, -38, -4 + a * 40); }, 5, lk.fur);
         break;
+      case 'brush': {
+        // long low-hung brush tail with a white tip; lifts out behind in the wind
+        var b = lerp(0.55, 0.0, stream) + wag * 0.7;
+        ctx.rotate(b);
+        ctx.beginPath(); ctx.moveTo(2, -6); ctx.quadraticCurveTo(-20, -9, -40, 2); ctx.quadraticCurveTo(-42, 8, -36, 9);
+        ctx.quadraticCurveTo(-18, 9, 2, 6); ctx.closePath();
+        fillStroke(ctx, T(lk.fur));
+        ctx.beginPath(); ctx.moveTo(0, -5); ctx.quadraticCurveTo(-18, -8, -34, -2); ctx.quadraticCurveTo(-18, -3, 0, -1); ctx.closePath();
+        ctx.fillStyle = T(lk.fur2); ctx.globalAlpha = 0.6; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.moveTo(-31, -1); ctx.quadraticCurveTo(-38, -1, -40, 2); ctx.quadraticCurveTo(-42, 8, -36, 9); ctx.quadraticCurveTo(-32, 7, -31, -1); ctx.closePath();
+        ctx.fillStyle = T(lk.light); ctx.fill();
+        break;
+      }
       case 'bushy':
         ctx.rotate(lerp(0.5, 0.05, stream) + wag);
         ctx.beginPath(); ctx.moveTo(2, -6); ctx.quadraticCurveTo(-22, -10, -38, 4); ctx.quadraticCurveTo(-30, 12, -20, 9); ctx.quadraticCurveTo(-8, 10, 2, 6); ctx.closePath();
@@ -350,6 +366,12 @@
       case 'dox':
         ell(ctx, L * 0.55, D * 0.6, L * 0.4, D * 0.45); ctx.fillStyle = T(lk.light); ctx.fill();
         ell(ctx, 0, -D * 0.9, L * 1.1, D * 0.45); ctx.fillStyle = T(lk.fur2); ctx.globalAlpha = 0.5; ctx.fill(); ctx.globalAlpha = 1;
+        break;
+      case 'coco':
+        // dark sable saddle, white chest bib + belly
+        ell(ctx, -L * 0.15, -D * 0.92, L * 1.0, D * 0.55); ctx.fillStyle = T(lk.fur2); ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+        ell(ctx, L * 0.82, D * 0.2, L * 0.3, D * 0.78); ctx.fillStyle = T(lk.light); ctx.fill();
+        ell(ctx, L * 0.3, D * 0.95, L * 0.6, D * 0.32); ctx.fill();
         break;
       case 'saint':
         ctx.beginPath(); ctx.moveTo(-L * 1.1, -D * 1.1); ctx.lineTo(L * 0.45, -D * 1.1);
@@ -570,6 +592,11 @@
       ell(ctx, R * 0.36, -R * 0.2, R * 0.42, R * 0.36); ctx.fillStyle = T('#4a2414'); ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
     } else if (lk.marks === 'pom') {
       ell(ctx, R * 0.55, R * 0.35, R * 0.55, R * 0.45); ctx.fillStyle = T(lk.light); ctx.fill();
+    } else if (lk.marks === 'coco') {
+      // dark crown + mask around the eye, white chin / throat
+      ell(ctx, -R * 0.15, -R * 0.75, R * 0.85, R * 0.45, 0.15); ctx.fillStyle = T(lk.fur2); ctx.globalAlpha = 0.7; ctx.fill();
+      ell(ctx, R * 0.38, -R * 0.22, R * 0.42, R * 0.34, -0.2); ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+      ell(ctx, R * 0.55, R * 0.7, R * 0.6, R * 0.32); ctx.fillStyle = T(lk.light); ctx.fill();
     } else if (lk.marks === 'dox') {
       ell(ctx, R * 0.5, R * 0.45, R * 0.6, R * 0.35); ctx.fillStyle = T(lk.light); ctx.fill();
       ell(ctx, R * 0.45, -R * 0.5, R * 0.1, R * 0.08); ctx.fill();
@@ -977,7 +1004,7 @@
     fa2 = fa - 0.25; fk2 = fk; ba2 = ba + 0.2; bk2 = bk;
     if (mode === 'fly' && flap > 0.05) { fa2 = lerp(GLIDE.fa - 0.2, 1.05 + Math.sin(ph + Math.PI) * 0.75, flap); fk2 = lerp(GLIDE.fk, -0.6 + Math.sin(ph + Math.PI + 1.3) * 0.7, flap); ba2 = lerp(GLIDE.ba + 0.2, -0.85 + Math.sin(ph) * 0.55, flap); }
     var hipF = [L * 0.55, D * 0.35], hipB = [-L * 0.62, D * 0.3];
-    var legCol = lk.marks === 'husky' || lk.marks === 'saint' || lk.marks === 'corgi' ? lk.light : lk.fur;
+    var legCol = lk.marks === 'husky' || lk.marks === 'saint' || lk.marks === 'corgi' || lk.marks === 'coco' ? lk.light : lk.fur;
     var farLeg = shade(legCol, -0.18), paw = lk.marks === 'dox' ? lk.light : lk.light;
 
     if (P.skeleton) {
