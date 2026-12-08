@@ -1242,7 +1242,12 @@
     } else if (p.tow && (p.tow.kind === 'heli' || p.tow.kind === 'canadarm')) {
       P.mode = 'ufo'; P.expr = 'happy'; P.mouth = 'grin'; P.speed = 700;      // dangling from the skids, loving it
       angle = Math.sin(t * 2.2) * 0.2;
-    } else if (p.tow && (p.tow.kind === 'sleigh' || p.tow.kind === 'gondola')) {
+    } else if (p.tow && p.tow.kind === 'gondola') {
+      // sitting in the cabin (objects.js gondRider): the cabin grows with the hero around its grip on the cable,
+      // 110 above the dog, so the dog drops with it to stay in its seat
+      P.mode = 'sleigh'; P.expr = 'happy'; P.mouth = 'grin'; P.capeHang = 0; P.capeLen = 0.5;
+      lift = -110 * (Dogs.heroScale(view) - 1);
+    } else if (p.tow && p.tow.kind === 'sleigh') {
       P.mode = 'sleigh'; P.expr = 'happy'; P.mouth = 'grin';
     } else if (p.tumble > 0) {
       P.mode = 'tumble'; P.expr = 'dizzy'; P.mouth = 'o';

@@ -648,7 +648,7 @@
 
     // ---- angle (visual): along velocity, with tumble spin
     var target = Math.atan2(p.vy, Math.max(1, p.vx));
-    if (p.onGround) target = 0;
+    if (p.onGround || (p.tow && p.tow.kind === 'gondola')) target = 0;   // sits level in the gondola cabin
     if (p.tumble > 0) p.angle += p.spin * dt;
     else p.angle = U.angLerp(p.angle, target, 1 - Math.exp(-8 * dt));
 

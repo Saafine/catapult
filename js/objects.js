@@ -139,8 +139,8 @@
     // the slide friction)
     lake: { ax: 500, maxV: 1350 },
     // Banff gondola: cable from the base station to the summit station (len across, top high); touch a cabin to
-    // ride it up at `speed`, thrown off the top with +releaseVx / +releaseVy
-    gondola: { len: 3400, top: 1500, speed: 1100, grab: 110, releaseVx: 800, releaseVy: 700 },
+    // ride it up at `speed`, let go at endS of the way up (just short of the summit station) with +releaseVx / +releaseVy
+    gondola: { len: 3400, top: 1500, speed: 1100, grab: 110, endS: 0.9, releaseVx: 800, releaseVy: 700 },
     // Lake Louise ice castle: its roof (or sliding into its walls) bounces you, up to n times
     icecastle: { w: 760, h: 300, vy: 2000, vx: 1150, slideVy: 1500, n: 3 }
   });
@@ -1226,17 +1226,32 @@
         case 'gondola': {
           // Banff gondola: touch a cabin on the way up and ride it to the summit
           var GD = T.gondola, GC = gondCable(o);
+          // one haul rope: the decorative cabins idle at a third of the ride speed and speed up to it once the dog
+          // is aboard, so the dog's cabin keeps its place among them (no overtaking through the others)
+          o.cabV = U.approach(o.cabV == null ? 0.35 : o.cabV, o.used ? 1 : 0.35, 8, dt);
+          o.cabStep = GD.speed * o.cabV * dt / GC.L; o.cab = ((o.cab || 0) + o.cabStep) % 1;
+          if (o.hideK != null) o.hideT = (o.hideT || 0) + dt;
           if (p.tow && p.tow.obj === o) {
-            o.rideS = Math.min(1, o.rideS + GD.speed * dt / GC.L);
+            o.rideStep = Math.min(1 - o.rideS, GD.speed * dt / GC.L); o.rideS += o.rideStep;
             var gx = o.x + GC.ax + GC.c * GC.L * o.rideS, gy = GC.ay + GC.s * GC.L * o.rideS - 110;
-            p.vx = GD.speed * GC.c + (gx - p.x) * 5; p.vy = GD.speed * GC.s + (gy - p.y) * 5; p.fallT = 0;
+            p.vx = GD.speed * GC.c + (gx - p.x) * 9; p.vy = GD.speed * GC.s + (gy - p.y) * 9; p.fallT = 0;
+          } else if (o.used && o.rideS < 1) {
+            o.rideStep = Math.min(1 - o.rideS, GD.speed * dt / GC.L); o.rideS += o.rideStep;   // the empty cabin rolls on into the summit station
           } else if (!o.used && flying && !p.meteor && !p.tow && !p.launch) {
             var gdx = p.x - (o.x + GC.ax), gdy = p.y - (GC.ay - 110), along = gdx * GC.c + gdy * GC.s, perp = -gdx * GC.s + gdy * GC.c, gs = along / GC.L;
             if (gs > 0.03 && gs < 0.85 && Math.abs(perp) < GD.grab) {
               o.used = true; o.rideS = gs;
+              // the decorative cabin closest to the grab point is the one the dog took: it fades out
+              // (at once if it is right where the dog's cabin appears); one just ahead would be caught up while the
+              // rope speeds up
+              for (var gk2 = 0; gk2 < 3; gk2++) {
+                var gd2 = ((o.cab + gk2 / 3) % 1) - gs;
+                if (gd2 > -0.07 && gd2 < 0.1) { o.hideK = gk2; o.hideT = Math.abs(gd2) < 0.07 ? 1 : 0; }
+              }
               if (p.frozen > 0) DL.Game.thaw(true);
               p.boost = null; p.slip = null; p.onGround = false;
-              p.tow = { kind: 'gondola', t: (1 - gs) * GC.L / GD.speed, vx: GD.speed * GC.c, vy: GD.speed * GC.s, releaseVx: GD.releaseVx, releaseVy: GD.releaseVy, obj: o };
+              // let go just short of the summit station (TUNE.gondola.endS), so the dog is thrown clear of it
+              p.tow = { kind: 'gondola', t: Math.max(0.1, GD.endS - gs) * GC.L / GD.speed, vx: GD.speed * GC.c, vy: GD.speed * GC.s, releaseVx: GD.releaseVx, releaseVy: GD.releaseVy, obj: o };
               E.emit('tow', { kind: 'gondola', phase: 'start', x: p.x, y: p.y });
               E.emit('townHook', { kind: 'gondola', town: o.town, x: p.x, y: p.y, obj: o });
             }
@@ -2383,6 +2398,13 @@
   }
   /* ================================================================ per-type drawing */
   var DRAW_FRONT = {
+    // the dog's gondola cabin, front half: drawn over the dog so it sits inside
+    gondola: function (ctx, v, o, w) {
+      var R = gondRider(o, v, w);
+      if (!R || !R.riding) return;
+      at(ctx, v, R.x, R.y, R.k);
+      gondCabin(ctx, 'front');
+    },
     present: function (ctx, v, o) {
       var P = lerpPos(o, v);
       // a picked-up gift shrinks away in 0.2 s (FX flies its icon to the HUD) instead of swelling to 2x over the dog
@@ -2669,7 +2691,7 @@
     skijump: function (ctx, v, o) { at(ctx, v, o.x, 0); drawSkiJump(ctx, v.t, o); },
     station: function (ctx, v, o, w) { at(ctx, v, o.x, o.y); drawStation(ctx, v.t, o, w); },
     lake: function (ctx, v, o) { at(ctx, v, o.x, 0); drawLake(ctx, v.t, o); },
-    gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w); },
+    gondola: function (ctx, v, o, w) { at(ctx, v, o.x, 0); drawGondola(ctx, v.t, o, w, v); },
     icecastle: function (ctx, v, o) { at(ctx, v, o.x, 0); drawIceCastle(ctx, v.t, o); },
     bear: function (ctx, v, o) {
       at(ctx, v, o.x, 0);
@@ -3580,15 +3602,38 @@
     var GD = T.gondola, ax = 110, ay = 210, bx = GD.len - 120, by = GD.top + 120, dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
     return { ax: ax, ay: ay, bx: bx, by: by, L: L, c: dx / L, s: dy / L };
   }
-  function gondCabin(c, x, y, sw) {
-    c.strokeStyle = INK; c.lineWidth = 4;
-    c.beginPath(); c.moveTo(x, y); c.lineTo(x + sw, y + 40); c.stroke();
-    c.fillStyle = '#e03131'; rr(c, x + sw - 76, y + 40, 152, 120, 22); c.fill(); c.stroke();
-    c.fillStyle = '#cfe8ff'; rr(c, x + sw - 60, y + 58, 120, 50, 10); c.fill(); c.stroke();
-    c.fillStyle = 'rgba(255,255,255,0.6)'; c.fillRect(x + sw - 52, y + 62, 18, 40);
-    c.fillStyle = '#ffffff'; c.fillRect(x + sw - 76, y + 122, 152, 8);
+  // a cabin in its own frame: the grip on the cable at (0, 0), hanging down; a rider sits at (0, 110) (the ride
+  // holds the dog 110 below the cable). part 'back' = grip, hanger, body, window (drawn behind the dog);
+  // 'front' = the lower panel, stripe, outlines and glass glint (drawn over the dog, so it sits inside)
+  function gondCabin(c, part) {
+    c.strokeStyle = INK; c.lineJoin = 'round';
+    if (part !== 'front') {
+      c.lineWidth = 5; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 34); c.moveTo(-22, 34); c.lineTo(22, 34); c.stroke();
+      c.fillStyle = '#495057'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 8, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = '#c92a2a'; rr(c, -64, 34, 128, 16, 7); c.fill(); c.stroke();
+      c.fillStyle = '#e03131'; c.lineWidth = 4; rr(c, -92, 46, 184, 136, 24); c.fill(); c.stroke();
+      c.fillStyle = '#a9cbe8'; rr(c, -78, 58, 156, 72, 12); c.fill();
+    }
+    if (part !== 'back') {
+      c.fillStyle = '#e03131'; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(-92, 130); c.lineTo(92, 130); c.lineTo(92, 158); c.quadraticCurveTo(92, 182, 68, 182); c.lineTo(-68, 182); c.quadraticCurveTo(-92, 182, -92, 158); c.closePath(); c.fill();
+      c.fillStyle = '#ffffff'; c.fillRect(-92, 148, 184, 9);
+      c.beginPath(); rr(c, -92, 46, 184, 136, 24); c.stroke();
+      c.lineWidth = 3; rr(c, -78, 58, 156, 72, 12); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.45)'; c.beginPath(); c.moveTo(-66, 62); c.lineTo(-48, 62); c.lineTo(-70, 126); c.lineTo(-74, 126); c.lineTo(-74, 80); c.closePath(); c.fill();
+    }
   }
-  function drawGondola(c, t, o, w) {
+  // the dog's own cabin: around the dog while riding (scaled with the hero, like the rocket it carries), then
+  // rolling on empty into the summit station and easing back to world size. Returns null when there is none.
+  function gondRider(o, v, w) {
+    var p = w && w.player;
+    if (!o.used || o.rideS == null || o.rideS >= 1 || !p) return null;
+    var hk = DL.Dogs.heroScale ? DL.Dogs.heroScale(v) : 1;
+    if (p.tow && p.tow.obj === o) return { x: v.player.x, y: v.player.y + 110, k: hk, riding: true };
+    var C2 = gondCable(o), GD = T.gondola, s = o.rideS - (1 - v.alpha) * (o.rideStep || 0), f = U.clamp((s - GD.endS) / (1 - GD.endS), 0, 1);
+    return { x: o.x + C2.ax + C2.c * C2.L * s, y: C2.ay + C2.s * C2.L * s, k: U.lerp(hk, 1, f), riding: false };
+  }
+  function drawGondola(c, t, o, w, v) {
     var GD = T.gondola, C2 = gondCable(o), len = GD.len, top = GD.top, k;
     c.lineJoin = 'round';
     // summit crag
@@ -3598,20 +3643,43 @@
     c.fillStyle = '#9aa3b3'; c.beginPath(); c.moveTo(len - 170, -top + 6); c.lineTo(len + 190, -top + 6); c.lineTo(len + 280, -top * 0.7); c.lineTo(len + 120, -top * 0.5); c.lineTo(len + 60, 0); c.lineTo(len - 140, 0); c.closePath(); c.fill();
     c.fillStyle = '#ffffff';
     [[len - 300, -top * 0.66, 70], [len + 240, -top * 0.62, 60], [len + 420, -top * 0.36, 70], [len - 460, -top * 0.3, 80]].forEach(function (s) { c.beginPath(); c.moveTo(s[0] - s[2], s[1] + 26); c.quadraticCurveTo(s[0], s[1] - 18, s[0] + s[2], s[1] + 20); c.closePath(); c.fill(); });
-    // summit station
+    // mid tower (its saddle carries the cable)
+    var ms = 0.5, mx = C2.ax + C2.c * C2.L * ms, my = C2.ay + C2.s * C2.L * ms;
+    c.strokeStyle = INK; c.lineWidth = 9; c.beginPath(); c.moveTo(mx - 70, 0); c.lineTo(mx - 16, -my + 14); c.moveTo(mx + 70, 0); c.lineTo(mx + 16, -my + 14); c.stroke();
+    c.strokeStyle = '#8f9bb0'; c.lineWidth = 3;
+    for (var hy = 0; hy > -my + 90; hy -= 110) { var f0 = -hy / my, f1 = (-hy + 110) / my, w0 = 70 - 54 * f0, w1 = 70 - 54 * Math.min(1, f1); c.beginPath(); c.moveTo(mx - w0, hy); c.lineTo(mx + w1, hy - 110); c.moveTo(mx + w0, hy); c.lineTo(mx - w1, hy - 110); c.stroke(); }
+    c.strokeStyle = INK; c.lineWidth = 8; c.beginPath(); c.moveTo(mx - 60, -my + 14); c.lineTo(mx + 60, -my + 14); c.stroke();
+    c.fillStyle = '#495057'; c.lineWidth = 3; c.beginPath(); c.arc(mx, -my + 4, 10, 0, TAU); c.fill(); c.stroke();
+    // cable
+    c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.moveTo(C2.ax, -C2.ay); c.lineTo(C2.bx, -C2.by); c.stroke();
+    // decorative cabins on the haul rope (the one the dog took fades out), out of / into the stations
+    var cs = (o.cab || 0) - (1 - v.alpha) * (o.cabStep || 0);
+    for (k = 0; k < 3; k++) {
+      var s = ((cs + k / 3) % 1 + 1) % 1, a = U.smoothstep(0, 0.04, s) * (1 - U.smoothstep(0.96, 1, s));
+      if (o.hideK === k) a *= Math.max(0, 1 - (o.hideT || 0) / 0.2);
+      if (a <= 0.01) continue;
+      c.save(); c.globalAlpha = a; c.translate(C2.ax + C2.c * C2.L * s, -(C2.ay + C2.s * C2.L * s));
+      gondCabin(c, 'back'); gondCabin(c, 'front'); c.restore();
+    }
+    // the dog's cabin, back half (the front half is drawn over the dog, in the front layer)
+    var R = gondRider(o, v, w);
+    if (R) {
+      c.save(); c.translate(R.x - o.x, -R.y); c.scale(R.k, R.k);
+      // hanger reaches the actual cable (the dog settles into place over the first moments of the ride)
+      var cy = C2.ay + (R.x - o.x - C2.ax) * C2.s / C2.c, up = (cy - R.y) / R.k;
+      if (up > 0) { c.strokeStyle = INK; c.lineWidth = 5; c.beginPath(); c.moveTo(0, -up); c.lineTo(0, 0); c.stroke(); }
+      gondCabin(c, 'back');
+      if (!R.riding) gondCabin(c, 'front');
+      c.restore();
+    }
+    // summit station (over the cable's end: cabins roll into it)
     c.fillStyle = '#8a5a3c'; c.strokeStyle = INK; c.lineWidth = 4;
     c.fillRect(len - 170, -top - 150, 340, 156); c.strokeRect(len - 170, -top - 150, 340, 156);
     c.fillStyle = '#cfe8ff'; for (k = 0; k < 4; k++) { c.fillRect(len - 150 + k * 80, -top - 120, 60, 54); c.strokeRect(len - 150 + k * 80, -top - 120, 60, 54); }
     c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(len - 196, -top - 146); c.lineTo(len, -top - 216); c.lineTo(len + 196, -top - 146); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = '#ffffff'; c.strokeStyle = INK; rr(c, len - 110, -top - 44, 220, 40, 8); c.fill(); c.stroke();
     c.fillStyle = '#1c4f8a'; c.font = '900 24px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('SUMMIT', len, -top - 23);
-    // mid tower
-    var ms = 0.5, mx = C2.ax + C2.c * C2.L * ms, my = C2.ay + C2.s * C2.L * ms;
-    c.strokeStyle = INK; c.lineWidth = 9; c.beginPath(); c.moveTo(mx - 70, 0); c.lineTo(mx - 16, -my + 30); c.moveTo(mx + 70, 0); c.lineTo(mx + 16, -my + 30); c.stroke();
-    c.strokeStyle = '#8f9bb0'; c.lineWidth = 3;
-    for (var hy = 0; hy > -my + 90; hy -= 110) { var f0 = -hy / my, f1 = (-hy + 110) / my, w0 = 70 - 54 * f0, w1 = 70 - 54 * Math.min(1, f1); c.beginPath(); c.moveTo(mx - w0, hy); c.lineTo(mx + w1, hy - 110); c.moveTo(mx + w0, hy); c.lineTo(mx - w1, hy - 110); c.stroke(); }
-    c.strokeStyle = INK; c.lineWidth = 8; c.beginPath(); c.moveTo(mx - 60, -my + 30); c.lineTo(mx + 60, -my + 30); c.stroke();
-    // base station
+    // base station (over the cable's start: cabins come out of it)
     c.fillStyle = '#8a5a3c'; c.strokeStyle = INK; c.lineWidth = 4;
     c.fillRect(-160, -220, 320, 220); c.strokeRect(-160, -220, 320, 220);
     c.fillStyle = '#cfe8ff'; c.fillRect(-130, -180, 260, 70); c.strokeRect(-130, -180, 260, 70);
@@ -3619,16 +3687,6 @@
     c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(-186, -214); c.lineTo(0, -290); c.lineTo(186, -214); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = '#ffffff'; rr(c, -130, -262, 260, 44, 10); c.fill(); c.stroke();
     c.fillStyle = '#e03131'; c.font = '900 26px system-ui, sans-serif'; c.fillText('GONDOLA', 0, -239);
-    // cable
-    c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.moveTo(C2.ax, -C2.ay); c.lineTo(C2.bx, -C2.by); c.stroke();
-    // cabins going up (cosmetic loop) + the dog's own cabin
-    var riding = w && w.player && w.player.tow && w.player.tow.obj === o;
-    for (k = 0; k < 3; k++) {
-      var s = ((t * GD.speed * 0.35 / C2.L + k / 3) % 1 + 1) % 1;
-      if (s < 0.05 || s > 0.95 || (riding && Math.abs(s - o.rideS) < 0.08)) continue;
-      gondCabin(c, C2.ax + C2.c * C2.L * s, -(C2.ay + C2.s * C2.L * s), 0);
-    }
-    if (riding) gondCabin(c, C2.ax + C2.c * C2.L * o.rideS, -(C2.ay + C2.s * C2.L * o.rideS), Math.sin(t * 3) * 6);
     if (!o.used) {
       var lx = C2.ax + C2.c * C2.L * 0.22, ly = -(C2.ay + C2.s * C2.L * 0.22) - 70 + Math.sin(t * 5) * 10;
       c.font = '900 30px system-ui, sans-serif'; c.lineWidth = 6; c.strokeStyle = '#3d2a05'; c.strokeText('GRAB THE GONDOLA ↗', lx, ly);
