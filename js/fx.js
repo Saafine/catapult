@@ -529,6 +529,28 @@
   }
   function fadeOut(b, dur) { if (b.fading) return; b.fading = true; b.fadeStart = Math.max(0, b.t); b.fadeDur = dur || 0.15; }
 
+  // Baked letters and sub lines are shared by all banners (least recently used dropped first): the same banners
+  // come back every run (GOOD JUMP! at every takeoff), and baking one costs a canvas raster (on WebGL also a
+  // texture upload) in the frame it first shows: a visible hitch at the jump. Banner px is the same for the
+  // same text on the same screen, so repeats hit. 88 entries (a letter is ~365 KB at 80 px, 2.5x) bound the memory.
+  var BAKED = new Map(), BAKED_MAX = 88;
+  function bakedLetterCache(key, make) {
+    var v = BAKED.get(key);
+    if (v) { BAKED.delete(key); BAKED.set(key, v); return v; }
+    v = make(); v.c.__glKeep = true;   // (WebGL keeps its texture between runs: released on eviction)
+    BAKED.set(key, v);
+    if (BAKED.size > BAKED_MAX) {
+      var k0 = BAKED.keys().next().value, old = BAKED.get(k0); BAKED.delete(k0);
+      old.c.__glKeep = false;   // (a banner still showing it re-uploads it as an ordinary, swept texture)
+      var gl = DL.Render && DL.Render.gl; if (gl && gl.release) gl.release(old.c);
+    }
+    return v;
+  }
+  FX._bakedCount = function () { return BAKED.size; };
+  function letterOf(ch, px, dpr, st) {   // (st.c0 / c2 derive from c1, shadow is fixed)
+    var L = bakedLetterCache('L|' + ch + '|' + px + '|' + dpr + '|' + st.c1 + '|' + st.stroke, function () { return bakeLetter(ch, px, dpr, st); });
+    return { c: L.c, w: L.w, cw: L.cw, chh: L.chh, cy: L.cy, x: 0 };   // (bake() sets row / x on its own copy)
+  }
   function bakeLetter(ch, px, dpr, st) {
     var font = '900 ' + px + 'px ' + FONT;
     mctx.font = font;
@@ -571,14 +593,15 @@
       var ch = bn.text[i];
       if (rows === 2 && i === bn.split) { bn.letters.push({ space: true, skip: true, w: 0, row: 0, x: 0 }); row = 1; continue; }
       if (ch === ' ') L = { space: true, w: px * 0.28 };
-      else L = bakeLetter(ch, px, dpr, st);
+      else L = letterOf(ch, px, dpr, st);
       L.row = row;
       bn.letters.push(L); rowW[row] += L.w + track;
     }
     var xs = [-(rowW[0] - track) / 2, -(rowW[1] - track) / 2];
     for (i = 0; i < bn.letters.length; i++) { L = bn.letters[i]; if (L.skip) continue; L.x = xs[L.row] + L.w / 2; xs[L.row] += L.w + track; }
     bn.width = Math.max(rowW[0], rowW[1]) - track;
-    bn.subC = bn.sub ? bakeText(bn.sub, Math.max(11, Math.round(px * 0.34)), dpr, '#ffffff', bn.stroke) : null;
+    var spx = Math.max(11, Math.round(px * 0.34));
+    bn.subC = bn.sub ? bakedLetterCache('T|' + bn.sub + '|' + spx + '|' + dpr + '|' + bn.stroke, function () { return bakeText(bn.sub, spx, dpr, '#ffffff', bn.stroke); }) : null;
     bn.tapeC = bn.tape ? bakeTape(bn.width + px * 0.95, px * 1.08 + (rows - 1) * px * 1.12, dpr, px * 0.216) : null; // 2 rows: taller plate, same stripes
   }
   // comic hazard-tape plate (FALK OFF THE ROOF! / Falker mishap lines): dark band with yellow/black caution stripes top + bottom, torn ends

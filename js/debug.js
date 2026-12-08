@@ -262,24 +262,36 @@
   /* ------------------------------------------------------- ?fps counter */
   // ?fps (or ?fps=1; ?fps=0 / ?fps=false = off): a small frame-rate readout, bottom-right corner, ignores taps.
   // Lines: frames per second over the last half second; average / worst frame time in ms; the render level
-  // the adaptive scaler picked (tier + device-pixel ratio). Three short lines keep it narrow beside the stamina bar.
+  // the adaptive scaler picked (tier + device-pixel ratio) and the renderer (gl = WebGL, 2d = 2D canvas); the
+  // lowest half-second FPS and the longest single frame since load ("min"), so a short hitch stays visible.
+  // The min skips the first 3 s (loading) and time with the tab hidden; DL.debug.fpsMeter.reset() clears it.
+  // Short lines keep it narrow beside the stamina bar.
   var fpsParam = new URLSearchParams(location.search).get('fps');
   if (fpsParam !== null && !/^(0|false|off|no)$/i.test(fpsParam)) {
     var fbox = document.createElement('div');
     fbox.id = 'fps-meter';
     fbox.style.cssText = 'position:fixed;right:calc(env(safe-area-inset-right, 0px) + 4px);bottom:calc(env(safe-area-inset-bottom, 0px) + 4px);margin:0;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,0.55);color:#9f9;font:700 11px/1.25 ui-monospace,monospace;text-align:right;z-index:9999;pointer-events:none;white-space:pre';
     document.body.appendChild(fbox);
-    var fLast = performance.now(), fAcc = 0, fN = 0, fWorst = 0;
-    D.fpsMeter = { fps: 0, avgMs: 0, worstMs: 0 };
+    var fLast = performance.now(), fAcc = 0, fN = 0, fWorst = 0, fFrom = fLast + 3000, fSkip = false;
+    D.fpsMeter = { fps: 0, avgMs: 0, worstMs: 0, minFps: null, maxMs: 0,
+      reset: function () { D.fpsMeter.minFps = null; D.fpsMeter.maxMs = 0; } };
+    // a hidden tab gets no frames (or throttled ones): that window and the next don't count toward the min
+    document.addEventListener('visibilitychange', function () { fSkip = true; });
     function tick(now) {
       var dt = now - fLast;
       fLast = now; fAcc += dt; fN++; if (dt > fWorst) fWorst = dt;
       if (fAcc >= 500) {
         var m = D.fpsMeter, ri = DL.Render && DL.Render.info ? DL.Render.info() : null;
         m.fps = fN * 1000 / fAcc; m.avgMs = fAcc / fN; m.worstMs = fWorst;
+        if (fSkip || document.hidden) fSkip = document.hidden;
+        else if (now > fFrom) {
+          if (m.minFps == null || m.fps < m.minFps) m.minFps = m.fps;
+          if (fWorst > m.maxMs) m.maxMs = fWorst;
+        }
         fbox.style.color = m.fps >= 55 ? '#9f9' : m.fps >= 40 ? '#ffd60a' : '#ff6b6b';
         fbox.textContent = Math.round(m.fps) + ' FPS\n' + m.avgMs.toFixed(1) + ' / ' + Math.round(fWorst) + ' ms' +
-          (ri ? '\n' + ri.tier + ' ' + (+ri.dpr).toFixed(2) + 'x' : '');
+          (ri ? '\n' + ri.tier + ' ' + (+ri.dpr).toFixed(2) + 'x ' + (ri.gl ? 'gl' : '2d') : '') +
+          (m.minFps != null ? '\nmin ' + Math.round(m.minFps) + ' FPS / ' + Math.round(m.maxMs) + ' ms' : '');
         fAcc = 0; fN = 0; fWorst = 0;
       }
       requestAnimationFrame(tick);

@@ -854,6 +854,10 @@ const SCENARIOS = {
     await page.waitForFunction(() => /\d+ FPS/.test((document.getElementById('fps-meter') || {}).textContent || ''), null, { timeout: 3000 });
     const m = await page.evaluate(() => { const e = document.getElementById('fps-meter'); return { t: e.textContent, pe: getComputedStyle(e).pointerEvents, fps: DL.debug.fpsMeter.fps }; });
     check(/\d+ FPS/.test(m.t) && /ms/.test(m.t) && m.pe === 'none' && m.fps > 5, '?fps shows the meter (' + JSON.stringify(m) + ')');
+    // the min line appears after the 3 s warm-up and keeps the lowest FPS / longest frame since load
+    await page.waitForFunction(() => /min \d+ FPS \/ \d+ ms/.test(document.getElementById('fps-meter').textContent), null, { timeout: 6000 });
+    const mm = await page.evaluate(() => { const f = DL.debug.fpsMeter; return { min: f.minFps, max: f.maxMs, fps: f.fps, t: document.getElementById('fps-meter').textContent }; });
+    check(mm.min > 0 && mm.min <= mm.fps + 0.01 && mm.max > 0 && /(gl|2d)\n/.test(mm.t), '?fps min line (' + JSON.stringify(mm) + ')');
     await page.evaluate(() => DL.debug.skipTo('flight', { t: 0.3 }));
     await sleep(600);
     await snap(page, 'fpsflag');

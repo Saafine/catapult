@@ -83,6 +83,20 @@
     var d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width'), e = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'height');
     if (d && d.set) Object.defineProperty(HTMLCanvasElement.prototype, 'width', { get: d.get, set: function (v) { this.__gld = 1; d.set.call(this, v); }, configurable: true, enumerable: d.enumerable });
     if (e && e.set) Object.defineProperty(HTMLCanvasElement.prototype, 'height', { get: e.get, set: function (v) { this.__gld = 1; e.set.call(this, v); }, configurable: true, enumerable: e.enumerable });
+    // Offscreen 2D canvases (sprites, baked banner letters) are drawn on the CPU: with WebGL drawing the frame
+    // they only exist to be uploaded as textures. Chrome on Android would otherwise raster each one on the GPU
+    // in its own pass, give it a GPU buffer and copy that into the texture: ~100 of them at the first takeoff
+    // (glyphs, banner letters) kept the GPU process busy for ~120 ms, a visible freeze. On-page canvases and
+    // explicit context options are left alone.
+    var gc = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, opts) {
+      if (type === '2d' && !this.isConnected && !(opts && 'willReadFrequently' in opts)) {
+        var o = { willReadFrequently: true };
+        if (opts) for (var k in opts) o[k] = opts[k];
+        opts = o;
+      }
+      return gc.call(this, type, opts);
+    };
   }
 
   /* ------------------------------------------------------------ recordable Path2D */
@@ -457,14 +471,24 @@
     var s = this.stats; s.draws = this._sDraws; s.verts = this._sVerts; s.uploads = this._sUploads;
     if (this.frame % 300 === 0) this._sweep();
   };
-  // free textures of images not drawn for ~10 s (canvases that were replaced or are no longer used)
+  // free textures of images not drawn for ~10 s (canvases that were replaced or are no longer used); a source
+  // flagged __glKeep (a cache that is drawn now and then, e.g. FX banner letters) keeps its texture until release()
   G._sweep = function () {
     var gl = this.gl, L = this.texList, keep = [];
     for (var i = 0; i < L.length; i++) {
       var e = L[i];
-      if (this.frame - e.used > 600) { gl.deleteTexture(e.tex); e.tex = null; } else keep.push(e);
+      if (!e.tex) continue;
+      if (!e.keep && this.frame - e.used > 600) { gl.deleteTexture(e.tex); e.tex = null; } else keep.push(e);
     }
     this.texList = keep;
+  };
+  // free the texture of an image source now (its owner dropped it)
+  G.release = function (src) {
+    var e = this.texMap.get(src);
+    if (!e || !e.tex) return;
+    if (e.batch === this.batch) this.flush();
+    if (e.gen === this.gen) this.gl.deleteTexture(e.tex);
+    e.tex = null; this.texMap.delete(src);
   };
 
   /* ---------------- batching */
@@ -505,7 +529,7 @@
     }
     var gl = this.gl, e = this.texMap.get(src), up = false;
     if (!e || !e.tex || e.gen !== this.gen) {
-      e = { tex: gl.createTexture(), gen: this.gen, batch: -1, slot: 0, used: 0 };
+      e = { tex: gl.createTexture(), gen: this.gen, batch: -1, slot: 0, used: 0, keep: !!src.__glKeep };
       this.texMap.set(src, e); this.texList.push(e);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex); texParams(gl);
       up = true;
@@ -1104,15 +1128,17 @@
         if (A.e.batch === this.batch) this.flush();
         A.map.clear(); A.x = 0; A.y = 0; A.rowH = 0;
       }
+      // (one CPU staging canvas, only ever grown; just the glyph's pixels are uploaded)
       var c = this._gcv || (this._gcv = document.createElement('canvas'));
-      c.width = pw; c.height = ph;
-      var x = c.getContext('2d');
+      if (c.width < pw || c.height < ph) { c.width = Math.max(c.width, pw, 256); c.height = Math.max(c.height, ph, 128); }
+      var x = this._gcx || (this._gcx = c.getContext('2d', { willReadFrequently: true }));
+      x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, pw, ph);
       x.scale(sc, sc); x.font = font; x.textAlign = 'left'; x.textBaseline = base;
       if (lw) { x.strokeStyle = '#fff'; x.lineWidth = lw; x.lineJoin = join; x.strokeText(ch, pad + bl, pad + ba); }
       else { x.fillStyle = '#fff'; x.fillText(ch, pad + bl, pad + ba); }
       var gl = this.gl;
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.e.tex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, A.x, A.y, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, A.x, A.y, gl.RGBA, gl.UNSIGNED_BYTE, x.getImageData(0, 0, pw, ph));
       this._sUploads++;
       g.w = w; g.h = h; g.x0 = -(bl + pad); g.y0 = -(ba + pad);
       g.u0 = A.x / ATLAS; g.v0 = A.y / ATLAS; g.u1 = (A.x + pw) / ATLAS; g.v1 = (A.y + ph) / ATLAS;
@@ -1128,11 +1154,20 @@
     if (typeof style !== 'string') style = style && style.s && style.s.length ? style.s[1] : '#000';
     var c = parseColor(style), a = c[3] * this.globalAlpha;
     if (a <= 0) return;
-    // glyph raster scale in steps of 2^(1/3) (~26%): text that animates its size reuses the glyphs
-    var font = this.font, base = this.textBaseline, sc = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, mscale(this.m))) * 3 - 1e-6) / 3);
-    var lw = stroke ? this.lineWidth : 0, join = stroke ? this.lineJoin : '';
+    // Glyphs are keyed by their size on screen (font px x transform scale) in steps of 2^(1/6) (~12%, rounded up,
+    // so they are only ever drawn slightly reduced) and rasterized at that size, with the stroke width scaled to
+    // match: text that animates its font size or scale (the jump cue, popups) reuses a few glyph sets instead of
+    // adding new glyphs every frame, which filled the atlas within a run and re-rasterized all text at once.
+    var font = this.font, base = this.textBaseline, ms = mscale(this.m), fp = this._fontParts(font);
+    var lw = stroke ? this.lineWidth : 0, join = stroke ? this.lineJoin : '', gfont = font, sc, glw = lw, f = 1;
+    if (fp) {
+      var Db = Math.pow(2, Math.ceil(Math.log2(Math.max(2, fp[1] * ms)) * 6 - 1e-6) / 6);
+      f = fp[1] / Db; sc = 1;
+      gfont = fp[0] + (Math.round(Db * 100) / 100) + 'px' + fp[2];
+      var lq = Math.max(0.25, Db / 48); glw = lw ? Math.round(lw / f / lq) * lq : 0;   // (outline width in ~2% steps)
+    } else sc = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, ms)) * 3 - 1e-6) / 3);   // (no px size in the font)
     var chars = Array.from(t), gs = [], total = 0, i;
-    for (i = 0; i < chars.length; i++) { var g = this._glyph(chars[i], font, sc, base, lw, join); gs.push(g); total += g.adv; }
+    for (i = 0; i < chars.length; i++) { var g = this._glyph(chars[i], gfont, sc, base, glw, join); gs.push(g); total += g.adv * f; }
     var k = maxW != null && total > maxW && total > 0 ? maxW / total : 1, al = this.textAlign;
     var pen = x - (al === 'center' ? total * k / 2 : al === 'right' || al === 'end' ? total * k : 0);
     var n = 0;
@@ -1143,7 +1178,7 @@
     for (i = 0; i < gs.length; i++) {
       var q = gs[i];
       if (q.w) {
-        var x0 = pen + q.x0 * k, y0 = y + q.y0, x1 = x0 + q.w * k, y1 = y0 + q.h, base0 = this.nv, o = base0 * FL;
+        var x0 = pen + q.x0 * f * k, y0 = y + q.y0 * f, x1 = x0 + q.w * f * k, y1 = y0 + q.h * f, base0 = this.nv, o = base0 * FL;
         var X = [x0, x1, x1, x0], Y = [y0, y0, y1, y1], UU = [q.u0, q.u1, q.u1, q.u0], VV = [q.v0, q.v0, q.v1, q.v1];
         for (var j = 0; j < 4; j++) {
           F[o] = m[0] * X[j] + m[2] * Y[j] + m[4]; F[o + 1] = m[1] * X[j] + m[3] * Y[j] + m[5];
@@ -1154,7 +1189,14 @@
         I[ii] = base0; I[ii + 1] = base0 + 1; I[ii + 2] = base0 + 2; I[ii + 3] = base0; I[ii + 4] = base0 + 2; I[ii + 5] = base0 + 3;
         this.nv += 4; this.ni += 6;
       }
-      pen += q.adv * k;
+      pen += q.adv * f * k;
     }
+  };
+  // a CSS font string split around its px size ([before, px, after]), or null; the last one is remembered
+  G._fontParts = function (font) {
+    if (font === this._fpK) return this._fpV;
+    var m = /^(.*?)(\d+(?:\.\d+)?)px(.*)$/.exec(font);
+    this._fpK = font; this._fpV = m ? [m[1], +m[2], m[3]] : null;
+    return this._fpV;
   };
 })();

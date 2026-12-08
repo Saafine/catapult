@@ -189,6 +189,14 @@ triangulated in JS, gradients and images are textures, and a frame is ~40-50 dra
 * Keep offscreen 2D canvases out of per-frame drawing: a 2D canvas that is drawn into and then used as an image costs a
   Skia raster + a texture upload every frame. Use `ctx.target()` render targets instead (`stats.uploads` should be 0 in
   steady play; the `webgl` play scenario and `?gl=N` (first N layers on WebGL) help A/B).
+* Launch hitch (Dec 2026): every takeoff dropped ~9-11 frames on the phone (one ~115 ms gap). Three causes:
+  the jump banner baked its letters into new canvases on every run (now a shared least-recently-used cache,
+  `fx.js` `bakedLetterCache`); the ramp's jump cue animates its font size, so each frame added new glyphs and the
+  atlas filled and was rebuilt around takeoff (glyphs are now keyed by on-screen size in ~12% steps); and Chrome
+  rastered each new offscreen canvas / glyph on the GPU in its own pass (offscreen canvases now get CPU raster with
+  WebGL). Phone, launch .. takeoff + 1.5 s: dropped frames 9 -> 0 (first launch after load 11-13 -> 0), longest gap
+  117 -> 23 ms, takeoff-frame JS 18 -> 5 ms, texture uploads ~850 -> ~20. A 3-minute autopilot session: mean 59.6 fps,
+  every sample >= 57. To find such hitches: `?fps` keeps `min N FPS / M ms` since load.
 * A `bufferSubData` into a preallocated vertex buffer stalled the pipeline on the phone (51 vs 60 fps): the renderer
   re-specifies the buffer with `bufferData` every flush.
 
