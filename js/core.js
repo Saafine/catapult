@@ -352,8 +352,9 @@
   // DL.Render: the render scale (canvas backing px per CSS px, may go BELOW 1: the canvas is then upscaled by
   // CSS) and the detail tier. quality setting (persisted in settings.quality):
   //   'auto' (default): adapts to the frame rate along a ladder: full device DPR -> ... -> 1x (high tier) ->
-  //                     1x low tier -> 0.85x -> 0.72x -> 0.6x (low tier). Steps down after ~2 s under 42 fps,
-  //                     back up after ~10 s at >= 55 fps; an up-step that has to step down again within 20 s
+  //                     1x low tier -> 0.85x -> 0.72x -> 0.6x (low tier). Steps down after 1.5 s under 55 fps
+  //                     (in play only, not on the menus), kept only if it made the frame rate clearly better;
+  //                     back up after 10 s at >= 56 fps; an up-step that has to step down again within 20 s
   //                     blocks that level for 30 s, doubling each time (max 8 min): no oscillation.
   //   'high': full device DPR (max 2.5), high tier, no adaptation.
   //   'low':  low tier at <= 1x, adapting between 1x and 0.5x.
@@ -392,7 +393,7 @@
         d = Math.min(1, base); L.push({ dpr: d, low: false }); L.push({ dpr: d, low: true });
         [0.85, 0.72, 0.6].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); });
       }
-      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0; ad.c30 = 0; ad.capped = false;
+      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0; ad.lowSum = 0; ad.c30 = 0; ad.capped = false; ad.verify = null; ad.floor = null;
       // auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
       // (Pixel, 2.625x screen: 2.5x ran 51 fps where 2x held 60); it steps up after 10 s of a clean 60
       var start = 0;
@@ -440,7 +441,8 @@
   var AUTO_START_DPR = 2;
   // adaptive state: half-second fps samples below / above the thresholds, blocked (failed) levels
   var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1, c30: 0, from30: -1, capped: false };
-  var FPS_BAD = 55, FPS_GOOD = 58;
+  var FPS_BAD = 55, FPS_GOOD = 56;
+  var MENU_STATES = { title: 1, select: 1, results: 1, scores: 1 };
   function near30(fps) { return fps > 28.5 && fps < 31.5; }
   Render._adapt = function (fps, now) {
     var L = Render.levels;
@@ -454,27 +456,58 @@
     var G = DL.Game;
     if ((G && G.paused) || (DL.UI && DL.UI.modalOpen && DL.UI.modalOpen())) { ad.low = ad.high = 0; return; }
     ad.changes = ad.changes || 0;
+    // A step down that changed nothing is undone (below), and the rate it stalled at becomes a floor: lower
+    // samples count as missed only when clearly under it. It goes once the rate is good again or well above it.
+    if (ad.floor != null && (fps >= FPS_GOOD || fps > ad.floor + 10)) ad.floor = null;
+    // a step down is checked: 0.75 s to settle, then 1 s of samples has to be clearly faster than before the
+    // step. If not, the resolution wasn't what held the frame rate back (an overheated, throttled phone: an
+    // iPhone in BrowserStack ran 35-39 fps with nothing drawn at all; a busy main thread; a DOM screen) and
+    // the step only blurred the picture: the level goes back and the rate becomes the floor
+    var vf = ad.verify;
+    if (vf) {
+      if (now - vf.at < 0.75) return;
+      vf.sum += fps; vf.n++;
+      if (vf.n < 2) return;
+      ad.verify = null; ad.low = ad.high = 0;
+      var after = vf.sum / vf.n;
+      if (after < vf.fps + Math.max(3, vf.fps * 0.08)) { ad.floor = Math.max(vf.fps, after); ad.changes++; Render.setLevel(vf.from); }
+      return;
+    }
+    // On the menus (title, dog select, results, top 10) the level only steps up: what costs frames there is
+    // building a DOM screen and the warm-up (DL.Warm: sprites, banner letters, texture uploads, on purpose in
+    // idle time), not the canvas resolution. A step down there also restarted the warm-up (a resize), so on an
+    // iPhone (no requestIdleCallback) the quality fell to the bottom on the title / results and stayed there.
+    var menu = !!(G && MENU_STATES[G.state]);
     // A display throttled to 30 Hz (battery saver) reads a steady 30, but so does a GPU-bound frame on a 60 Hz
     // display (every other vsync): on a phone the frame rate snaps to 60 / 30 / 20. So a steady 30 is treated as
     // overload first; only when two step-downs taken at ~30 change nothing is it a cap: the level goes back to
     // where the ~30 began and ~30 samples are ignored until the rate is clearly above it again.
     if (ad.capped) { if (fps > 45) ad.capped = false; else if (near30(fps)) { ad.low = ad.high = 0; return; } }
     if (!near30(fps)) ad.c30 = 0;
-    if (fps < FPS_BAD) { ad.low++; ad.high = 0; } else if (fps >= FPS_GOOD) { ad.high++; ad.low = 0; } else { ad.low = 0; ad.high = 0; }
-    // step down after 1.5 s of missed frames (two steps when far off), up after 10 s of a clean 60
+    var bad = fps < FPS_BAD && (ad.floor == null || fps < ad.floor - 6);
+    // (a sample between bad and good, or under the bad line but on the floor, holds both counts: a phone that
+    //  reads 55-57 with the odd dropped frame still climbs back; a missed sample resets the climb)
+    if (bad && !menu) { ad.low++; ad.lowSum = (ad.lowSum || 0) + fps; ad.high = 0; }
+    else if (fps >= FPS_GOOD) { ad.high++; ad.low = 0; ad.lowSum = 0; }
+    else if (fps < FPS_BAD && ad.floor == null) { ad.high = 0; ad.low = 0; ad.lowSum = 0; }
+    // step down after 1.5 s of missed frames (two steps when far off), up after 10 s at >= 56
     if (ad.low >= 3 && Render.level < L.length - 1) {
+      var avgLow = ad.lowSum / ad.low;
       if (near30(fps)) {
         if (ad.c30 === 0) ad.from30 = Render.level;
         if (++ad.c30 > 2) {
-          ad.capped = true; ad.c30 = 0; ad.low = ad.high = 0; ad.changes++;
+          ad.capped = true; ad.c30 = 0; ad.low = ad.high = 0; ad.lowSum = 0; ad.changes++;
           Render.setLevel(ad.from30);
           return;
         }
       }
       // an up-step that didn't hold: block that level for a while (30 s, 60 s, ... max 8 min)
       if (Render.level === ad.upTo && now - ad.upAt < 20) { ad.fails++; ad.blocked[Render.level] = now + Math.min(480, 30 * Math.pow(2, ad.fails - 1)); }
-      ad.low = 0; ad.high = 0; ad.changes++;
+      ad.low = 0; ad.high = 0; ad.lowSum = 0; ad.changes++;
+      var from = Render.level;
       Render.setLevel(Render.level + (fps < 40 && !near30(fps) ? 2 : 1));
+      // (a step at ~30 is judged by the 30-cap rule above, not checked)
+      if (!near30(fps)) ad.verify = { at: now, from: from, fps: avgLow, sum: 0, n: 0 };
     } else if (ad.high >= 20 && Render.level > 0) {
       ad.high = 0;
       if ((ad.blocked[Render.level - 1] || 0) > now) return;
