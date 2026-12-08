@@ -17,6 +17,8 @@
  *
  * Testing: add ?santadog to the page URL to always show it.
  * JS API:   SantaDog.show()   — show it now (ignores the chance roll)
+ *           SantaDog.hide()   — remove it (e.g. when a single-page app leaves the page it was on)
+ *           SantaDog.leave()  — fly away and then remove it (waits for a trick to end; not after the 3rd click)
  * ===================================================================== */
 (function () {
   'use strict';
@@ -520,13 +522,14 @@
   var wrap, cnv, ctx, hit, W = 200, H = 170, CW = 360, CH = 370, CB = 90, S = 1.05;   // CB: dog canvas extends this far below the screen edge   // S: dog units -> CSS px
   var dir = CFG.side === 'right' ? -1 : 1;    // faces into the page
   var st = { act: 'enter', at: 0 }, clicks = 0, T0 = 0, last = 0, now = 0, hatOn = true;
-  var raf = window.requestAnimationFrame.bind(window);
+  var rafId = 0, styled = false, leaving = false;
+  function raf(cb) { rafId = window.requestAnimationFrame(cb); }
 
   function build() {
-    var s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s);
+    if (!styled) { var s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
     wrap = document.createElement('div');
     wrap.className = 'sdog-w';
-    wrap.innerHTML = '<canvas class="sdog-dog"></canvas><canvas class="sdog-drift"></canvas><button type="button" class="sdog-hit" aria-label="Santa dog. Pet him!"></button>';
+    wrap.innerHTML = '<canvas class="sdog-dog"></canvas><canvas class="sdog-drift"></canvas><button type="button" class="sdog-hit" data-testid="Santa-Dog" aria-label="Santa dog. Pet him!"></button>';
     document.body.appendChild(wrap);
     var cs = wrap.querySelectorAll('canvas');
     cnv = cs[0]; ctx = cnv.getContext('2d');
@@ -597,6 +600,7 @@
   function frame(ts) {
     now = ts / 1000;
     var dt = Math.min(0.05, last ? now - last : 0.016); last = now;
+    if (leaving && st.act === 'idle') set('leave');
     var t = now - T0, a = now - st.at;
     // sitting = the game's 'stopped' pose: body tilted nose-up, goggles pushed up, panting, tail going
     var P = { t: t, mode: 'sit', speed: 0, flap: 0, expr: 'open', mouth: 'pant', blink: blinkAt(t), goggles: 'up', santa: hatOn, wag: 0.5, wagF: 18, capeHang: -24, capeLen: 0.5 };
@@ -647,6 +651,22 @@
           setTimeout(go, 500);
         }
       }
+    } else if (st.act === 'leave') {
+      // a small happy crouch, then an unhurried climb up and across the page, paddling, hat kept on
+      P.goggles = 'on'; P.expr = 'happy'; P.mouth = 'grin';
+      if (a < 0.35) {
+        sq = 1 - Math.sin(clamp(a / 0.35, 0, 1) * Math.PI / 2) * 0.1;
+        P.wag = 0.8; P.wagF = 26;
+      } else {
+        var lv = a - 0.35, c3 = dogXY();
+        if (!st.puffed) { st.puffed = true; snow(c3[0], c3[1] + 50, 16, 240); wrap.classList.remove('sdog-in'); }
+        ox = dir * (lv * lv * 140 + lv * 160); oy = -(lv * lv * 120 + lv * 140) + Math.sin(lv * 5) * 6;
+        P.mode = 'fly'; P.speed = 900; P.flap = 1; P.capeLen = 1; P.capeHang = 0; P.wag = 0.3; P.wagF = 14;
+        ang = lerp(0.5, 0.65, clamp(lv * 2, 0, 1));
+        if (Math.random() < 0.25) sparkle(c3[0] - dir * 30, c3[1], 1, 90);
+        var r3 = cnv.getBoundingClientRect();
+        if (r3.bottom < -20 || r3.right < -20 || r3.left > innerWidth + 20) { hide(); return; }
+      }
     } else if (st.act === 'gone') {
       stepFx(dt);
       raf(frame);
@@ -676,7 +696,25 @@
     raf(function (ts) { T0 = ts / 1000; st.at = T0; frame(ts); });
   }
 
-  window.SantaDog = { show: show, config: CFG };
+  function hide() {
+    if (!wrap) return;
+    window.cancelAnimationFrame(rafId);
+    removeEventListener('resize', sizeFx);
+    wrap.parentNode.removeChild(wrap);
+    wrap = null;
+    if (fx) { fx.c.parentNode.removeChild(fx.c); fx = null; }
+    parts = []; keepFx = false; clicks = 0; hatOn = true; last = 0; leaving = false;
+    st = { act: 'enter', at: 0 };
+  }
+
+  // reduced motion: no flight, it just goes
+  function leave() {
+    if (!wrap || leaving) return;
+    if (RM) return hide();
+    leaving = true;
+  }
+
+  window.SantaDog = { show: show, hide: hide, leave: leave, config: CFG };
   var forced = /[?&#]santadog\b/.test(location.search + location.hash);
   if (forced || Math.random() < CFG.chance) {
     var start = function () { setTimeout(show, forced ? 300 : CFG.delay); };
