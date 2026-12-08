@@ -274,12 +274,24 @@
     document.body.appendChild(fbox);
     var fLast = performance.now(), fAcc = 0, fN = 0, fWorst = 0, fFrom = fLast + 3000, fSkip = false;
     D.fpsMeter = { fps: 0, avgMs: 0, worstMs: 0, minFps: null, maxMs: 0,
-      reset: function () { D.fpsMeter.minFps = null; D.fpsMeter.maxMs = 0; } };
+      worst: null, worstFrameMs: 0, // {state, events} of the longest frame (= maxMs)
+      reset: function () { D.fpsMeter.minFps = null; D.fpsMeter.maxMs = 0; D.fpsMeter.worst = null; D.fpsMeter.worstFrameMs = 0; } };
     // a hidden tab gets no frames (or throttled ones): that window and the next don't count toward the min
     document.addEventListener('visibilitychange', function () { fSkip = true; });
+    // where the longest frame happened: the game state + the events emitted during it (DL.debug.eventLog), so a
+    // one-off hitch can be traced ("340 ms @ results: results uiScreen"); every frame over 100 ms is also logged
+    function frameContext(now, dt) {
+      var L = D.eventLog, names = [];
+      for (var i = L.length - 1; i >= 0 && L[i].t > now - dt - 30; i--) if (L[i].name !== 'input' && names.indexOf(L[i].name) < 0) names.unshift(L[i].name);
+      return { state: (G.paused ? 'paused ' : '') + (G.tutStop ? 'tutorial-stop ' : '') + G.state, events: names };
+    }
     function tick(now) {
       var dt = now - fLast;
       fLast = now; fAcc += dt; fN++; if (dt > fWorst) fWorst = dt;
+      if (now > fFrom && !fSkip && !document.hidden) {
+        if (dt > D.fpsMeter.worstFrameMs) { D.fpsMeter.worstFrameMs = dt; D.fpsMeter.worst = frameContext(now, dt); }
+        if (dt > 100) { var fc = frameContext(now, dt); console.info('[fps] ' + Math.round(dt) + ' ms frame @ ' + fc.state + (fc.events.length ? ': ' + fc.events.join(' ') : '')); }
+      }
       if (fAcc >= 500) {
         var m = D.fpsMeter, ri = DL.Render && DL.Render.info ? DL.Render.info() : null;
         m.fps = fN * 1000 / fAcc; m.avgMs = fAcc / fN; m.worstMs = fWorst;
@@ -291,7 +303,8 @@
         fbox.style.color = m.fps >= 55 ? '#9f9' : m.fps >= 40 ? '#ffd60a' : '#ff6b6b';
         fbox.textContent = Math.round(m.fps) + ' FPS\n' + m.avgMs.toFixed(1) + ' / ' + Math.round(fWorst) + ' ms' +
           (ri ? '\n' + ri.tier + ' ' + (+ri.dpr).toFixed(2) + 'x ' + (ri.gl ? 'gl' : '2d') : '') +
-          (m.minFps != null ? '\nmin ' + Math.round(m.minFps) + ' FPS / ' + Math.round(m.maxMs) + ' ms' : '');
+          (m.minFps != null ? '\nmin ' + Math.round(m.minFps) + ' FPS / ' + Math.round(m.maxMs) + ' ms' : '') +
+          (m.worst && m.maxMs > 0 ? '\n@ ' + m.worst.state + (m.worst.events.length ? ': ' + m.worst.events.slice(-3).join(' ') : '') : '');
         fAcc = 0; fN = 0; fWorst = 0;
       }
       requestAnimationFrame(tick);
