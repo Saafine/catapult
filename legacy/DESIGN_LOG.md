@@ -1,12 +1,12 @@
 # Design log
 
-Rounds of a designer-panel loop. Three consulting personas review the build,
+Rounds of a designer-panel loop. Three designer roles (launch, loop, atmosphere) review the build,
 each proposes three improvements and a UI style; the improvements are
 implemented and the UI is reworked to the synthesis of the three styles.
 
 ## Round 1 (2026-09-09)
 
-### Jaakko Iisalo (trajectory, launch feel)
+### Launch designer (trajectory, launch feel)
 1. **Live aim arc.** `predict_arc(pilot, power, quality)` in the core; a dotted
    arc off the lip swings with the power needle and freezes on lock. The dial
    shows the predicted landing (`~N m`).
@@ -17,7 +17,7 @@ implemented and the UI is reworked to the synthesis of the three styles.
    in a checkered flag with the pilot's head. The best readout pulses gold as you
    close on the flag.
 
-### Zach Gage (the loop, information design)
+### Loop designer (the loop, information design)
 1. **History on the ground.** A pennant at every scoreboard distance; a live
    "N m to #k" line and a "#k" rank pulse in the HUD; the 25-tick wiggle row is
    replaced by "N to WIGGLE POWER" only when it is close.
@@ -27,7 +27,7 @@ implemented and the UI is reworked to the synthesis of the three styles.
 3. **The next rung.** Before launch the target is the scoreboard entry just above
    the last run, not the all-time best; picker cards show each pilot's record.
 
-### Nifflas (bounce, atmosphere, discovery)
+### Atmosphere designer (bounce, atmosphere, discovery)
 1. **The stomp.** A press while falling near the snow arms a tuck: the landing
    bounces harder, keeps its pace and survives a harder impact.
 2. **Frozen lakes and drifts.** Past 150 m the ground has hashed 45 m segments
@@ -47,15 +47,15 @@ All three designers asked to keep the paper look and fix its hierarchy: opaque
 plates in flight, solid slate for secondary text, no gold text on paper, fewer
 and smaller elements over the sky.
 
-### Jaakko Iisalo
+### Launch designer
 1. **Wide arc, tight impact.** The flight camera zooms out to 0.62 so the
    parabola reads as a shape, then punches in over the last 1.1 s before the
    snow so the stomp window is framed.
 2. **The look-back.** Before each launch the camera sits on the target flag and
    glides back along the pennants to the tower; the needle starting is the cue.
-3. **Savour the splat** (merged with Nifflas's "quiet after landing", below).
+3. **Savour the splat** (merged with the atmosphere designer's "quiet after landing", below).
 
-### Zach Gage
+### Loop designer
 1. **Teach one rule when needed.** PRESS AT THE LIP, PRESS TO FLAP and PRESS TO
    STOMP appear in the world the first time each matters, then never again.
 2. **Today's course.** One seeded run per dog per day, so pilot choice is a
@@ -63,7 +63,7 @@ and smaller elements over the sky.
 3. **The last eight flights.** A trend strip on the results card so a run that
    misses the top ten still has a home.
 
-### Nifflas
+### Atmosphere designer
 1. **First sounds.** A procedural palette with no assets: flap, bounce, present
    chime rising with the combo, milestone arpeggio, launch whoosh, landing, and
    a wind bed that follows airspeed.
