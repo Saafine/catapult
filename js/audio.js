@@ -36,7 +36,7 @@
   // recording conducted by Philip Milman (CC BY 3.0, credited on the title screen; see assets/music/CREDITS.md). Plain HTMLAudioElement so it also works from file://.
   // The procedural festive tune keeps the menus and the results card; the two crossfade.
   var BGM_SRC = 'assets/music/valkyries-milman-2022.ogg', BGM_VOL = 0.42;
-  var bgm = null, bgmVol = 0, bgmErr = false, bgmPlaying = false;
+  var bgm = null, bgmVol = 0, bgmErr = false, bgmPlaying = false, bgmPrimed = false, bgmBlocked = false, bgmGain = null;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function R(a, b) { return a + (b - a) * Math.random(); }
@@ -65,10 +65,21 @@
     if (want && ctx.state !== 'running') { var pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () {}); }
     else if (!want && ctx.state === 'running') { var ps = ctx.suspend(); if (ps && ps.catch) ps.catch(function () {}); }
   }
+  // iPhone / iPad: Safari plays Web Audio as 'ambient' sound, which the silent mode (a switch, or on an iPad only
+  // a Control Center toggle) mutes, while videos still play: "no sound on the iPad". navigator.audioSession
+  // (Safari 17+) makes the page a 'playback' app while the game's sound is on, so it plays like a video does;
+  // muted, it goes back to 'auto' (another app's music may play on). Elsewhere it doesn't exist: no-op.
+  function syncSession() {
+    try {
+      var s = navigator.audioSession, want = muted ? 'auto' : 'playback';
+      if (s && s.type !== want) s.type = want;
+    } catch (e) {}
+  }
   // muting: let the 40 ms master fade finish before the context stops (no click)
   function syncSoon() { clearTimeout(syncT); syncT = setTimeout(syncRunning, muted ? 250 : 0); }
   A.setMuted = function (m) {
     muted = !!m; applyMaster(); saveS({ muted: muted });
+    if (ctx) syncSession();
     if (ctx) { if (muted) syncSoon(); else syncRunning(); } // resume inside the click / key handler (user gesture)
     E.emit('mute', { muted: muted });
   };
@@ -126,7 +137,8 @@
   }
 
   A.unlock = function () {
-    if (ctx) { syncRunning(); return; }
+    syncSession();
+    if (ctx) { syncRunning(); gestureBgm(); return; }
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
@@ -143,6 +155,7 @@
       syncRunning(); // unlocked while muted: build the graph, but keep it stopped
     } catch (e) { ctx = null; console.warn('[audio] init failed', e); }
     initBgm();
+    gestureBgm();
   };
 
   /* ------------------------------------------------------------ background track (Valkyries) */
@@ -155,6 +168,35 @@
       bgm.addEventListener('error', function () { bgmErr = true; bgm = null; bgmPlaying = false; });
     } catch (e) { bgm = null; bgmErr = true; }
   }
+  // iOS: an <audio> element may start playing only from a user gesture (or once it has played in one), and the
+  // track is started from the 50 ms tick, so there play() was refused: no Valkyries, and the synth tune had
+  // stepped aside for them, so a run was silent. Every unlock (a tap / key) until then: route the element through
+  // Web Audio (once) and prime it (play muted + pause, inside the gesture). A refused play() marks it blocked:
+  // the synth tune plays instead, and the next gesture primes it again.
+  function gestureBgm() {
+    if (!bgm) return;
+    routeBgm();
+    if (bgmBlocked) { bgmBlocked = false; bgmPrimed = false; }
+    if (bgmPrimed || bgmPlaying) return;
+    bgmPrimed = true;
+    try {
+      bgm.muted = true;
+      var pr = bgm.play();
+      var done = function () { if (!bgmPlaying) bgm.pause(); bgm.muted = false; };
+      if (pr && pr.then) pr.then(done, function () { bgm.muted = false; bgmPrimed = false; }); else done();
+    } catch (e) { bgm.muted = false; bgmPrimed = false; }
+  }
+  // iOS also ignores <audio>.volume (always 1: no fades, the track ~2.5x too loud for the mix). Served over
+  // http(s) the element plays through a Web Audio gain instead (MediaElementSource -> gain -> destination, the
+  // same level as the element volume was). Not on file://: there the element's output would be silenced (CORS).
+  function routeBgm() {
+    if (bgmGain || !bgm || !ctx || !ctx.createMediaElementSource || !/^https?:$/.test(location.protocol)) return;
+    try {
+      var src = ctx.createMediaElementSource(bgm), gn = ctx.createGain();
+      gn.gain.value = bgmVol; src.connect(gn); gn.connect(ctx.destination);
+      bgmGain = gn; bgm.volume = 1;
+    } catch (e) { bgmGain = null; }
+  }
   function bgmWanted(st) { return st === 'gauge' || st === 'ramp' || st === 'flight' || st === 'end'; }
   // called from the 50 ms tick: ease the volume toward the target, start/stop the element at the ends of the fade
   function bgmTick(target) {
@@ -163,10 +205,12 @@
     bgmVol = Math.abs(target - bgmVol) < k ? target : bgmVol + (target > bgmVol ? k : -k);
     if (bgmVol > 0 && !bgmPlaying) {
       bgmPlaying = true;
+      bgm.muted = false;
       var pr = bgm.play();
-      if (pr && pr.catch) pr.catch(function () { bgmPlaying = false; });
+      if (pr && pr.catch) pr.catch(function () { bgmPlaying = false; bgmBlocked = true; bgmVol = 0; });
     } else if (bgmVol <= 0 && bgmPlaying) { bgm.pause(); bgmPlaying = false; }
-    try { bgm.volume = clamp(bgmVol, 0, 1); } catch (e) {}
+    if (bgmGain) bgmGain.gain.setTargetAtTime(clamp(bgmVol, 0, 1), ctx.currentTime, 0.02);
+    else { try { bgm.volume = clamp(bgmVol, 0, 1); } catch (e) {} }
     return bgmVol > 0.02;
   }
   document.addEventListener('visibilitychange', function () {
@@ -914,7 +958,7 @@
       musicFilter.frequency.setTargetAtTime(mf, now, paused ? 0.1 : 0.06);
       musicRev.gain.setTargetAtTime(mode === 'space' ? 0.7 : 0.22, now, 0.5);
       // the Valkyries ride during the run (quieter when paused, in slow-mo, in space and on the end screen)
-      var bgOn = !!bgm && musicWanted && !muted && !document.hidden && bgmWanted(st);
+      var bgOn = !!bgm && !bgmBlocked && musicWanted && !muted && !document.hidden && bgmWanted(st);
       var bgT = bgOn ? volume * BGM_VOL * (paused ? 0.35 : ts < 0.7 ? 0.6 : mode === 'space' ? 0.75 : st === 'end' ? 0.6 : 1) : 0;
       var bgLive = bgmTick(bgT);
       var mv = bgOn || bgLive ? 0 : 1; // synth tune steps aside while the track plays
@@ -954,7 +998,7 @@
     musicRev = saved.musicRev; revIn = saved.revIn; noiseBuf = saved.noiseBuf; shaper = saved.shaper;
     return Promise.all(jobs);
   };
-  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, bgm: bgm ? { playing: bgmPlaying && !bgm.paused, vol: +bgmVol.toFixed(3), t: +bgm.currentTime.toFixed(2), ready: bgm.readyState } : null, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0, liveLoops: Object.keys(loops).filter(function (k) { return loops[k].live; }) }; };
+  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, bgm: bgm ? { playing: bgmPlaying && !bgm.paused, routed: !!bgmGain, blocked: bgmBlocked, vol: +bgmVol.toFixed(3), t: +bgm.currentTime.toFixed(2), ready: bgm.readyState } : null, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0, liveLoops: Object.keys(loops).filter(function (k) { return loops[k].live; }) }; };
 
   /* ------------------------------------------------------------ event hooks */
   var on = function (ev, fn) { E.on(ev, fn); };

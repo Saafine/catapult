@@ -325,6 +325,9 @@
   window.addEventListener('blur', function () { down = {}; if (DL.Game && DL.Game.autoPause) DL.Game.autoPause(); });
   DL.bindPointer = function (el) {
     // left button / touch / pen = action; right and middle mouse buttons too during a run (any button), else nothing
+    // (touchend too: on iOS a touch's pointerdown may not count as a user gesture for audio, its touchend always
+    //  does; the sound starts / resumes after an interruption there)
+    el.addEventListener('touchend', function () { if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock(); }, { passive: true });
     el.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       if (DL.Audio && DL.Audio.unlock) DL.Audio.unlock();
@@ -351,10 +354,10 @@
   /* -------------------------------------------------------- render quality */
   // DL.Render: the render scale (canvas backing px per CSS px, may go BELOW 1: the canvas is then upscaled by
   // CSS) and the detail tier. quality setting (persisted in settings.quality):
-  //   'auto' (default): adapts to the frame rate along a ladder: full device DPR -> ... -> 1x (high tier) ->
-  //                     1x low tier -> 0.85x -> 0.72x -> 0.6x (low tier). Steps down after 1.5 s under 55 fps
-  //                     (in play only, not on the menus), kept only if it made the frame rate clearly better;
-  //                     back up after 10 s at >= 56 fps; an up-step that has to step down again within 20 s
+  //   'auto' (default): adapts to the frame rate along a ladder: full device DPR -> x0.8 steps -> 60% of it
+  //                     (>= 1x), high tier only. Steps down after 1.5 s under 28 fps (in play only, not on the
+  //                     menus), kept only if it made the frame rate clearly better; back up after 6 s at
+  //                     >= 56 fps; an up-step that has to step down again within 20 s
   //                     blocks that level for 30 s, doubling each time (max 8 min): no oscillation.
   //   'high': full device DPR (max 2.5), high tier, no adaptation.
   //   'low':  low tier at <= 1x, adapting between 1x and 0.5x.
@@ -389,11 +392,14 @@
       if (Render.quality === 'high') L.push({ dpr: base, low: false });
       else if (Render.quality === 'low') { d = Math.min(1, base); L.push({ dpr: d, low: true }); [0.85, 0.72, 0.6, 0.5].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); }); }
       else {
-        for (d = base; d > 1.1; d *= 0.8) L.push({ dpr: d, low: false });
-        d = Math.min(1, base); L.push({ dpr: d, low: false }); L.push({ dpr: d, low: true });
-        [0.85, 0.72, 0.6].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); });
+        // auto keeps the picture sharp: x0.8 steps down to 60% of the device DPR, never under 1x, high tier
+        // only (a 2.5x phone: 2.5 -> 2 -> 1.6). It used to go on to 1x low tier -> 0.6x: on a phone that looked
+        // bad and players would rather have the odd dropped frame. The low tier is the 'low' setting's.
+        var floor = Math.max(1, base * 0.6);
+        for (d = base; d >= floor - 0.01; d *= 0.8) L.push({ dpr: d, low: false });
+        if (!L.length) L.push({ dpr: base, low: false });
       }
-      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0; ad.lowSum = 0; ad.c30 = 0; ad.capped = false; ad.verify = null; ad.floor = null;
+      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0; ad.lowSum = 0; ad.verify = null; ad.floor = null;
       // auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
       // (Pixel, 2.625x screen: 2.5x ran 51 fps where 2x held 60); it steps up after 10 s of a clean 60
       var start = 0;
@@ -440,10 +446,12 @@
   Render.gl = null;
   var AUTO_START_DPR = 2;
   // adaptive state: half-second fps samples below / above the thresholds, blocked (failed) levels
-  var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1, c30: 0, from30: -1, capped: false };
-  var FPS_BAD = 55, FPS_GOOD = 56;
+  var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1 };
+  // (only a real stutter steps down: a 60 Hz phone snaps to 60 / 30 / 20, and a steady 30, or the odd dropped
+  //  frame above it, beats a blurry picture: players said so. A display throttled to 30 Hz (battery saver) is
+  //  then simply left alone)
+  var FPS_BAD = 28, FPS_GOOD = 56, UP_SAMPLES = 12;
   var MENU_STATES = { title: 1, select: 1, results: 1, scores: 1 };
-  function near30(fps) { return fps > 28.5 && fps < 31.5; }
   Render._adapt = function (fps, now) {
     var L = Render.levels;
     if (ad.t0 == null) ad.t0 = now;
@@ -478,37 +486,22 @@
     // idle time), not the canvas resolution. A step down there also restarted the warm-up (a resize), so on an
     // iPhone (no requestIdleCallback) the quality fell to the bottom on the title / results and stayed there.
     var menu = !!(G && MENU_STATES[G.state]);
-    // A display throttled to 30 Hz (battery saver) reads a steady 30, but so does a GPU-bound frame on a 60 Hz
-    // display (every other vsync): on a phone the frame rate snaps to 60 / 30 / 20. So a steady 30 is treated as
-    // overload first; only when two step-downs taken at ~30 change nothing is it a cap: the level goes back to
-    // where the ~30 began and ~30 samples are ignored until the rate is clearly above it again.
-    if (ad.capped) { if (fps > 45) ad.capped = false; else if (near30(fps)) { ad.low = ad.high = 0; return; } }
-    if (!near30(fps)) ad.c30 = 0;
     var bad = fps < FPS_BAD && (ad.floor == null || fps < ad.floor - 6);
     // (a sample between bad and good, or under the bad line but on the floor, holds both counts: a phone that
-    //  reads 55-57 with the odd dropped frame still climbs back; a missed sample resets the climb)
+    //  reads 30-57 now and then still climbs back; a stutter resets the climb)
     if (bad && !menu) { ad.low++; ad.lowSum = (ad.lowSum || 0) + fps; ad.high = 0; }
     else if (fps >= FPS_GOOD) { ad.high++; ad.low = 0; ad.lowSum = 0; }
     else if (fps < FPS_BAD && ad.floor == null) { ad.high = 0; ad.low = 0; ad.lowSum = 0; }
-    // step down after 1.5 s of missed frames (two steps when far off), up after 10 s at >= 56
+    // step down after 1.5 s of missed frames, one level at a time; up after 6 s at >= 56
     if (ad.low >= 3 && Render.level < L.length - 1) {
       var avgLow = ad.lowSum / ad.low;
-      if (near30(fps)) {
-        if (ad.c30 === 0) ad.from30 = Render.level;
-        if (++ad.c30 > 2) {
-          ad.capped = true; ad.c30 = 0; ad.low = ad.high = 0; ad.lowSum = 0; ad.changes++;
-          Render.setLevel(ad.from30);
-          return;
-        }
-      }
       // an up-step that didn't hold: block that level for a while (30 s, 60 s, ... max 8 min)
       if (Render.level === ad.upTo && now - ad.upAt < 20) { ad.fails++; ad.blocked[Render.level] = now + Math.min(480, 30 * Math.pow(2, ad.fails - 1)); }
       ad.low = 0; ad.high = 0; ad.lowSum = 0; ad.changes++;
       var from = Render.level;
-      Render.setLevel(Render.level + (fps < 40 && !near30(fps) ? 2 : 1));
-      // (a step at ~30 is judged by the 30-cap rule above, not checked)
-      if (!near30(fps)) ad.verify = { at: now, from: from, fps: avgLow, sum: 0, n: 0 };
-    } else if (ad.high >= 20 && Render.level > 0) {
+      Render.setLevel(Render.level + 1);
+      ad.verify = { at: now, from: from, fps: avgLow, sum: 0, n: 0 };
+    } else if (ad.high >= UP_SAMPLES && Render.level > 0) {
       ad.high = 0;
       if ((ad.blocked[Render.level - 1] || 0) > now) return;
       ad.upAt = now; ad.upTo = Render.level - 1; ad.changes++;
