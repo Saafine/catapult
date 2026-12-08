@@ -5,6 +5,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "build": "node tools/build.mjs",
     "test": "echo \"Error: no test specified\" && exit 1",
     "bench": "node tools/bench.mjs",
     "bench:compare": "node tools/bench.mjs --base HEAD"

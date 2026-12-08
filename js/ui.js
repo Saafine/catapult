@@ -462,10 +462,15 @@
     var row = el('div', 'row');
     var play = btn('<span>PLAY</span>', 'primary big', function () { G.toSelect(); }, 'Play');
     var top = btn('<span class="ico">' + SVG.trophy + '</span><span>TOP 10</span>', 'ghost', function () { UI.show('scores', { from: 'title' }); }, 'Top 10 scoreboard');
+    // replay the first-run tutorial: clear the saved flag and go pick a dog (the next run stops time twice again)
+    var tut = btn('<span class="ico">' + SVG.hardhat + '</span><span>TUTORIAL</span>', 'ghost', function () {
+      try { DL.Storage.set('tutorial', 0); } catch (e) {}
+      G.toSelect();
+    }, 'Replay the tutorial on your next flight');
     var set = btn('<span class="ico">' + SVG.gear + '</span><span>SETTINGS</span>', 'ghost', function () { UI.showSettings('title'); }, 'Comfort and accessibility settings');
-    row.appendChild(play); row.appendChild(top); row.appendChild(set);
+    row.appendChild(play); row.appendChild(top); row.appendChild(tut); row.appendChild(set);
     s.appendChild(row);
-    menu = setMenu([play, top, set], 0);
+    menu = setMenu([play, top, tut, set], 0);
 
     var info = el('div', 'chips');
     var best = DL.Storage.getBest(), today = DL.Storage.getTodayTotal();

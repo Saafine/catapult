@@ -2,3 +2,4 @@ node_modules/
 tools/shots/
 *.log
 bench-results/
+dist/

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Headless Playwright harness for Falkbuilt Flight.
-// Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile] [--gl]
+// Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile] [--gl] [--dist]
 //   --gl: run with the WebGL renderer forced on (?gl=99; headless Chrome has no real GPU, so it is off by default)
+//   --dist: run against the built page dist/index.html (node tools/build.mjs) instead of the sources
 // Screenshots -> tools/shots/<scenario>.png. Exits non-zero on console errors / page errors / failed checks.
 import { chromium } from 'playwright';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +13,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const SHOTS = path.join(__dirname, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
-const URL_BASE = pathToFileURL(path.join(ROOT, 'index.html')).href;
+// --dist: run against the built page (node tools/build.mjs) instead of the sources
+const URL_BASE = pathToFileURL(path.join(ROOT, process.argv.includes('--dist') ? 'dist' : '', 'index.html')).href;
 
 const args = process.argv.slice(2);
 const flag = (name, def) => { const a = args.find((x) => x.startsWith('--' + name)); if (!a) return def; const v = a.split('=')[1]; return v === undefined ? true : v; };
@@ -839,6 +841,13 @@ const SCENARIOS = {
     await snap(page, 'tutorial-keep');
     s = await page.evaluate(() => { DL.debug.startRun({ dog: 'maple', power: 0.86, player: true }); return !!DL.Game.world.assist.tutorial; });
     check(!s, 'next player run: no tutorial');
+    // TUTORIAL on the title screen replays it: flag cleared, off to dog select, the next player run stops again
+    await page.evaluate(() => DL.Game.toTitle());
+    await sleep(300);
+    await page.click('text=TUTORIAL');
+    await waitState(page, 'select', 3000);
+    s = await page.evaluate(() => { const saved = DL.Storage.get('tutorial', 0); DL.debug.startRun({ dog: 'maple', power: 0.86, player: true }); return { saved, tut: !!DL.Game.world.assist.tutorial }; });
+    check(s.saved === 0 && s.tut, 'TUTORIAL button: the next run is a tutorial run again ' + JSON.stringify(s));
     // a player who flaps on their own before the flap stop gets none
     await page.evaluate(() => { DL.debug.clearStorage(); DL.debug.startRun({ dog: 'maple', power: 0.86, player: true });
       DL.debug.fastForward(15, () => DL.Game.tutStop); });
