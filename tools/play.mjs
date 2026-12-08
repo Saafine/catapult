@@ -2048,7 +2048,7 @@ const SCENARIOS = {
     // DPR down to 60% of it (>= 1x; runs at a 3x screen here: 2.5 -> 2 -> 1.6), starts at <= 2x on the 2D canvas;
     // steps down after 1.5 s under 28 fps in play (a steady 30 is fine: players prefer it to a blurry picture)
     // and keeps the step only if the frame rate got clearly better (else back up, that rate a floor), never steps
-    // down on the menus, climbs after 6 s at >= 56 (28-56 samples hold the climb), and a failed up-step blocks
+    // down on the menus, climbs after 6 s at >= 45 (28-45 samples hold the climb), and a failed up-step blocks
     // that level for 30 s (no oscillation)
     const r = await page.evaluate(() => {
       const R = DL.Render, out = { def: R.getQuality(), levels: R.levels.length };
@@ -2073,7 +2073,7 @@ const SCENARIOS = {
       tick(20, 3); out.fail = R.level;
       tick(60, 20); out.blocked = R.level;
       tick(60, 60); out.later = R.level;
-      tick(30, 40); out.dead = R.level;          // a steady 30 (or anything 28..56): hold
+      tick(30, 40); out.dead = R.level;          // a steady 30 (or anything 28..45): hold
       // not resolution-bound (throttled phone): a step that changes nothing goes back, that rate is a floor
       R.setQuality('auto', true); R.setLevel(0);
       tick(60, 8); tick(22, 3); out.tried = R.level;
@@ -2081,9 +2081,11 @@ const SCENARIOS = {
       tick(22, 30); out.floorHolds = R.level;
       tick(20, 10); out.floorJitter = R.level;
       tick(60, 2); tick(gpu, 3); out.floorGone = R.level;   // (back to good: the floor goes)
-      // a climb holds through 28-56 samples (a phone reading 30-57 now and then still gets back up)
+      // a climb holds through 28-45 samples (a phone reading 30-50 now and then still gets back up), and 6 s at
+      // 45-55 is enough to climb (a warm phone after a short problem gets its sharp picture back)
       R.setQuality('auto', true); R.setLevel(0); tick(60, 8); tick(gpu, 6); const lvClimb = R.level;
-      for (let i = 0; i < 12; i++) { tick(57, 1); tick(30, 1); } out.climbed = lvClimb - R.level;
+      for (let i = 0; i < 12; i++) { tick(50, 1); tick(30, 1); } out.climbed = lvClimb - R.level;
+      R.setLevel(1); tick(48, 11); out.at48a = R.level; tick(48, 1); out.at48b = R.level;
       // all the way down when every step helps: 60% of the device DPR, high tier
       R.setQuality('auto', true); R.setLevel(0); tick(60, 8); tick((lv) => 30 - 6 * (NL - 1 - lv), 60); out.bottom = { level: R.level, dpr: DL.screen.dpr, low: R.low };
       R.setQuality('auto');
@@ -2096,11 +2098,12 @@ const SCENARIOS = {
     check(r.ladder.join() === '2.5,2,1.6', 'auto ladder at a 3x screen: 2.5 -> 2 -> 1.6, high tier only (' + r.ladder + ')');
     check(r.gl ? r.s0 === 0 && Math.abs(r.startDpr - r.high.dev) < 0.01 : r.startDpr <= 2.01 && (r.s0 === 0 || r.startDpr < r.high.dev), 'auto starts at <= 2x on the 2D canvas, at full DPR with WebGL (' + r.startDpr + ', level ' + r.s0 + ', gl ' + r.gl + ')');
     check(r.menuState === 'title' && r.menuLow === 0 && r.playState === 'flight', 'on a menu low fps never steps down (' + r.menuState + ': ' + r.menuLow + ')');
-    check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 1.5 s under 28 fps (kept: it helped) and back up after 6 s at 60 (' + [r.down1, r.down2, r.up] + ')');
+    check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 1.5 s under 28 fps (kept: it helped) and back up after 6 s at >= 45 (' + [r.down1, r.down2, r.up] + ')');
     check(r.fail === 2 && r.blocked === 2 && r.later < 2, 'a failed up-step blocks that level for a while, then it may retry (' + [r.fail, r.blocked, r.later] + ')');
     check(r.dead === r.later, 'a steady 30 holds the level (' + r.dead + ' vs ' + r.later + ')');
     check(r.tried === 1 && r.undone === 0 && r.floorHolds === 0 && r.floorJitter === 0 && r.floorGone === 1, 'a step down that changes nothing is undone; that rate is a floor until the rate is good again (' + [r.tried, r.undone, r.floorHolds, r.floorJitter, r.floorGone] + ')');
-    check(r.climbed === 1, 'a climb holds through 28-56 samples (' + r.climbed + ')');
+    check(r.climbed === 1, 'a climb holds through 28-45 samples (' + r.climbed + ')');
+    check(r.at48a === 1 && r.at48b === 0, 'climbs back after 6 s at 48 fps (' + [r.at48a, r.at48b] + ')');
     check(!r.bottom.low && Math.abs(r.bottom.dpr - 1.6) < 0.01, 'auto bottoms out at 1.6x (60% of 2.5x), high tier (' + JSON.stringify(r.bottom) + ')');
     // low tier draws a flight without errors; Q cycles the quality and is not a flap key
     await page.evaluate(() => { DL.Render.setQuality('low'); DL.debug.skipTo('flight', { dog: 'maple', jumpQuality: 'good' }); DL.debug.teleport({ x: 30000, y: 1400, vx: 1500, vy: 150 }); });

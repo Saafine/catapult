@@ -357,7 +357,7 @@
   //   'auto' (default): adapts to the frame rate along a ladder: full device DPR -> x0.8 steps -> 60% of it
   //                     (>= 1x), high tier only. Steps down after 1.5 s under 28 fps (in play only, not on the
   //                     menus), kept only if it made the frame rate clearly better; back up after 6 s at
-  //                     >= 56 fps; an up-step that has to step down again within 20 s
+  //                     >= 45 fps; an up-step that has to step down again within 20 s
   //                     blocks that level for 30 s, doubling each time (max 8 min): no oscillation.
   //   'high': full device DPR (max 2.5), high tier, no adaptation.
   //   'low':  low tier at <= 1x, adapting between 1x and 0.5x.
@@ -449,8 +449,9 @@
   var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1 };
   // (only a real stutter steps down: a 60 Hz phone snaps to 60 / 30 / 20, and a steady 30, or the odd dropped
   //  frame above it, beats a blurry picture: players said so. A display throttled to 30 Hz (battery saver) is
-  //  then simply left alone)
-  var FPS_BAD = 28, FPS_GOOD = 56, UP_SAMPLES = 12;
+  //  then simply left alone. It climbs back at >= 45: a phone that settles at 45-55 after a short problem (warm)
+  //  gets its sharp picture back; if the sharper level stutters again, the failed-up-step block stops flipping)
+  var FPS_BAD = 28, FPS_GOOD = 45, UP_SAMPLES = 12;
   var MENU_STATES = { title: 1, select: 1, results: 1, scores: 1 };
   Render._adapt = function (fps, now) {
     var L = Render.levels;
@@ -488,11 +489,11 @@
     var menu = !!(G && MENU_STATES[G.state]);
     var bad = fps < FPS_BAD && (ad.floor == null || fps < ad.floor - 6);
     // (a sample between bad and good, or under the bad line but on the floor, holds both counts: a phone that
-    //  reads 30-57 now and then still climbs back; a stutter resets the climb)
+    //  reads 30-50 now and then still climbs back; a stutter resets the climb)
     if (bad && !menu) { ad.low++; ad.lowSum = (ad.lowSum || 0) + fps; ad.high = 0; }
     else if (fps >= FPS_GOOD) { ad.high++; ad.low = 0; ad.lowSum = 0; }
     else if (fps < FPS_BAD && ad.floor == null) { ad.high = 0; ad.low = 0; ad.lowSum = 0; }
-    // step down after 1.5 s of missed frames, one level at a time; up after 6 s at >= 56
+    // step down after 1.5 s of missed frames, one level at a time; up after 6 s at >= 45
     if (ad.low >= 3 && Render.level < L.length - 1) {
       var avgLow = ad.lowSum / ad.low;
       // an up-step that didn't hold: block that level for a while (30 s, 60 s, ... max 8 min)
