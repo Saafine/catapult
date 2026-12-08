@@ -2271,7 +2271,10 @@
     }, 0.5);
   }
   var mistBufs = []; // shared low-res offscreen buffers for the wind's soft mist body (slot 0) and frost rim (slot 1)
-  function mistBuffer(w, h, slot) {
+  // (on the WebGL renderer the buffer is a GPU render target drawn with ctx itself: pushed here, the caller pops
+  //  it (m.gl) before drawing it; a 2D canvas would be rasterized and uploaded every frame)
+  function mistBuffer(w, h, slot, ctx) {
+    if (ctx && ctx.isGL) { var t = ctx.target('mist' + (slot || 0), w, h); ctx.pushTarget(t); return { c: t, ctx: ctx, gl: true }; }
     var m = mistBufs[slot || 0];
     if (!m || m.c.width !== w || m.c.height !== h) {
       var c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -2417,8 +2420,9 @@
       glowDisc(ctx, 0, -10, 120, '255,245,210', 0.35 * a);
       ctx.globalCompositeOperation = 'source-over';
       // the dog itself, rendered once into a buffer so it can be tinted ghost-pale and drawn see-through
-      var gb = ghostBuf(), gc = gb.ctx, dog = DL.Dogs && DL.Dogs.get ? DL.Dogs.get(o.dogId) : null;
+      var dog = DL.Dogs && DL.Dogs.get ? DL.Dogs.get(o.dogId) : null;
       if (dog) {
+        var gb = ghostBuf(ctx), gc = gb.ctx;
         gc.setTransform(1, 0, 0, 1, 0, 0); gc.clearRect(0, 0, gb.c.width, gb.c.height);
         gc.globalCompositeOperation = 'source-over'; gc.globalAlpha = 1;
         gc.setTransform(1.5, 0, 0, 1.5, gb.c.width / 2, gb.c.height * 0.56);
@@ -2429,6 +2433,7 @@
         tg.addColorStop(0, 'rgba(240,248,255,0.78)'); tg.addColorStop(1, 'rgba(190,215,255,0.7)');
         gc.fillStyle = tg; gc.fillRect(0, 0, gb.c.width, gb.c.height);
         gc.globalCompositeOperation = 'source-over';
+        if (gb.gl) ctx.popTarget();
         ctx.globalAlpha = a * (0.62 + 0.12 * Math.sin(t * 2.3));
         ctx.drawImage(gb.c, -gb.c.width / 2, -gb.c.height * 0.56);
         ctx.globalAlpha = 1;
@@ -2862,7 +2867,7 @@
       var bx0 = Math.max(0, Math.floor(v.sx(zl - mg) / MS)), bx1 = Math.min(Math.ceil(v.w / MS), Math.ceil(v.sx(zr + mg) / MS));
       var by0 = Math.max(0, Math.floor(v.sy(zt + mg) / MS)), by1 = Math.min(Math.ceil(v.h / MS), Math.ceil(v.sy(zb - mg) / MS));
       if (bx1 > bx0 && by1 > by0) {
-        var mb = mistBuffer(Math.ceil(v.w / MS) + 2, Math.ceil(v.h / MS) + 2), mc = mb.ctx;
+        var mb = mistBuffer(Math.ceil(v.w / MS) + 2, Math.ceil(v.h / MS) + 2, 0, ctx), mc = mb.ctx;
         mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(bx0, by0, bx1 - bx0, by1 - by0);
         for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
           var pr = Math.max(cw, ch) * (0.9 + windHash(i, j, sd + 5) * 0.35) * (1 + 0.05 * Math.sin(t * 0.9 + i + j * 2));
@@ -2875,6 +2880,7 @@
           mc.drawImage(pspr.c, -pspr.ax, -pspr.ay, pspr.w, pspr.h);
         }
         mc.setTransform(1, 0, 0, 1, 0, 0);
+        if (mb.gl) ctx.popTarget();
         ctx.drawImage(mb.c, bx0, by0, bx1 - bx0, by1 - by0, bx0 * MS, by0 * MS, (bx1 - bx0) * MS, (by1 - by0) * MS);
       }
       // 2) frost-cloud rim: lumpy billows walked around the edge (bigger, denser rolling front on the east/entry side,
@@ -2904,7 +2910,7 @@
         rx0 = Math.max(0, Math.floor(rx0 / RS)); rx1 = Math.min(Math.ceil(v.w / RS), Math.ceil(rx1 / RS));
         ry0 = Math.max(0, Math.floor(ry0 / RS)); ry1 = Math.min(Math.ceil(v.h / RS), Math.ceil(ry1 / RS));
         if (rx1 > rx0 && ry1 > ry0) {
-          var rb = mistBuffer(Math.ceil(v.w / RS) + 2, Math.ceil(v.h / RS) + 2, 1), rc2 = rb.ctx;
+          var rb = mistBuffer(Math.ceil(v.w / RS) + 2, Math.ceil(v.h / RS) + 2, 1, ctx), rc2 = rb.ctx;
           rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1; rc2.clearRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
           for (q = 0; q < bil.length; q += 6) {
             var bsp = windBillowSprite(bil[q + 5]), kb = bil[q + 2] / RS;
@@ -2913,6 +2919,7 @@
             rc2.drawImage(bsp.c, -bsp.ax, -bsp.ay, bsp.w, bsp.h);
           }
           rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1;
+          if (rb.gl) ctx.popTarget();
           ctx.drawImage(rb.c, rx0, ry0, rx1 - rx0, ry1 - ry0, rx0 * RS, ry0 * RS, (rx1 - rx0) * RS, (ry1 - ry0) * RS);
         }
       }
@@ -3812,7 +3819,8 @@
     c.restore();
   }
   var ghostB = null;
-  function ghostBuf() {
+  function ghostBuf(ctx) {   // (WebGL: a pushed GPU render target, see mistBuffer)
+    if (ctx && ctx.isGL) { var t = ctx.target('ghost', 460, 380, true); ctx.pushTarget(t); return { c: t, ctx: ctx, gl: true }; }
     if (!ghostB) { var c = document.createElement('canvas'); c.width = 460; c.height = 380; ghostB = { c: c, ctx: c.getContext('2d') }; }
     return ghostB;
   }

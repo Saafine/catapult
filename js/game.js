@@ -1038,33 +1038,58 @@
     ctx.drawImage(bdC, 0, 0, W, H, 0, 0, S.w, S.h);
   }
 
+  // the world layers, back to front. With the WebGL layer on (DL.Render.gl), the first Render.glLayers of them
+  // are drawn by it (behind the 2D canvas, which is cleared to transparent and draws the rest on top)
+  var LAYERS = [
+    ['sky', function (c, v) { DL.Scenery.drawSky(c, v); }],
+    ['background', function (c, v) { DL.Scenery.drawBackground(c, v); }],
+    ['ground', function (c, v) { DL.Scenery.drawGround(c, v); }],
+    ['objects-back', function (c, v) { DL.Objects.draw(c, v, 'back'); }],
+    ['factory', function (c, v) { DL.Scenery.drawFactory(c, v); }],
+    ['fx-back', function (c, v) { DL.FX.draw(c, v, 'back'); }],
+    ['sled', function (c, v, w) { if (w.sled.free) DL.Dogs.drawSled(c, v, w.sled); }],
+    ['dog', function (c, v, w) { DL.Dogs.draw(c, v, w.player, w); }],
+    ['objects-front', function (c, v) { DL.Objects.draw(c, v, 'front'); }],
+    ['fx-front', function (c, v) { DL.FX.draw(c, v, 'front'); }],
+    ['foreground', function (c, v) { DL.Scenery.drawForeground(c, v); }],
+    // screen space (unshaken)
+    ['fx-screen', function (c, v) { DL.FX.drawScreen(c, v); }, true],
+    ['hud', function (c, v, w) { DL.UI.drawHUD(c, v, w, G); }, true]
+  ];
+  G.LAYERS = LAYERS.map(function (l) { return l[0]; });
+  function prep(c, S, v) {
+    c.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+  }
+  function shake(c, S, v) { if (v.shakeA) { c.translate(S.w / 2, S.h / 2); c.rotate(v.shakeA); c.translate(-S.w / 2, -S.h / 2); } }
+
   function render(alpha, realDt) {
     var S = DL.screen, ctx = S.ctx, w = G.world;
     if (!w) return;
     realUpdate(realDt);
-    var v = makeView(alpha);
-    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    var Sc = DL.Scenery, O = DL.Objects, D = DL.Dogs, FX = DL.FX, UI = DL.UI;
-    if (DL.Render && DL.Render.low) drawBackdropLow(v, S, ctx);
-    if (v.shakeA) { ctx.translate(S.w / 2, S.h / 2); ctx.rotate(v.shakeA); ctx.translate(-S.w / 2, -S.h / 2); }
-    if (!(DL.Render && DL.Render.low)) {
-      safe(function () { Sc.drawSky(ctx, v); }, 'sky');
-      safe(function () { Sc.drawBackground(ctx, v); }, 'background');
+    var v = makeView(alpha), R = DL.Render || {};
+    var GLc = R.gl && !R.gl.lost ? R.gl : null, nGL = GLc ? Math.max(0, Math.min(R.glLayers | 0, LAYERS.length)) : 0;
+    var low = R.low && nGL === 0;   // the half-resolution backdrop is a 2D-canvas measure
+    var all = nGL === LAYERS.length;
+    if (R.gl) {
+      // the 2D canvas has alpha: clear it (when everything is on it, the opaque sky covers it anyway). With every
+      // layer on WebGL it is left empty and made invisible (opacity 0: not composited, still gets the input)
+      if ((nGL > 0 && !all) || R._glWas) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, S.canvas.width, S.canvas.height); }
+      R._glWas = nGL > 0 && !all;
+      if (R._glAll !== all) { S.canvas.style.opacity = all ? '0' : ''; R._glAll = all; }
     }
-    safe(function () { Sc.drawGround(ctx, v); }, 'ground');
-    safe(function () { O.draw(ctx, v, 'back'); }, 'objects-back');
-    safe(function () { Sc.drawFactory(ctx, v); }, 'factory');
-    safe(function () { FX.draw(ctx, v, 'back'); }, 'fx-back');
-    safe(function () { if (w.sled.free) D.drawSled(ctx, v, w.sled); }, 'sled');
-    safe(function () { D.draw(ctx, v, w.player, w); }, 'dog');
-    safe(function () { O.draw(ctx, v, 'front'); }, 'objects-front');
-    safe(function () { FX.draw(ctx, v, 'front'); }, 'fx-front');
-    safe(function () { Sc.drawForeground(ctx, v); }, 'foreground');
-    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    safe(function () { FX.drawScreen(ctx, v); }, 'fx-screen');
-    safe(function () { UI.drawHUD(ctx, v, w, G); }, 'hud');
+    if (nGL > 0) { GLc.begin(); prep(GLc, S, v); shake(GLc, S, v); }
+    prep(ctx, S, v);
+    if (low) drawBackdropLow(v, S, ctx);
+    shake(ctx, S, v);
+    for (var i = 0; i < LAYERS.length; i++) {
+      if (low && i < 2) continue;
+      var L = LAYERS[i], c = i < nGL ? GLc : ctx;
+      if (L[2] && !(LAYERS[i - 1] || [])[2]) { ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0); if (nGL > i) GLc.setTransform(S.dpr, 0, 0, S.dpr, 0, 0); }
+      safe(function () { L[1](c, v, w); }, L[0]);
+    }
+    if (nGL > 0) safe(function () { GLc.end(); }, 'gl');
   }
 
   G.realUpdateNow = function () { if (G.state === 'end' && G.world.endTimer <= 0) finishResults(); };

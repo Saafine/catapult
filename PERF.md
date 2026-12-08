@@ -156,7 +156,7 @@ are different, so check phone work on a phone:
   the cloud-altitude scenes were still under 50 fps while the phone was hot. Per layer (1.0x, after the gradient fix):
   background about 20% (mountain ranges: 5 path fills per peak), dog about 15% (the contrast rim redraws the dog offscreen
   every frame), objects about 13%, sky about 25% in the stratosphere (46 twinkling stars, aurora). `shadowBlur` on one stamp is not measurable.
-* Fill (pixel count) matters at 2.5x: 51 fps where 2x held 60. Auto therefore starts at 2x.
+* Fill (pixel count) matters at 2.5x on the 2D canvas: 51 fps where 2x held 60. Auto therefore starts at 2x there.
 * Second round (mountains scene, 2x): range strips 15.1 -> 12.4 ms/frame of GPU-process work; snowfall as dot stamps
   cut the foreground from ~3.8 to ~1.4 ms. What's left: the background at 2x is mostly fill (1.4 ms at 1x, 3.9 ms at 2x:
   overlapping translucent hills / haze / plains), the rest (~7 ms) is draw calls. In the stratosphere the sky (stars,
@@ -165,6 +165,32 @@ are different, so check phone work on a phone:
   and re-run when the base column moves.
 * Audio is real CPU on a phone: the live graph costs about 1/3 of a big core (a third each for the reverb + bus, the
   Valkyries `<audio>`, the synth music) and runs while muted or hidden unless suspended (now it is).
+
+### WebGL renderer (Dec 2026)
+
+The 2D canvas stays bound by Skia's per-draw / per-path work in the GPU process however the game draws, so with a
+real GPU every layer is now drawn with WebGL (`DL.GLCanvas`, CONTRACT.md "Render quality"): paths are flattened and
+triangulated in JS, gradients and images are textures, and a frame is ~40-50 draw calls.
+
+* GPU-process busy time per frame (all threads of the GPU process main loop, interleaved pairs, same build):
+
+  | Scene | 2D canvas | WebGL |
+  |---|---|---|
+  | clouds, 2x | 9.5 ms | 3.7 ms |
+  | stratosphere, 2x | 10.2 ms | 3.6 ms |
+  | mountains, 2.5x | 13.8 ms | 5.3 ms |
+
+  The page's JS stayed about the same (4.5-5 ms): the tessellation costs about what the Canvas2D calls cost.
+* With that headroom Auto starts at full device DPR (2.5x). A 4-minute autopilot session on the default URL
+  held 2.5x throughout: mean 59.3 fps, 92% of samples at 57 or above. 5 of the 6 samples under 57 (55-56.7 fps) are
+  flight launches, where single frames spend 24-30 ms in JS: the next thing to smooth.
+* Measure WebGL with total busy time on `CrGpuMain` (merged trace intervals), not RasterDecoder events: WebGL work shows as
+  `CommandBufferService:PutChanged`.
+* Keep offscreen 2D canvases out of per-frame drawing: a 2D canvas that is drawn into and then used as an image costs a
+  Skia raster + a texture upload every frame. Use `ctx.target()` render targets instead (`stats.uploads` should be 0 in
+  steady play; the `webgl` play scenario and `?gl=N` (first N layers on WebGL) help A/B).
+* A `bufferSubData` into a preallocated vertex buffer stalled the pipeline on the phone (51 vs 60 fps): the renderer
+  re-specifies the buffer with `bufferData` every flush.
 
 ## Caveats
 

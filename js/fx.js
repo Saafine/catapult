@@ -706,8 +706,9 @@
   // The legibility shadow is a 64 px sprite stretched to ~1000x250: pre-stretch it once per banner size
   // and copy it 1:1 at whole device pixels (a big scaled blend is slow on software canvases and costs
   // fill-rate on GPUs). The banner's size settles within a few frames, so the cache nearly always hits.
+  // (The WebGL renderer scales the sprite for free, and a fresh canvas per size would cost a raster + upload.)
   function bannerShadow(ctx, bn, cx, cy, w, h) {
-    if (BM[1] || BM[2] || BM[0] !== BM[3]) { // rotated/skewed base: plain scaled draw
+    if (ctx.isGL || BM[1] || BM[2] || BM[0] !== BM[3]) { // WebGL, or a rotated/skewed base: plain scaled draw
       setRT(ctx, cx, cy, 0, w / 64, h / 64); ctx.drawImage(SPR.shadow, -32, -32); resetM(ctx); return;
     }
     var dpr = BM[0], W = Math.max(1, Math.round(w * dpr)), H = Math.max(1, Math.round(h * dpr)), s = bn._sh;

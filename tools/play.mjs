@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Headless Playwright harness for Falkbuilt Flight.
-// Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile]
+// Usage: node tools/play.mjs [scenario|all] [--headed] [--dpr=2] [--w=1280 --h=720] [--mobile] [--gl]
+//   --gl: run with the WebGL renderer forced on (?gl=99; headless Chrome has no real GPU, so it is off by default)
 // Screenshots -> tools/shots/<scenario>.png. Exits non-zero on console errors / page errors / failed checks.
 import { chromium } from 'playwright';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +17,7 @@ const URL_BASE = pathToFileURL(path.join(ROOT, 'index.html')).href;
 const args = process.argv.slice(2);
 const flag = (name, def) => { const a = args.find((x) => x.startsWith('--' + name)); if (!a) return def; const v = a.split('=')[1]; return v === undefined ? true : v; };
 const wanted = args.filter((a) => !a.startsWith('--'));
-const DPR = +flag('dpr', 1), W = +flag('w', 1280), H = +flag('h', 720), HEADED = !!flag('headed', false), MOBILE = !!flag('mobile', false);
+const DPR = +flag('dpr', 1), W = +flag('w', 1280), H = +flag('h', 720), HEADED = !!flag('headed', false), MOBILE = !!flag('mobile', false), GL = !!flag('gl', false);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
@@ -820,6 +821,31 @@ const SCENARIOS = {
   },
 
 
+  async webgl(page) {
+    // the WebGL renderer (DL.GLCanvas, on by default on a real GPU; headless Chrome has none, so ?gl=99 forces it):
+    // it draws every layer and the 2D canvas is hidden; a lost WebGL context falls back to the 2D canvas, and a
+    // restored one switches back
+    const ready = () => page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
+    if (!GL) check((await page.evaluate(() => DL.Render.info().gl)) === false, 'no WebGL renderer by default without a GPU');
+    await page.goto(URL_BASE + '?gl=99'); await ready();
+    const state = () => page.evaluate(() => ({ gl: DL.Render.info().gl, st: DL.Render.gl && DL.Render.gl.stats, op: DL.screen.canvas.style.opacity, re: DL.Game.renderErrors || 0 }));
+    for (const [x, y, nm] of [[8000, 900, 'city'], [30000, 4500, 'clouds'], [60000, 8000, 'strato'], [150000, 600, 'mountains']]) {
+      await page.evaluate(([x, y]) => { const D = DL.debug; D.skipTo('flight', { dog: 'maple', t: 0.3 }); D.teleport({ x, y, vx: 1500, vy: 0 }); D.setPlayer({ stamina: 99 }); }, [x, y]);
+      await sleep(700);
+      const r = await state();
+      check(r.gl && r.st.draws > 0 && r.st.verts > 500 && r.op === '0' && !r.re, 'WebGL draws the ' + nm + ' frame, 2D canvas hidden ' + JSON.stringify(r));
+      await snap(page, 'webgl-' + nm);
+    }
+    await page.evaluate(() => { window.__lose = DL.Render.gl.gl.getExtension('WEBGL_lose_context'); __lose.loseContext(); });
+    await sleep(500);
+    let r = await state();
+    check(!r.gl && r.op === '' && !r.re, 'lost WebGL context: the 2D canvas draws ' + JSON.stringify(r));
+    await snap(page, 'webgl-lost');
+    await page.evaluate(() => __lose.restoreContext());
+    await sleep(800);
+    r = await state();
+    check(r.gl && r.op === '0' && r.st.draws > 0 && !r.re, 'restored WebGL context: back on WebGL ' + JSON.stringify(r));
+  },
   async fpsflag(page) {
     // ?fps shows a frame-rate readout (bottom-right, no pointer events); no flag or ?fps=0 shows nothing
     const ready = () => page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
@@ -1954,13 +1980,15 @@ const SCENARIOS = {
     await sleep(DPR > 1 || MOBILE ? 7000 : 3000); // HiDPI: give adaptive resolution time to settle
     const s = await snapshot(page);
     console.log('   fps during flight:', s.fps.toFixed(1), '| canvas dpr', await page.evaluate(() => DL.screen.dpr.toFixed(2)));
-    check(s.fps > 40, 'flight fps ' + s.fps.toFixed(1));
+    // (--gl in headless Chrome = WebGL on SwiftShader, i.e. on the CPU: players never get that path (DL.Render.gpu
+    //  excludes software GL, so they stay on the 2D canvas), so the frame-rate floor is only reported there)
+    if (GL) console.log('   (--gl: WebGL on SwiftShader, fps floor not checked)'); else check(s.fps > 40, 'flight fps ' + s.fps.toFixed(1));
     await page.evaluate(() => DL.debug.autopilot(false));
   }
 };
 
 const METEOR_FLAPS_MSG = 'stamina for 3 flaps: 3 flaps put the meteor out ';
-const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'full', 'perf'];
+const ORDER = ['title', 'select', 'gauge', 'ramp', 'cue', 'missed', 'flight', 'objects', 'pickups', 'freeze', 'chinook', 'sleigh', 'storm', 'space', 'ufo', 'spacerocket', 'orbit', 'warp', 'falked', 'brand', 'srhooks', 'meteor', 'hole', 'holewarn', 'holehop', 'mud', 'heli', 'popin', 'wind', 'flightrules', 'controls', 'jumpwin', 'signpost', 'pacing', 'leaving', 'helmet', 'oxygen', 'crew', 'clutter', 'hudlayout', 'results', 'whyline', 'forgive', 'chromepos', 'fpsflag', 'settings', 'assist', 'gamepad', 'scoreboard', 'storage', 'music', 'ghost', 'visitors', 'sats', 'wildlife', 'biomes', 'towns', 'spacelevels', 'santa', 'pause', 'loop', 'touch', 'balance', 'determinism', 'mechanics', 'contract', 'quality', 'webgl', 'full', 'perf'];
 
 async function main() {
   const list = !wanted.length || wanted.includes('all') ? ORDER : wanted;
@@ -1975,7 +2003,7 @@ async function main() {
     page.on('pageerror', (e) => errors.push('[' + name + '] pageerror: ' + (e.stack || e.message)));
     console.log('-> ' + name);
     try {
-      await page.goto(URL_BASE + (name === 'balance' ? '' : ''));
+      await page.goto(URL_BASE + (GL ? '?gl=99' : ''));
       await page.waitForFunction(() => window.DL && DL.Game && DL.Game.state === 'title' && DL.debug, null, { timeout: 8000 });
       if (name !== 'scoreboard' && name !== 'full') { await page.evaluate(() => DL.debug.clearStorage()); }
       await SCENARIOS[name](page);

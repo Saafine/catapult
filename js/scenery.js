@@ -742,7 +742,10 @@
   Sc.rangeCache = true;   // (A/B switch for measurements)
   function rangeLayer(ctx, v, L, M, tint) {
     var cols = rangeColors(M, tint);
-    if (!(DL.Render.gpu && Sc.rangeCache)) return drawRange(ctx, v, L, M, tint, cols);
+    // (not on the WebGL renderer: its paths are cheap and antialiased, while a strip rebuild would rasterize and
+    //  upload up to 4096 px in one frame (a hitch whenever the view scrolls past the margin), and an antialiased
+    //  GPU strip needs ~50 MB of multisample buffers)
+    if (!(DL.Render.gpu && Sc.rangeCache) || ctx.isGL) return drawRange(ctx, v, L, M, tint, cols);
     var dpr = v.dpr || 1, c = RC[M.id] || (RC[M.id] = { cv: null }), Hmax = M.hmax * 1.32;
     var fresh = c.cv && c.dpr === dpr && L.sc <= c.sc && L.sc >= c.sc * 0.8 && L.lx0 >= c.lx0 && L.lx1 <= c.lx1;
     if (fresh) for (var i = 0; i < cols.n.length; i++) if (Math.abs(cols.n[i] - c.n[i]) > 2) { fresh = false; break; }

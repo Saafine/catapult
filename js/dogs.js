@@ -1324,6 +1324,7 @@
   function drawRim(ctx, view, dog, P, xf, SX, SY, zk, need) {
     var dpr = view.dpr || 1, R = Math.ceil(170 * zk * DS) + 10, n = Math.ceil(2 * R * dpr);
     if (n < 8 || n > 2048) return;
+    if (ctx.isGL) return drawRimGL(ctx, view, dog, P, xf, SX, SY, zk, need, dpr, R, n);
     var c = silCanvas(n), cc = c.ctx;
     cc.setTransform(1, 0, 0, 1, 0, 0); cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1;
     cc.clearRect(0, 0, n + 2, n + 2);
@@ -1355,6 +1356,48 @@
     for (var i = 0; i < 8; i++) {
       var a = i * Math.PI / 4;
       ctx.drawImage(c, 0, 0, n, n, X + Math.round(Math.cos(a) * o * dpr) / dpr, Y + Math.round(Math.sin(a) * o * dpr) / dpr, W, W);
+    }
+    ctx.restore();
+  }
+
+  // the same rim on the WebGL layer (DL.GLCanvas): the silhouette is drawn into a GPU render target instead of
+  // a 2D canvas (which would be rasterized by the 2D canvas and uploaded every frame), stamped with glTint; the
+  // soft glow is the silhouette shrunk 8x in three halvings (each a 2x2 average) and stretched back
+  function drawRimGL(ctx, view, dog, P, xf, SX, SY, zk, need, dpr, R, n) {
+    var t = ctx.target('dogRim', n, n, true);
+    ctx.pushTarget(t);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(R, R); xf(ctx); ctx.scale(DS, DS);
+    var Ps = {}; for (var k in P) Ps[k] = P[k];
+    Ps.heat = 0; Ps.tint = null; Ps.noGlow = true;
+    Dogs.drawDog(ctx, dog, Ps);
+    ctx.popTarget();
+    var sp = DL.Scenery && DL.Scenery.spaceFactor ? DL.Scenery.spaceFactor(view.player.y) : 0;
+    var col = 'rgb(' + Math.round(lerp(14, 225, sp)) + ',' + Math.round(lerp(26, 240, sp)) + ',' + Math.round(lerp(60, 255, sp)) + ')';
+    var X = SX - R, Y = SY - R, W = n / dpr;
+    ctx.save();
+    if (!(DL.Render && DL.Render.low)) {
+      var src = t, m = n;
+      for (var i = 1; i <= 3; i++) {
+        var m2 = Math.max(1, Math.ceil(m / 2)), d = ctx.target('dogRim' + i, m2, m2);
+        ctx.pushTarget(d);
+        ctx.drawImage(src, 0, 0, m, m, 0, 0, m2, m2);
+        ctx.popTarget();
+        src = d; m = m2;
+      }
+      ctx.glTint = col;
+      ctx.globalAlpha = Math.min(1, 0.35 * need * lerp(0.55, 0.9, sp) * need * 2.5);
+      var g = W * 0.04;
+      ctx.drawImage(src, 0, 0, m, m, X - g, Y - g, W + g * 2, W + g * 2);
+      ctx.globalAlpha = 0.35 * need;
+      ctx.drawImage(t, 0, 0, n, n, X, Y, W, W);
+    }
+    ctx.glTint = col;
+    ctx.globalAlpha = lerp(0.78, 0.85, sp) * need;
+    var o = Math.max(1.5, Math.min(2.6, 2.4 * zk / 0.6));
+    for (var j = 0; j < 8; j++) {
+      var a = j * Math.PI / 4;
+      ctx.drawImage(t, 0, 0, n, n, X + Math.cos(a) * o, Y + Math.sin(a) * o, W, W);
     }
     ctx.restore();
   }

@@ -377,7 +377,7 @@
       if (DL.FX && DL.FX.toast) DL.FX.toast('QUALITY: ' + q.toUpperCase() + (q === 'auto' ? ' (adapts to the frame rate)' : q === 'low' ? ' (faster)' : ' (sharpest)'));
       return q;
     },
-    info: function () { return { quality: Render.quality, tier: Render.tier, gpu: Render.gpu, dpr: DL.screen.dpr, deviceDpr: deviceDpr(), level: Render.level, levels: Render.levels.length, changes: ad.changes || 0 }; },
+    info: function () { return { quality: Render.quality, tier: Render.tier, gpu: Render.gpu, gl: !!(Render.gl && !Render.gl.lost && Render.glLayers > 0), dpr: DL.screen.dpr, deviceDpr: deviceDpr(), level: Render.level, levels: Render.levels.length, changes: ad.changes || 0 }; },
     deviceDpr: function () { return deviceDpr(); },
     /** rebuild the ladder for the current quality / device DPR and jump to its top */
     rebuild: function () {
@@ -393,7 +393,9 @@
       // auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
       // (Pixel, 2.625x screen: 2.5x ran 51 fps where 2x held 60); it steps up after 10 s of a clean 60
       var start = 0;
-      if (Render.quality === 'auto') while (start < L.length - 1 && L[start].dpr > AUTO_START_DPR + 0.01) start++;
+      // Auto starts at <= 2x on a 2D canvas, at full resolution with the WebGL renderer (holds 60 there on a Pixel)
+      var maxStart = Render.gl ? Infinity : AUTO_START_DPR;
+      if (Render.quality === 'auto') while (start < L.length - 1 && L[start].dpr > maxStart + 0.01) start++;
       Render.setLevel(start);
     },
     setLevel: function (i) {
@@ -422,6 +424,16 @@
     } catch (e) { return false; }
   }
   Render.gpu = detectGpu();
+  // DL.Render.gl: the WebGL renderer (DL.GLCanvas, glcanvas.js), on by default on a real GPU (Render.gpu): it
+  // draws the frame on a WebGL canvas behind the 2D one. On phones the 2D canvas is limited by Chrome's raster
+  // thread (draw-call bound); the same drawing code through WebGL costs ~1/3 of the GPU-process time (PERF.md).
+  // Render.glLayers: how many of the render layers (game.js LAYERS: sky, background, ground, ..., hud) it draws,
+  // from the back; the 2D canvas (then with alpha) draws the rest, and is made invisible when it has none.
+  // 99 = all. ?gl=0 turns it off, ?gl=N draws the first N layers with it (forced, also without a GPU: tests).
+  // Changeable at run time (A/B). If WebGL is unavailable or its context is lost, the 2D canvas draws everything.
+  var glq = /[?&]gl=(\d+)/.exec(location.search);
+  Render.glLayers = glq ? +glq[1] : Render.gpu ? 99 : 0;
+  Render.gl = null;
   var AUTO_START_DPR = 2;
   // adaptive state: half-second fps samples below / above the thresholds, blocked (failed) levels
   var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1, c30: 0, from30: -1, capped: false };
@@ -468,7 +480,15 @@
   DL.initCanvas = function (canvas) {
     var S = DL.screen;
     S.canvas = canvas;
-    S.ctx = canvas.getContext('2d', { alpha: false });
+    if (Render.glLayers > 0 && DL.GLCanvas) {
+      var gc = document.createElement('canvas');
+      gc.id = 'gl'; gc.setAttribute('aria-hidden', 'true');
+      gc.style.cssText = 'position:absolute;inset:0;display:block;pointer-events:none';
+      canvas.parentNode.insertBefore(gc, canvas);
+      try { Render.gl = new DL.GLCanvas(gc); Render.gpu = true; }
+      catch (e) { console.warn('[render] WebGL layer unavailable:', e); gc.remove(); Render.gl = null; Render.glLayers = 0; }
+    }
+    S.ctx = canvas.getContext('2d', { alpha: !!Render.gl });
     function resize() {
       if (Render.levels.length && Math.abs(deviceDpr() - Render.base) > 0.01) { Render.rebuild(); return; } // moved to another screen / zoomed
       var lv = Render.levels[Render.level];
@@ -479,6 +499,11 @@
       canvas.height = Math.round(S.h * S.dpr);
       canvas.style.width = S.w + 'px';
       canvas.style.height = S.h + 'px';
+      if (Render.gl) {
+        var gc = Render.gl.canvas;
+        gc.width = canvas.width; gc.height = canvas.height;
+        gc.style.width = S.w + 'px'; gc.style.height = S.h + 'px';
+      }
       DL.events.emit('resize', { w: S.w, h: S.h, dpr: S.dpr });
     }
     window.addEventListener('resize', resize);
