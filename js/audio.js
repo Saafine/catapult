@@ -55,8 +55,21 @@
   A.isMuted = function () { return muted; };
   A.getVolume = function () { return volume; };
   function applyMaster() { if (master) master.gain.setTargetAtTime(muted ? 0 : volume * 0.9, ctx.currentTime, 0.04); }
+  // The context runs only while it can be heard: suspended in a hidden tab and while muted. A running graph costs
+  // a CPU core's worth of real-time audio thread on phones (~35% of a big core on a Pixel in flight) even when
+  // silent, and a forgotten background tab kept a core at 100% (heat -> thermal throttling -> lower frame rate).
+  var syncT = null;
+  function syncRunning() {
+    if (!ctx || !ctx.suspend) return;
+    var want = !muted && !document.hidden;
+    if (want && ctx.state !== 'running') { var pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () {}); }
+    else if (!want && ctx.state === 'running') { var ps = ctx.suspend(); if (ps && ps.catch) ps.catch(function () {}); }
+  }
+  // muting: let the 40 ms master fade finish before the context stops (no click)
+  function syncSoon() { clearTimeout(syncT); syncT = setTimeout(syncRunning, muted ? 250 : 0); }
   A.setMuted = function (m) {
     muted = !!m; applyMaster(); saveS({ muted: muted });
+    if (ctx) { if (muted) syncSoon(); else syncRunning(); } // resume inside the click / key handler (user gesture)
     E.emit('mute', { muted: muted });
   };
   A.toggleMute = function () { A.setMuted(!muted); };
@@ -113,7 +126,7 @@
   }
 
   A.unlock = function () {
-    if (ctx) { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); return; }
+    if (ctx) { syncRunning(); return; }
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
@@ -127,6 +140,7 @@
       music.next = ctx.currentTime + 0.15;
       if (!musicTimer) musicTimer = setInterval(musicPump, 25);
       if (!tickTimer) tickTimer = setInterval(audioTick, 50);
+      syncRunning(); // unlocked while muted: build the graph, but keep it stopped
     } catch (e) { ctx = null; console.warn('[audio] init failed', e); }
     initBgm();
   };
@@ -157,6 +171,7 @@
   }
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && bgm && bgmPlaying) { bgm.pause(); bgmPlaying = false; bgmVol = 0; }
+    syncRunning();
   });
 
   /* ------------------------------------------------------------ primitives */
@@ -678,12 +693,22 @@
   };
 
   /* ------------------------------------------------------------ continuous loops */
+  // Continuous loops are built once and keep running, but a loop's output gain g is only connected (to l.outs)
+  // while it is audible: the audio thread only computes nodes it pulls toward the destination, so a parked loop
+  // (sources, filters, LFOs) costs nothing. Every loop starts parked; audioTick parks one ~0.8 s after its target
+  // drops to 0 (the 0.12 s release has faded it out by then) and unparks it as soon as the target rises.
   function noiseLoop(type, freq, q) {
     var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     var f = biquad(type, freq, q), g = ctx.createGain(); g.gain.value = 0;
-    s.connect(f); f.connect(g); g.connect(sfxBus);
+    s.connect(f); f.connect(g);
     s.start(0, Math.random() * 1.5);
-    return { srcs: [s], f: f, g: g, oscs: [] };
+    return { srcs: [s], f: f, g: g, oscs: [], outs: [sfxBus], live: false, zeroAt: 0 };
+  }
+  function parkLoop(l, live) {
+    if (l.live === live) return;
+    l.live = live;
+    if (live) for (var i = 0; i < l.outs.length; i++) l.g.connect(l.outs[i]);
+    else l.g.disconnect();
   }
   function buildLoops() {
     loops.sled = noiseLoop('bandpass', 900, 0.8);
@@ -696,9 +721,9 @@
     to.connect(tl); tl.connect(tg); tg.connect(loops.thrust.g); to.start();
     loops.thrust.oscs.push({ o: to, base: 55 });
     // UFO beam: warbling theremin pair
-    var bg = ctx.createGain(); bg.gain.value = 0; bg.connect(sfxBus);
-    var bs = ctx.createGain(); bs.gain.value = 0.35; bg.connect(bs); bs.connect(revIn);
-    loops.beam = { srcs: [], g: bg, oscs: [] };
+    var bg = ctx.createGain(); bg.gain.value = 0;
+    var bs = ctx.createGain(); bs.gain.value = 0.35; bs.connect(revIn);
+    loops.beam = { srcs: [], g: bg, oscs: [], outs: [sfxBus, bs], live: false, zeroAt: 0 };
     [[310, 'sine', 45], [465, 'triangle', 30]].forEach(function (d) {
       var o = ctx.createOscillator(); o.type = d[1]; o.frequency.value = d[0];
       var l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = 6.5; lg.gain.value = d[2];
@@ -718,11 +743,11 @@
     var rf = biquad('lowpass', 520, 1.1), rg = ctx.createGain(); rg.gain.value = 0;
     var rp = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     rs.connect(chop); chop.connect(rf); rf.connect(rg);
-    if (rp) { rg.connect(rp); rp.connect(sfxBus); } else rg.connect(sfxBus);
+    if (rp) rp.connect(sfxBus);
     var whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 1180;
     var wg = ctx.createGain(); wg.gain.value = 0.035; whine.connect(wg); wg.connect(rg);
     rs.start(0, Math.random() * 1.5); lfo.start(); whine.start();
-    loops.rotor = { srcs: [rs], f: rf, g: rg, pan: rp, oscs: [{ o: lfo, base: 13 }, { o: whine, base: 1180 }] };
+    loops.rotor = { srcs: [rs], f: rf, g: rg, pan: rp, oscs: [{ o: lfo, base: 13 }, { o: whine, base: 1180 }], outs: [rp || sfxBus], live: false, zeroAt: 0 };
     // space super-rocket engine: deep roar (low noise + detuned saws through a slow-wobbling low-pass)
     loops.srocket = noiseLoop('lowpass', 210, 0.9);
     [[36, 0], [36.6, 7], [72, -5]].forEach(function (d, i) {
@@ -860,6 +885,8 @@
       for (var k in T) {
         var l = loops[k]; if (!l) continue;
         var tv = forced[k] ? Math.max(T[k], 0.25) : T[k];
+        if (tv > 0) { l.zeroAt = 0; parkLoop(l, true); }
+        else if (l.live) { if (!l.zeroAt) l.zeroAt = now; else if (now - l.zeroAt > 0.8) parkLoop(l, false); }
         setG(l.g, tv, tv > 0 ? 0.05 : 0.12);
         for (var s = 0; s < l.srcs.length; s++) l.srcs[s].playbackRate.setTargetAtTime(rate, now, 0.05);
         for (s = 0; s < l.oscs.length; s++) l.oscs[s].o.frequency.setTargetAtTime(l.oscs[s].base * rate, now, 0.05);
@@ -927,7 +954,7 @@
     musicRev = saved.musicRev; revIn = saved.revIn; noiseBuf = saved.noiseBuf; shaper = saved.shaper;
     return Promise.all(jobs);
   };
-  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, bgm: bgm ? { playing: bgmPlaying && !bgm.paused, vol: +bgmVol.toFixed(3), t: +bgm.currentTime.toFixed(2), ready: bgm.readyState } : null, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0 }; };
+  A._state = function () { return { ctx: !!ctx, state: ctx && ctx.state, voices: ctx ? activeVoices() : 0, muted: muted, volume: volume, mode: music.mode, bgm: bgm ? { playing: bgmPlaying && !bgm.paused, vol: +bgmVol.toFixed(3), t: +bgm.currentTime.toFixed(2), ready: bgm.readyState } : null, rotor: loops.rotor ? +loops.rotor.g.gain.value.toFixed(3) : 0, liveLoops: Object.keys(loops).filter(function (k) { return loops[k].live; }) }; };
 
   /* ------------------------------------------------------------ event hooks */
   var on = function (ev, fn) { E.on(ev, fn); };

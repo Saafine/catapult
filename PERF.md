@@ -138,6 +138,28 @@ shake rotation (`unrotated`). Caches that would rebuild every frame (anything ti
 camera zoom, which changes in 20–35% of flight frames) are not worth it. They also cost texture
 uploads on GPU canvases.
 
+## Phones (GPU canvas): measured on a Pixel 11, Chrome 158, Dec 2026
+
+The bench measures a software canvas. On a phone the 2D canvas is rasterized by the GPU process, and the costs
+are different, so check phone work on a phone:
+
+* `adb reverse tcp:8765 tcp:8765` + a local static server, `adb forward tcp:9222 localabstract:chrome_devtools_remote`,
+  then drive the page over the DevTools protocol. `?fps` shows the frame rate and render level.
+* The limit is the GPU process main thread (`CrGpuMain`, `RasterDecoderImpl::DoRasterCHROMIUM` + `DoEndRasterCHROMIUM::Flush`
+  in a trace), not the page's JavaScript (about 3 ms per frame). A browser-level trace (the `/json/version` socket) still
+  works when the page is busy. Divide CrGpuMain raster time by game frames to get a cost per frame that
+  isn't hidden by vsync snapping (60 / 30 / 20 fps) and alternate A / B, because the phone heats up within minutes and
+  gets slower: the same scene went from 59 fps to 45 fps at the same resolution after about 90 s.
+* What was slow: every offscreen canvas redrawn and then drawn in the same frame is a separate raster pass + flush.
+  The 1-px gradient columns (about 10 per frame) were about a third of the GPU work; plain gradients are nearly free there
+  (`DL.Render.gpu`). Then cost scales with the number of draw calls and path points, not with pixels: at 0.6x
+  the cloud-altitude scenes were still under 50 fps while the phone was hot. Per layer (1.0x, after the gradient fix):
+  background about 20% (mountain ranges: 5 path fills per peak), dog about 15% (the contrast rim redraws the dog offscreen
+  every frame), objects about 13%, sky about 25% in the stratosphere (46 twinkling stars, aurora). `shadowBlur` on one stamp is not measurable.
+* Fill (pixel count) matters at 2.5x: 51 fps where 2x held 60. Auto therefore starts at 2x.
+* Audio is real CPU on a phone: the live graph costs about 1/3 of a big core (a third each for the reverb + bus, the
+  Valkyries `<audio>`, the synth music) and runs while muted or hidden unless suspended (now it is).
+
 ## Caveats
 
 * Absolute ms depend on the machine. Compare runs from the same machine, ideally in one

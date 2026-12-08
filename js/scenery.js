@@ -176,6 +176,17 @@
     top = Math.floor(Math.max(top, -2) * dpr) / dpr; bot = Math.min(bot, v.h + 2);
     var n = Math.ceil((bot - top) * dpr);
     if (n < 1) return;
+    x0 = x0 == null ? 0 : x0; x1 = x1 == null ? v.w : x1;
+    // GPU canvas (phones, most desktops): a gradient fill is nearly free there, while every column canvas
+    // rewritten and drawn in the same frame costs its own raster pass + flush in the GPU process (Pixel: ~10
+    // per frame, a third of the frame). The column trick is for software canvases (~20x cheaper there).
+    // (screen shake rotates the view, which loses the stretched-copy path anyway)
+    if (DL.Render.gpu || v.shakeA) {
+      var gg = ctx.createLinearGradient(0, g0, 0, g1);
+      for (var si = 0; si < stops.length; si += 2) gg.addColorStop(stops[si], stops[si + 1]);
+      ctx.fillStyle = gg; ctx.fillRect(x0, top, x1 - x0, bot - top);
+      return;
+    }
     // keyed by the render frame, not the game clock: while paused (or in hit-stop / slow-mo, or on a
     // >120 Hz screen) the clock repeats across frames and the pool would grow by a canvas per call
     var fid = v.frame != null ? v.frame : v.t;
@@ -188,18 +199,16 @@
     var g = COLX.createLinearGradient(0, (g0 - top) * dpr, 0, (g1 - top) * dpr);
     for (var i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
     COLX.fillStyle = g; COLX.fillRect(0, 0, 1, n);
-    x0 = x0 == null ? 0 : x0; x1 = x1 == null ? v.w : x1;
-    if (v.shakeA) {
-      // screen shake rotates the view, which loses the fast stretched-copy path: plain gradient instead
-      var gg = ctx.createLinearGradient(0, g0, 0, g1);
-      for (i = 0; i < stops.length; i += 2) gg.addColorStop(stops[i], stops[i + 1]);
-      ctx.fillStyle = gg; ctx.fillRect(x0, top, x1 - x0, bot - top);
-      return;
-    }
     ctx.drawImage(COL, 0, 0, 1, n, x0, top, x1 - x0, n / dpr);
   }
   // fill a path with a vertical gradient: clip + stretched column (~2x cheaper than a gradient fill)
   function fillPathVGrad(ctx, v, path, top, bot, g0, g1, stops) {
+    if (DL.Render.gpu) { // GPU: fill the path with the gradient directly (no clip, no column canvas)
+      var gg = ctx.createLinearGradient(0, g0, 0, g1);
+      for (var i = 0; i < stops.length; i += 2) gg.addColorStop(stops[i], stops[i + 1]);
+      ctx.fillStyle = gg; ctx.fill(path);
+      return;
+    }
     ctx.save(); ctx.clip(path);
     vgrad(ctx, v, top, bot, g0, g1, stops);
     ctx.restore();

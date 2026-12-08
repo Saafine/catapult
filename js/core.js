@@ -377,7 +377,7 @@
       if (DL.FX && DL.FX.toast) DL.FX.toast('QUALITY: ' + q.toUpperCase() + (q === 'auto' ? ' (adapts to the frame rate)' : q === 'low' ? ' (faster)' : ' (sharpest)'));
       return q;
     },
-    info: function () { return { quality: Render.quality, tier: Render.tier, dpr: DL.screen.dpr, deviceDpr: deviceDpr(), level: Render.level, levels: Render.levels.length, changes: ad.changes || 0 }; },
+    info: function () { return { quality: Render.quality, tier: Render.tier, gpu: Render.gpu, dpr: DL.screen.dpr, deviceDpr: deviceDpr(), level: Render.level, levels: Render.levels.length, changes: ad.changes || 0 }; },
     deviceDpr: function () { return deviceDpr(); },
     /** rebuild the ladder for the current quality / device DPR and jump to its top */
     rebuild: function () {
@@ -389,8 +389,12 @@
         d = Math.min(1, base); L.push({ dpr: d, low: false }); L.push({ dpr: d, low: true });
         [0.85, 0.72, 0.6].forEach(function (x) { if (x < d - 0.01) L.push({ dpr: x, low: true }); });
       }
-      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0;
-      Render.setLevel(0);
+      Render.levels = L; ad.blocked = {}; ad.fails = 0; ad.low = 0; ad.high = 0; ad.c30 = 0; ad.capped = false;
+      // auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
+      // (Pixel, 2.625x screen: 2.5x ran 51 fps where 2x held 60); it steps up after 10 s of a clean 60
+      var start = 0;
+      if (Render.quality === 'auto') while (start < L.length - 1 && L[start].dpr > AUTO_START_DPR + 0.01) start++;
+      Render.setLevel(start);
     },
     setLevel: function (i) {
       var L = Render.levels; i = Math.max(0, Math.min(L.length - 1, i));
@@ -400,8 +404,29 @@
     }
   });
   function deviceDpr() { return Math.min(window.devicePixelRatio || 1, 2.5); }
+  // DL.Render.gpu: is the 2D canvas GPU-rasterized? No API says so; a WebGL renderer that is a real GPU (not
+  // SwiftShader / llvmpipe / a software adapter) means Chrome / Safari / Firefox also accelerate 2D canvas.
+  // What is cheap differs: on a GPU, gradients and blending are nearly free but every offscreen canvas that is
+  // redrawn and then drawn in the same frame costs a raster pass + flush; on software it's the other way round.
+  // ?gpu=0 / ?gpu=1 overrides (tests, bench).
+  function detectGpu() {
+    var q = /[?&]gpu=([01])/.exec(location.search);
+    if (q) return q[1] === '1';
+    try {
+      var c = document.createElement('canvas'), gl = c.getContext('webgl', { failIfMajorPerformanceCaveat: true });
+      if (!gl) return false;
+      var ext = gl.getExtension('WEBGL_debug_renderer_info');
+      var r = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+      var lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+      return !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(r);
+    } catch (e) { return false; }
+  }
+  Render.gpu = detectGpu();
+  var AUTO_START_DPR = 2;
   // adaptive state: half-second fps samples below / above the thresholds, blocked (failed) levels
-  var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1 };
+  var ad = { low: 0, high: 0, blocked: {}, fails: 0, upAt: -1e9, upFrom: -1, c30: 0, from30: -1, capped: false };
+  var FPS_BAD = 55, FPS_GOOD = 58;
+  function near30(fps) { return fps > 28.5 && fps < 31.5; }
   Render._adapt = function (fps, now) {
     var L = Render.levels;
     if (ad.t0 == null) ad.t0 = now;
@@ -409,13 +434,27 @@
     //  the first frames slow on every machine)
     if (L.length < 2 || document.hidden || now - ad.t0 < 3) { ad.low = ad.high = 0; return; }
     ad.changes = ad.changes || 0;
-    var capped30 = fps > 28.5 && fps < 31.5; // a steady 30 is a throttled display, not overload
-    if (fps < 42 && !capped30) { ad.low++; ad.high = 0; } else if (fps >= 55) { ad.high++; ad.low = 0; } else { ad.low = 0; ad.high = 0; }
-    if (ad.low >= 4 && Render.level < L.length - 1) {
+    // A display throttled to 30 Hz (battery saver) reads a steady 30, but so does a GPU-bound frame on a 60 Hz
+    // display (every other vsync): on a phone the frame rate snaps to 60 / 30 / 20. So a steady 30 is treated as
+    // overload first; only when two step-downs taken at ~30 change nothing is it a cap: the level goes back to
+    // where the ~30 began and ~30 samples are ignored until the rate is clearly above it again.
+    if (ad.capped) { if (fps > 45) ad.capped = false; else if (near30(fps)) { ad.low = ad.high = 0; return; } }
+    if (!near30(fps)) ad.c30 = 0;
+    if (fps < FPS_BAD) { ad.low++; ad.high = 0; } else if (fps >= FPS_GOOD) { ad.high++; ad.low = 0; } else { ad.low = 0; ad.high = 0; }
+    // step down after 1.5 s of missed frames (two steps when far off), up after 10 s of a clean 60
+    if (ad.low >= 3 && Render.level < L.length - 1) {
+      if (near30(fps)) {
+        if (ad.c30 === 0) ad.from30 = Render.level;
+        if (++ad.c30 > 2) {
+          ad.capped = true; ad.c30 = 0; ad.low = ad.high = 0; ad.changes++;
+          Render.setLevel(ad.from30);
+          return;
+        }
+      }
       // an up-step that didn't hold: block that level for a while (30 s, 60 s, ... max 8 min)
       if (Render.level === ad.upTo && now - ad.upAt < 20) { ad.fails++; ad.blocked[Render.level] = now + Math.min(480, 30 * Math.pow(2, ad.fails - 1)); }
       ad.low = 0; ad.high = 0; ad.changes++;
-      Render.setLevel(Render.level + 1);
+      Render.setLevel(Render.level + (fps < 40 && !near30(fps) ? 2 : 1));
     } else if (ad.high >= 20 && Render.level > 0) {
       ad.high = 0;
       if ((ad.blocked[Render.level - 1] || 0) > now) return;

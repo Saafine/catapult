@@ -1895,22 +1895,28 @@ const SCENARIOS = {
   },
 
   async quality(page) {
-    // render quality (DL.Render): Auto / High / Low, persisted; the Auto ladder steps down after 2 s under
-    // 42 fps, up after 10 s at >= 55, and a failed up-step blocks that level for 30 s (no oscillation)
+    // render quality (DL.Render): Auto / High / Low, persisted; the Auto ladder starts at <= 2x, steps down after
+    // 1.5 s under 55 fps (two steps under 40), up after 10 s at >= 58, and a failed up-step blocks that level for
+    // 30 s (no oscillation); a steady 30 that two step-downs don't change is a throttled display: back up, ignored
     const r = await page.evaluate(() => {
       const R = DL.Render, out = { def: R.getQuality(), levels: R.levels.length };
       R.setQuality('low'); out.low = { low: R.low, dpr: DL.screen.dpr, saved: DL.Storage.getSettings().quality };
       R.setQuality('high'); out.high = { low: R.low, dpr: DL.screen.dpr, dev: R.deviceDpr(), levels: R.levels.length };
       R.setQuality('auto');
+      const s0 = out.s0 = R.level; out.startDpr = DL.screen.dpr;
       let t = 100; const tick = (f, n) => { for (let i = 0; i < n; i++) { t += 0.5; R._adapt(f, t); } };
+      const rel = () => R.level - s0;
       tick(60, 8); // (past the 3 s start-up grace)
-      tick(20, 4); out.down1 = R.level;
-      tick(20, 4); out.down2 = R.level;
-      tick(60, 20); out.up = R.level;
-      tick(20, 4); out.fail = R.level;
-      tick(60, 20); out.blocked = R.level;
-      tick(60, 60); out.later = R.level;
-      tick(30, 20); out.capped30 = R.level;
+      tick(50, 3); out.down1 = rel();
+      tick(50, 3); out.down2 = rel();
+      tick(60, 20); out.up = rel();
+      tick(50, 3); out.fail = rel();
+      tick(60, 20); out.blocked = rel();
+      tick(60, 60); out.later = rel();
+      tick(57, 30); out.dead = rel();          // 55..58: hold
+      tick(30, 3); out.c1 = rel(); tick(30, 3); out.c2 = rel(); tick(30, 3); out.capped30 = rel();
+      tick(30, 20); out.capped30b = rel();
+      tick(60, 4); tick(20, 3); out.far = rel() - out.capped30b;
       tick(20, 40); out.bottom = { level: R.level, dpr: DL.screen.dpr, low: R.low };
       R.setQuality('auto');
       return out;
@@ -1918,9 +1924,12 @@ const SCENARIOS = {
     check(r.def === 'auto', 'default quality is auto (' + r.def + ')');
     check(r.low.low && r.low.dpr <= 1 && r.low.saved === 'low', 'Low: low tier at <= 1x, saved (' + JSON.stringify(r.low) + ')');
     check(!r.high.low && Math.abs(r.high.dpr - r.high.dev) < 0.01 && r.high.levels === 1, 'High: full device DPR, no adaptation (' + JSON.stringify(r.high) + ')');
-    check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 2 s of low fps and back up after 10 s of headroom (' + [r.down1, r.down2, r.up] + ')');
+    check(r.startDpr <= 2.01 && (r.s0 === 0 || r.startDpr < r.high.dev), 'auto starts at <= 2x (' + r.startDpr + ', level ' + r.s0 + ')');
+    check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 1.5 s under 55 fps and back up after 10 s at 60 (' + [r.down1, r.down2, r.up] + ')');
     check(r.fail === 2 && r.blocked === 2 && r.later < 2, 'a failed up-step blocks that level for a while, then it may retry (' + [r.fail, r.blocked, r.later] + ')');
-    check(r.capped30 === r.later, 'a steady 30 fps (throttled display) does not step down');
+    check(r.dead === r.later, '55-58 fps holds the level (' + r.dead + ' vs ' + r.later + ')');
+    check(r.c1 === r.later + 1 && r.c2 === r.later + 2 && r.capped30 === r.later && r.capped30b === r.later, 'a steady 30 is overload first; two step-downs that change nothing mean a throttled display: back to the start level, then ignored (' + [r.later, r.c1, r.c2, r.capped30, r.capped30b] + ')');
+    check(r.far === 2, 'far under (< 40 fps) steps down two levels at once (' + r.far + ')');
     check(r.bottom.low && r.bottom.dpr < 0.65 && r.bottom.dpr >= 0.59, 'auto bottoms out at 0.6x, low tier (' + JSON.stringify(r.bottom) + ')');
     // low tier draws a flight without errors; Q cycles the quality and is not a flap key
     await page.evaluate(() => { DL.Render.setQuality('low'); DL.debug.skipTo('flight', { dog: 'maple', jumpQuality: 'good' }); DL.debug.teleport({ x: 30000, y: 1400, vx: 1500, vy: 150 }); });
