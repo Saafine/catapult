@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Upload the current game and santa dog to an S3 bucket as pinned releases, served publicly at assetsUrl:
-//   santa/catapult/<build>/index.html     the single-file game build (tools/build.mjs)
-//   santa/catapult/<build>/assets/...     its music, next to it, so the release is self-contained
+//   santa/<build>.html                    the single-file game build (tools/build.mjs)
+//   santa/assets/...                      its music, named by content hash (tools/build.mjs), shared by every build
 //   santa/santa-dog/<hash>.html           santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
-// A release is never changed: an existing key must hold the same bytes, or the script stops.
-// --promote=<build> makes an uploaded build the live game: copies it to santa/index.html (+ its assets)
-// with no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches
-// the page's own URL. Promoting an older build rolls back.
+// All of these are immutable (cached forever) and never changed: an existing key must hold the same bytes, or the
+// script stops. The pages sit next to assets/, so their relative asset URLs work for every build.
+// --promote=<build> makes an uploaded build the live game: copies santa/<build>.html to santa/index.html with
+// no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches the
+// page's own URL. Promoting an older build rolls back.
 // Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
 // in a sandboxed iframe, see the frame notes in santa-dog.js).
 // Where to upload is local, not in the repo: copy release.local.example.json to release.local.json (gitignored).
@@ -29,8 +30,8 @@ const promoteAt = process.argv.findIndex((a) => a === '--promote' || a.startsWit
 const PROMOTE = promoteAt < 0 ? '' : process.argv[promoteAt].slice('--promote='.length) || process.argv[promoteAt + 1] || '-';
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const LIVE_CACHE_CONTROL = 'no-cache';
-const GAME_PREFIX = 'santa/catapult/';
-const LIVE_PREFIX = 'santa/';
+const GAME_PREFIX = 'santa/';
+const LIVE_KEY = GAME_PREFIX + 'index.html';
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -74,23 +75,16 @@ const pageLast = (a, b) => isPage(a) - isPage(b);
 
 function promote(build) {
   if (!/^[0-9a-f]{8}$/.test(build)) throw new Error('--promote needs an 8-character build id');
-  const from = GAME_PREFIX + build + '/';
-  const listed = aws(['s3api', 'list-objects-v2', '--bucket', BUCKET, '--prefix', from, '--query', 'Contents[].Key', '--output', 'json']);
-  const keys = JSON.parse(listed.toString()) || [];
-  if (!keys.includes(from + 'index.html')) throw new Error('no release ' + build + ': upload it first');
-  for (const key of keys.sort(pageLast)) {
-    const to = LIVE_PREFIX + key.slice(from.length);
-    const type = CONTENT_TYPES[path.extname(key)];
-    if (!type) throw new Error('no content type for ' + key);
-    if (DRY_RUN) {
-      console.log('would copy ' + key + ' -> ' + to);
-      continue;
-    }
-    aws(['s3api', 'copy-object', '--bucket', BUCKET, '--copy-source', BUCKET + '/' + key, '--key', to,
-      '--metadata-directive', 'REPLACE', '--content-type', type, '--cache-control', LIVE_CACHE_CONTROL]);
-    console.log('copied ' + key + ' -> ' + to);
+  const from = GAME_PREFIX + build + '.html';
+  if (!exists(from)) throw new Error('no release ' + build + ': upload it first');
+  if (DRY_RUN) {
+    console.log('would copy ' + from + ' -> ' + LIVE_KEY);
+    return;
   }
-  console.log('live: ' + ASSETS_URL + LIVE_PREFIX + 'index.html (build ' + build + ')');
+  aws(['s3api', 'copy-object', '--bucket', BUCKET, '--copy-source', BUCKET + '/' + from, '--key', LIVE_KEY,
+    '--metadata-directive', 'REPLACE', '--content-type', CONTENT_TYPES['.html'], '--cache-control', LIVE_CACHE_CONTROL]);
+  console.log('copied ' + from + ' -> ' + LIVE_KEY);
+  console.log('live: ' + ASSETS_URL + LIVE_KEY + ' (build ' + build + ')');
 }
 
 if (PROMOTE) {
@@ -110,10 +104,9 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'tools/build.mjs'), '--out=' + tmp], { stdio: 'inherit' });
   const html = fs.readFileSync(path.join(tmp, 'index.html'), 'utf8');
   const build = /<meta name="build" content="([0-9a-f]+)">/.exec(html)[1];
-  const prefix = GAME_PREFIX + build + '/';
-  const files = filesUnder(tmp).sort(pageLast);
-  for (const file of files) upload(prefix + path.relative(tmp, file).split(path.sep).join('/'), file);
-  console.log('game: ' + ASSETS_URL + prefix + 'index.html   (make it live: npm run promote ' + build + ')');
+  const keyOf = (file) => (isPage(file) ? GAME_PREFIX + build + '.html' : GAME_PREFIX + path.relative(tmp, file).split(path.sep).join('/'));
+  for (const file of filesUnder(tmp).sort(pageLast)) upload(keyOf(file), file);
+  console.log('game: ' + ASSETS_URL + GAME_PREFIX + build + '.html   (make it live: npm run promote ' + build + ')');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
