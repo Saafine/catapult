@@ -4,3 +4,4 @@ tools/shots/
 bench-results/
 dist/
 release.local.json
+soak-results/
