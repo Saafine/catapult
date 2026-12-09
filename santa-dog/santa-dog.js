@@ -15,6 +15,12 @@
  *           data-delay="2500"                 ms before it flies in (default 2500)
  *           data-sound="on"></script>         on | off  (tiny synthesized jingle on click)
  *
+ * In a host page's iframe (data-frame="on", see frame.html): the host makes the iframe full-screen and click-through,
+ * puts its own button over the dog and talks to it with postMessage, so the dog never runs in the host page:
+ *   host -> dog: {santaDog:'click'}  a click on the host's button     {santaDog:'leave'}  fly away
+ *   dog -> host: {santaDog:'shown', hit:{right,bottom,width,height}}  where to put the button (px from the bottom-right)
+ *                {santaDog:'go'}     the 3rd click: the host opens the game itself   {santaDog:'gone'}  flown away
+ *
  * Testing: add ?santadog to the page URL to always show it.
  * JS API:   SantaDog.show()   — show it now (ignores the chance roll)
  *           SantaDog.hide()   — remove it (e.g. when a single-page app leaves the page it was on)
@@ -29,7 +35,8 @@
     chance: ds.chance != null ? +ds.chance : 0.1,
     side: ds.side === 'left' ? 'left' : 'right',
     delay: ds.delay != null ? +ds.delay : 2500,
-    sound: ds.sound !== 'off'
+    sound: ds.sound !== 'off',
+    frame: ds.frame === 'on'
   };
   var RM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   var TAU = Math.PI * 2;
@@ -568,6 +575,7 @@
   function set(act) { st = { act: act, at: now }; }
 
   function onClick() {
+    if (!wrap) return;
     if (RM) return rmClick();
     if (st.act !== 'idle') return;
     clicks++;
@@ -687,11 +695,20 @@
     stepFx(dt);
     if (!RM) raf(frame);   // reduced motion: one still frame, no loop
   }
-  function go() { location.href = CFG.href; }
+  function tellHost(msg) { if (CFG.frame && window.parent !== window) window.parent.postMessage(msg, '*'); }
+  function go() {
+    if (CFG.frame) tellHost({ santaDog: 'go' });
+    else location.href = CFG.href;
+  }
+  function reportHit() {
+    var r = hit.getBoundingClientRect();
+    tellHost({ santaDog: 'shown', hit: { right: innerWidth - r.right, bottom: innerHeight - r.bottom, width: r.width, height: r.height } });
+  }
 
   function show() {
     if (wrap) return;
     build();
+    reportHit();
     if (RM) st = { act: 'idle', at: 0 };
     raf(function (ts) { T0 = ts / 1000; st.at = T0; frame(ts); });
   }
@@ -705,6 +722,7 @@
     if (fx) { fx.c.parentNode.removeChild(fx.c); fx = null; }
     parts = []; keepFx = false; clicks = 0; hatOn = true; last = 0; leaving = false;
     st = { act: 'enter', at: 0 };
+    tellHost({ santaDog: 'gone' });
   }
 
   // reduced motion: no flight, it just goes
@@ -715,6 +733,13 @@
   }
 
   window.SantaDog = { show: show, hide: hide, leave: leave, config: CFG };
+  if (CFG.frame) {
+    addEventListener('message', function (e) {
+      if (e.source !== window.parent || !e.data) return;
+      if (e.data.santaDog === 'click') onClick();
+      else if (e.data.santaDog === 'leave') leave();
+    });
+  }
   var forced = /[?&#]santadog\b/.test(location.search + location.hash);
   if (forced || Math.random() < CFG.chance) {
     var start = function () { setTimeout(show, forced ? 300 : CFG.delay); };

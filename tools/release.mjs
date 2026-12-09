@@ -2,10 +2,10 @@
 // Upload the current game and santa dog to an S3 bucket as pinned releases, served publicly at assetsUrl:
 //   festive/catapult/<build>/index.html   the single-file game build (tools/build.mjs)
 //   festive/catapult/<build>/assets/...   its music, next to it, so the release is self-contained
-//   festive/santa-dog/<hash>.js           santa-dog/santa-dog.js, named by its own content hash
+//   festive/santa-dog/<hash>.html         santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
 // A release is never changed: an existing key must hold the same bytes, or the script stops.
-// Prints the game URL (a host page sends the whole tab there) and the dog URL with its
-// Subresource Integrity hash (sha384-<base64>) for <script integrity="..." crossorigin="anonymous">.
+// Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
+// in a sandboxed iframe, see the frame notes in santa-dog.js).
 // Where to upload is local, not in the repo: copy release.local.example.json to release.local.json (gitignored).
 //   node tools/release.mjs [--dry-run]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
 import fs from 'node:fs';
@@ -81,9 +81,19 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-const dogFile = path.join(ROOT, 'santa-dog/santa-dog.js');
-const dog = fs.readFileSync(dogFile);
-const dogKey = 'festive/santa-dog/' + digest('sha256', dog, 'hex').slice(0, 8) + '.js';
-upload(dogKey, dogFile);
-console.log('dog:  ' + ASSETS_URL + dogKey);
-console.log('      integrity: sha384-' + digest('sha384', dog, 'base64'));
+const dogTag = '<script src="santa-dog.js"';
+const frameTemplate = fs.readFileSync(path.join(ROOT, 'santa-dog/frame.html'), 'utf8');
+if (frameTemplate.split(dogTag).length !== 2) throw new Error('santa-dog/frame.html: expected one ' + dogTag + ' tag');
+// inline code must not close its own tag early
+const dogCode = fs.readFileSync(path.join(ROOT, 'santa-dog/santa-dog.js'), 'utf8').replace(/<\/(script)/gi, '<\\/$1');
+const frame = frameTemplate.replace(/<script src="santa-dog\.js"([^>]*)><\/script>/, (m, attrs) => '<script' + attrs + '>\n' + dogCode + '\n</script>');
+const frameTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santa-dog-release-'));
+try {
+  const frameFile = path.join(frameTmp, 'frame.html');
+  fs.writeFileSync(frameFile, frame);
+  const frameKey = 'festive/santa-dog/' + digest('sha256', frame, 'hex').slice(0, 8) + '.html';
+  upload(frameKey, frameFile);
+  console.log('dog:  ' + ASSETS_URL + frameKey);
+} finally {
+  fs.rmSync(frameTmp, { recursive: true, force: true });
+}
