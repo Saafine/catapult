@@ -1074,6 +1074,10 @@
   G._bindTarget = function (t) {
     var gl = this.gl, W = t ? t.width : this.canvas.width, H = t ? t.height : this.canvas.height;
     this._fbo = t || null;
+    // a texture left bound on a unit by an earlier batch (or by target() creating it) may be this target's own:
+    // the shader's samplers then read the texture being drawn into, a feedback loop that WebKit / Safari reject
+    // (INVALID_OPERATION: the draw is dropped). flush() rebinds the units each batch uses, so clear them all here
+    if (t) for (var k = 1; k <= this.slots; k++) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.msFb || t.fb : null);
     gl.viewport(0, 0, W, H);
     gl.uniform2f(this.uRes, W, H);
@@ -1115,33 +1119,61 @@
   G.measureText = function (t) { this._mctx.font = this.font; return this._mctx.measureText(t); };
   G.fillText = function (t, x, y, maxW) { this._text(t, x, y, maxW, false); };
   G.strokeText = function (t, x, y, maxW) { this._text(t, x, y, maxW, true); };
+  // The atlas has two pages (the second is only created when the first fills up). When the current page is full,
+  // drawing moves on to the other page, which is cleared first (its glyphs are forgotten). Glyphs still in use that
+  // live on the previous page are copied to the current one as they are drawn, at most GLYPH_MOVES per frame, and
+  // are drawn from the previous page until then. It used to be one page that was wiped when full: every glyph on
+  // screen was then re-rasterized in the same frame (at iPhone resolution that happened every ~2 runs, mid-flight:
+  // 130-160 glyphs, a 150-470 ms freeze in the soak test, tools/soak.mjs).
+  var GLYPH_MOVES = 12;
   G._atlas = function () {
     var A = this._atl;
     if (A && A.gen === this.gen) return A;
+    A = this._atl = { gen: this.gen, pages: [this._atlasPage(0)], cur: 0, map: new Map(), swaps: 0, moveFrame: -1, moves: 0 };
+    return A;
+  };
+  G._atlasPage = function (id) {
     var gl = this.gl, tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); texParams(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS, ATLAS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    A = this._atl = { __glTex: true, width: ATLAS, height: ATLAS, gen: this.gen, e: { tex: tex, gen: this.gen, batch: -1, slot: 0, used: 0 }, map: new Map(), x: 0, y: 0, rowH: 0 };
-    return A;
+    return { __glTex: true, id: id, width: ATLAS, height: ATLAS, e: { tex: tex, gen: this.gen, batch: -1, slot: 0, used: 0 }, keys: [], x: 0, y: 0, rowH: 0 };
+  };
+  // room for a pw x ph glyph on the current page (switching pages when it is full); null if it can never fit
+  G._atlasRoom = function (A, pw, ph) {
+    if (pw > ATLAS || ph > ATLAS) return null;
+    var P = A.pages[A.cur];
+    if (P.x + pw > ATLAS) { P.y += P.rowH + 1; P.x = 0; P.rowH = 0; }
+    if (P.y + ph <= ATLAS) return P;
+    // full: move to the other page and clear it (flush draws that still use its glyphs first)
+    var next = 1 - A.cur, Q = A.pages[next];
+    if (!Q) Q = A.pages[next] = this._atlasPage(next);
+    else {
+      if (Q.e.batch === this.batch) this.flush();
+      for (var i = 0; i < Q.keys.length; i++) { var k = Q.keys[i], g = A.map.get(k); if (g && g.page === Q) A.map.delete(k); }
+      Q.keys = []; Q.x = 0; Q.y = 0; Q.rowH = 0;
+    }
+    A.cur = next; A.swaps++;
+    return Q;
   };
   G._glyph = function (ch, font, sc, base, lw, join) {
     var A = this._atlas(), key = font + '\u0001' + sc + '\u0001' + base + '\u0001' + lw + join + '\u0001' + ch;
-    var g = A.map.get(key);
-    if (g) return g;
+    var g = A.map.get(key), P = A.pages[A.cur];
+    if (g && (g.page === P || !g.w)) return g;
+    if (g) {   // on the previous page: copy it to the current one, a few per frame
+      if (A.moveFrame !== this.frame) { A.moveFrame = this.frame; A.moves = 0; }
+      if (A.moves >= GLYPH_MOVES) return g;
+      A.moves++;
+    }
     var mc = this._mctx;
     mc.font = font; mc.textAlign = 'left'; mc.textBaseline = base;
     var mt = mc.measureText(ch), pad = Math.ceil(2 + lw);
     var bl = Math.ceil(mt.actualBoundingBoxLeft || 0), br = Math.ceil(mt.actualBoundingBoxRight || 0);
     var ba = Math.ceil(mt.actualBoundingBoxAscent || 0), bd = Math.ceil(mt.actualBoundingBoxDescent || 0);
-    g = { adv: mt.width, w: 0, h: 0, x0: 0, y0: 0, u0: 0, v0: 0, u1: 0, v1: 0 };
+    var ng = { adv: mt.width, w: 0, h: 0, x0: 0, y0: 0, u0: 0, v0: 0, u1: 0, v1: 0, page: null };
     if (bl + br > 0 && ba + bd > 0) {
       var w = bl + br + pad * 2, h = ba + bd + pad * 2, pw = Math.ceil(w * sc), ph = Math.ceil(h * sc);
-      if (pw > ATLAS || ph > ATLAS) return g;
-      if (A.x + pw > ATLAS) { A.y += A.rowH + 1; A.x = 0; A.rowH = 0; }
-      if (A.y + ph > ATLAS) {   // full: start over (flush draws that still use the old glyphs first)
-        if (A.e.batch === this.batch) this.flush();
-        A.map.clear(); A.x = 0; A.y = 0; A.rowH = 0;
-      }
+      P = this._atlasRoom(A, pw, ph);
+      if (!P) return ng;
       // (one CPU staging canvas, only ever grown; just the glyph's pixels are uploaded)
       var c = this._gcv || (this._gcv = document.createElement('canvas'));
       if (c.width < pw || c.height < ph) { c.width = Math.max(c.width, pw, 256); c.height = Math.max(c.height, ph, 128); }
@@ -1151,15 +1183,16 @@
       if (lw) { x.strokeStyle = '#fff'; x.lineWidth = lw; x.lineJoin = join; x.strokeText(ch, pad + bl, pad + ba); }
       else { x.fillStyle = '#fff'; x.fillText(ch, pad + bl, pad + ba); }
       var gl = this.gl;
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.e.tex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, A.x, A.y, gl.RGBA, gl.UNSIGNED_BYTE, x.getImageData(0, 0, pw, ph));
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, P.e.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, P.x, P.y, gl.RGBA, gl.UNSIGNED_BYTE, x.getImageData(0, 0, pw, ph));
       this._sUploads++;
-      g.w = w; g.h = h; g.x0 = -(bl + pad); g.y0 = -(ba + pad);
-      g.u0 = A.x / ATLAS; g.v0 = A.y / ATLAS; g.u1 = (A.x + pw) / ATLAS; g.v1 = (A.y + ph) / ATLAS;
-      A.x += pw + 1; if (ph > A.rowH) A.rowH = ph;
+      ng.w = w; ng.h = h; ng.x0 = -(bl + pad); ng.y0 = -(ba + pad); ng.page = P;
+      ng.u0 = P.x / ATLAS; ng.v0 = P.y / ATLAS; ng.u1 = (P.x + pw) / ATLAS; ng.v1 = (P.y + ph) / ATLAS;
+      P.x += pw + 1; if (ph > P.rowH) P.rowH = ph;
+      P.keys.push(key);
     }
-    A.map.set(key, g);
-    return g;
+    A.map.set(key, ng);
+    return ng;
   };
   G._text = function (t, x, y, maxW, stroke) {
     t = String(t);
@@ -1180,18 +1213,32 @@
       gfont = fp[0] + (Math.round(Db * 100) / 100) + 'px' + fp[2];
       var lq = Math.max(0.25, Db / 48); glw = lw ? Math.round(lw / f / lq) * lq : 0;   // (outline width in ~2% steps)
     } else sc = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, ms)) * 3 - 1e-6) / 3);   // (no px size in the font)
-    var chars = Array.from(t), gs = [], total = 0, i;
-    for (i = 0; i < chars.length; i++) { var g = this._glyph(chars[i], gfont, sc, base, glw, join); gs.push(g); total += g.adv * f; }
+    var chars = Array.from(t), gs, total, i, A = this._atlas(), tries = 0, sw;
+    // (a page switch while collecting may clear the page of glyphs collected before it: collect again)
+    do {
+      sw = A.swaps; gs = []; total = 0;
+      for (i = 0; i < chars.length; i++) { var g = this._glyph(chars[i], gfont, sc, base, glw, join); gs.push(g); total += g.adv * f; }
+    } while (A.swaps !== sw && ++tries < 3);
     var k = maxW != null && total > maxW && total > 0 ? maxW / total : 1, al = this.textAlign;
     var pen = x - (al === 'center' ? total * k / 2 : al === 'right' || al === 'end' ? total * k : 0);
     var n = 0;
     for (i = 0; i < gs.length; i++) if (gs[i].w) n++;
     if (!n || !this._room(n * 4, n * 6)) return;
-    var A = this._atlas(), te = this._tex(A), mode = te.slot, col = pack(c[0] * a, c[1] * a, c[2] * a, a);
+    // the glyphs may come from both pages: each one's slot in this batch (binding the second may flush the
+    // batch, which drops the first's slot: bind again)
+    var P0 = A.pages[0], P1 = A.pages[1], use0 = false, use1 = false;
+    for (i = 0; i < gs.length; i++) if (gs[i].w) { if (gs[i].page === P0) use0 = true; else use1 = true; }
+    for (tries = 0; tries < 3; tries++) {
+      if (use0) this._tex(P0);
+      if (use1) this._tex(P1);
+      if ((!use0 || P0.e.batch === this.batch) && (!use1 || P1.e.batch === this.batch)) break;
+    }
+    var col = pack(c[0] * a, c[1] * a, c[2] * a, a), mode;
     var m = this.m, F = this.F, U = this.U, I = this.I;
     for (i = 0; i < gs.length; i++) {
       var q = gs[i];
       if (q.w) {
+        mode = q.page.e.slot;
         var x0 = pen + q.x0 * f * k, y0 = y + q.y0 * f, x1 = x0 + q.w * f * k, y1 = y0 + q.h * f, base0 = this.nv, o = base0 * FL;
         var X = [x0, x1, x1, x0], Y = [y0, y0, y1, y1], UU = [q.u0, q.u1, q.u1, q.u0], VV = [q.v0, q.v0, q.v1, q.v1];
         for (var j = 0; j < 4; j++) {

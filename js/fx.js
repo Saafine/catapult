@@ -930,6 +930,9 @@
     sc = clamp(sc, 0.6, 1.6);
     if (s < 0.0005 && Math.abs(kick.x) + Math.abs(kick.y) < 0.05) return { x: 0, y: 0, a: 0 };
     var f = shakeT * 22;
+    // (backstop: the view offset feeds every parallax layer's visible range, and loops walk that range: a
+    //  runaway kick must never reach them. A kick is a few tens of px)
+    if (!(Math.abs(kick.x) < 400 && Math.abs(kick.y) < 400)) kick.x = kick.y = kick.vx = kick.vy = 0;
     return { x: 30 * sc * s * noise(f, 1) + kick.x, y: 26 * sc * s * noise(f * 1.07, 2) + kick.y, a: 0.035 * s * noise(f * 0.8, 3) };
   };
   // debug: last drawn screen rects of visible banners/popups (QA: overlap + safe-margin checks)
@@ -957,10 +960,15 @@
     frameDt = dt; frameDtB = dt; realT += dt;
     shakeT += dt;
     trauma = Math.max(0, trauma - dt * 1.5);
-    // kick spring (underdamped)
-    var k = 300, c = 17;
-    kick.vx += (-k * kick.x - c * kick.vx) * dt; kick.vy += (-k * kick.y - c * kick.vy) * dt;
-    kick.x += kick.vx * dt; kick.y += kick.vy * dt;
+    // kick spring (underdamped), integrated in steps of at most 1/120 s. One step per frame is unstable for this
+    // stiffness above ~72 ms (at the 0.1 s the loop passes after a hitch, each frame multiplied the kick by ~-2.9):
+    // at a steady 10-15 fps (2D canvas without a GPU, an overloaded phone) the shake grew to ~1e18 px within
+    // seconds and froze the tab (scenery.js drawRiver looped over the parallax layer's astronomically wide range)
+    var k = 300, c = 17, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+    for (var si = 0; si < n; si++) {
+      kick.vx += (-k * kick.x - c * kick.vx) * h; kick.vy += (-k * kick.y - c * kick.vy) * h;
+      kick.x += kick.vx * h; kick.y += kick.vy * h;
+    }
     flashA = Math.max(0, flashA - dt * flashDecay);
     if (hit > 0) hit -= dt;
     if (slow.dur > 0) { slow.t += dt; if (slow.t >= slow.dur) slow.dur = 0; }

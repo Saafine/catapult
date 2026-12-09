@@ -1457,7 +1457,7 @@
       var k = (0.18 + r * r * 0.22) * Math.sqrt(v.z * v.h / 1000) * 1.4, ry = top + (r * r * 18 + r * 10) * (v.h / 720) - T.h * k * 0.5;
       var tw = T.w * k, ox = -(((v.x * (0.01 + r * 0.03)) * k) % tw + tw) % tw;
       ctx.globalAlpha = a * (0.65 + r * 0.1);
-      for (var x = ox - tw; x < v.w; x += tw - 1) ctx.drawImage(T.canvas, x, ry, tw, T.h * k);
+      if (tw > 2) for (var x = ox - tw; x < v.w; x += tw - 1) ctx.drawImage(T.canvas, x, ry, tw, T.h * k);   // (tiles overlap by 1 px; a tile under 1 px would step backwards forever)
     }
     ctx.restore();
   }

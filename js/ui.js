@@ -1498,6 +1498,48 @@
     drawPrompts(ctx, v, w, L, t);
   }
 
+  // Warm-up (DL.Warm, menus only): with the WebGL renderer every glyph is rasterized into the glyph atlas the first
+  // time it is drawn at a size. The run HUD's text (gauge, ramp, flight: ~150 glyphs) first appeared all at once at
+  // the first takeoff of a session, a 60-125 ms frame (tools/soak.mjs, every browser). Here the HUDs are drawn once
+  // into a tiny offscreen target: everything is clipped away, but the glyphs land in the atlas. Besides the real
+  // start-of-run values, a few made-up distances / altitudes / speeds / gift counts put every digit in each number
+  // style. The HUD's own state is put back afterwards (runStart resets most of it anyway).
+  function warmHud(v, st, fake) {
+    var gl = DL.Render && DL.Render.gl, w = G.world;
+    if (!gl || gl.lost || !w || !w.player || !v || !v.w || !v.player) return;
+    var keep = {}, k;
+    for (k in hud) keep[k] = Array.isArray(hud[k]) ? hud[k].slice() : hud[k] && typeof hud[k] === 'object' ? Object.assign({}, hud[k]) : hud[k];
+    var keepZones = zones.slice(), keepOn = zoneOn, keepTag = zoneTag, keepBest = hudBest;
+    var fw = w, fv = v;
+    if (fake) {
+      fw = Object.create(w);
+      fw.player = Object.assign(Object.create(w.player), { x: U.fromKm(fake.km), y: fake.y, vx: fake.vx, vy: 0, onGround: false });
+      fw.stats = Object.assign({}, w.stats, { presents: fake.gifts });
+      fv = Object.create(v);
+      fv.player = { x: fw.player.x, y: fw.player.y };
+    }
+    hudBest = DL.Storage.getBest(); hud.scores = DL.Storage.getScores();   // (what runStart will set)
+    if (st === 'flight') hud.tutFlapUntil = (fw.runTime || 0) + 1;           // the FLAP! hint after takeoff
+    var L = layout(fv), S = DL.screen;
+    gl.pushTarget(gl.target('warm-hud', 64, 64));
+    gl.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    zoneOn = false;
+    try {
+      if (st === 'gauge') drawGauge(gl, fv, fw, L);
+      else if (st === 'ramp') drawRampHud(gl, fv, fw, L);
+      else drawFlightHud(gl, fv, fw, L, 'flight');
+    } catch (e) { /* a made-up state the HUD doesn't expect: skip, it is only a warm-up */ }
+    gl.popTarget();
+    for (k in hud) if (!(k in keep)) delete hud[k];
+    Object.assign(hud, keep);
+    zones.length = 0; Array.prototype.push.apply(zones, keepZones); zoneOn = keepOn; zoneTag = keepTag; hudBest = keepBest;
+  }
+  if (DL.Warm) DL.Warm.add(function (v) {
+    var fakes = [{ km: 12.34, y: 5678, vx: 1530, gifts: 90 }, { km: 56.78, y: 1290, vx: 2470, gifts: 34 }, { km: 90.15, y: 340, vx: 3680, gifts: 127 }];
+    return [function () { warmHud(v, 'gauge'); }, function () { warmHud(v, 'ramp'); }, function () { warmHud(v, 'flight'); }]
+      .concat(fakes.map(function (f) { return function () { warmHud(v, 'flight', f); }; }));
+  });
+
   // WARP n callout (speed easter egg, FX decides the level): a glowing pill next to the speed readout
   function drawWarpCallout(ctx, v, L, x, y, align, t) {
     var wp = DL.FX && DL.FX.warp ? DL.FX.warp() : null, lvl = wp ? wp.level : 0, S = L.S;
