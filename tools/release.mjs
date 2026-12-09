@@ -4,10 +4,13 @@
 //   festive/catapult/<build>/assets/...   its music, next to it, so the release is self-contained
 //   festive/santa-dog/<hash>.html         santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
 // A release is never changed: an existing key must hold the same bytes, or the script stops.
+// --promote=<build> makes an uploaded build the live game: copies it to festive/catapult/index.html (+ its assets)
+// with no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches
+// the page's own URL. Promoting an older build rolls back.
 // Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
 // in a sandboxed iframe, see the frame notes in santa-dog.js).
 // Where to upload is local, not in the repo: copy release.local.example.json to release.local.json (gitignored).
-//   node tools/release.mjs [--dry-run]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
+//   node tools/release.mjs [--dry-run] [--promote=<build>]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +24,10 @@ if (!fs.existsSync(CONFIG_FILE)) throw new Error('missing release.local.json: co
 const { bucket: BUCKET, assetsUrl: ASSETS_URL } = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 if (!BUCKET || !/^https:\/\/.+\/$/.test(ASSETS_URL || '')) throw new Error('release.local.json needs "bucket" and "assetsUrl" (https, ending in /)');
 const DRY_RUN = process.argv.includes('--dry-run');
+const PROMOTE = (process.argv.find((a) => a.startsWith('--promote=')) || '').slice('--promote='.length);
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const LIVE_CACHE_CONTROL = 'no-cache';
+const GAME_PREFIX = 'festive/catapult/';
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -59,6 +65,36 @@ function upload(key, file) {
   console.log('uploaded ' + key);
 }
 
+// the page goes last, so it never points at assets that are not there yet
+const isPage = (file) => (path.basename(file) === 'index.html' ? 1 : 0);
+const pageLast = (a, b) => isPage(a) - isPage(b);
+
+function promote(build) {
+  if (!/^[0-9a-f]{8}$/.test(build)) throw new Error('--promote needs an 8-character build id');
+  const from = GAME_PREFIX + build + '/';
+  const listed = aws(['s3api', 'list-objects-v2', '--bucket', BUCKET, '--prefix', from, '--query', 'Contents[].Key', '--output', 'json']);
+  const keys = JSON.parse(listed.toString()) || [];
+  if (!keys.includes(from + 'index.html')) throw new Error('no release ' + build + ': upload it first');
+  for (const key of keys.sort(pageLast)) {
+    const to = GAME_PREFIX + key.slice(from.length);
+    const type = CONTENT_TYPES[path.extname(key)];
+    if (!type) throw new Error('no content type for ' + key);
+    if (DRY_RUN) {
+      console.log('would copy ' + key + ' -> ' + to);
+      continue;
+    }
+    aws(['s3api', 'copy-object', '--bucket', BUCKET, '--copy-source', BUCKET + '/' + key, '--key', to,
+      '--metadata-directive', 'REPLACE', '--content-type', type, '--cache-control', LIVE_CACHE_CONTROL]);
+    console.log('copied ' + key + ' -> ' + to);
+  }
+  console.log('live: ' + ASSETS_URL + GAME_PREFIX + 'index.html (build ' + build + ')');
+}
+
+if (PROMOTE) {
+  promote(PROMOTE);
+  process.exit(0);
+}
+
 function filesUnder(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -71,12 +107,10 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'tools/build.mjs'), '--out=' + tmp], { stdio: 'inherit' });
   const html = fs.readFileSync(path.join(tmp, 'index.html'), 'utf8');
   const build = /<meta name="build" content="([0-9a-f]+)">/.exec(html)[1];
-  const prefix = 'festive/catapult/' + build + '/';
-  // index.html goes last, so its URL never works before its music is there
-  const isPage = (file) => (path.basename(file) === 'index.html' ? 1 : 0);
-  const files = filesUnder(tmp).sort((a, b) => isPage(a) - isPage(b));
+  const prefix = GAME_PREFIX + build + '/';
+  const files = filesUnder(tmp).sort(pageLast);
   for (const file of files) upload(prefix + path.relative(tmp, file).split(path.sep).join('/'), file);
-  console.log('game: ' + ASSETS_URL + prefix + 'index.html');
+  console.log('game: ' + ASSETS_URL + prefix + 'index.html   (make it live: --promote=' + build + ')');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
