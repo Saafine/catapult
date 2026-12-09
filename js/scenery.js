@@ -398,32 +398,48 @@
     ctx.globalAlpha = 1;
   }
 
+  var AURORA_STOPS = [0, 'rgba(180,90,255,0)', 0.45, 'rgba(110,120,255,0.10)', 0.85, 'rgba(70,255,170,0.34)', 1, 'rgba(70,255,170,0)'];
+  var AUR_X = new Float64Array(41), AUR_YT = new Float64Array(41), AUR_YB = new Float64Array(41);
   function drawAurora(ctx, v, a) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = a;
     var t = v.t, baseY = v.h * 0.46;
     for (var k = 0; k < 3; k++) {
       var hgt = v.h * (0.32 + k * 0.06), off = k * 1.7, step = v.w / 40;
-      var stops = [0, 'rgba(180,90,255,0)', 0.45, 'rgba(110,120,255,' + (0.10 * a) + ')', 0.85, 'rgba(70,255,170,' + (0.34 * a) + ')', 1, 'rgba(70,255,170,0)'];
-      var ap = new Path2D(), y0 = v.h, y1 = 0;
       var px0 = -v.x * 0.003 * (k + 1);
-      for (var i = 0; i <= 40; i++) {
-        var x = i * step, ph = (x + px0) * 0.006 + off;
-        var yb = baseY + Math.sin(ph + t * 0.35) * 40 + Math.sin(ph * 2.3 - t * 0.5) * 18 - k * 30;
-        if (i === 0) ap.moveTo(x, yb); else ap.lineTo(x, yb);
-        if (yb > y1) y1 = yb;
+      if (ctx.isGL) {
+        for (var i = 0; i <= 40; i++) {
+          var x = i * step, ph = (x + px0) * 0.006 + off;
+          var wv = Math.sin(ph + t * 0.35) * 40 - k * 30;
+          AUR_X[i] = x;
+          AUR_YB[i] = baseY + wv + Math.sin(ph * 2.3 - t * 0.5) * 18;
+          AUR_YT[i] = baseY - hgt * (0.75 + 0.25 * Math.sin(ph * 1.7 + t * 0.3)) + wv;
+        }
+        var gg = ctx.createLinearGradient(0, baseY - hgt, 0, baseY + 30);
+        for (var si = 0; si < AURORA_STOPS.length; si += 2) gg.addColorStop(AURORA_STOPS[si], AURORA_STOPS[si + 1]);
+        ctx.fillStyle = gg;
+        ctx.fillStrip(AUR_X, AUR_YT, AUR_YB, 41);
+      } else {
+        var ap = new Path2D(), y0 = v.h, y1 = 0;
+        for (var i2 = 0; i2 <= 40; i2++) {
+          var x2 = i2 * step, ph2 = (x2 + px0) * 0.006 + off;
+          var yb = baseY + Math.sin(ph2 + t * 0.35) * 40 + Math.sin(ph2 * 2.3 - t * 0.5) * 18 - k * 30;
+          if (i2 === 0) ap.moveTo(x2, yb); else ap.lineTo(x2, yb);
+          if (yb > y1) y1 = yb;
+        }
+        for (i2 = 40; i2 >= 0; i2--) {
+          x2 = i2 * step; ph2 = (x2 + px0) * 0.006 + off;
+          var yt = baseY - hgt * (0.75 + 0.25 * Math.sin(ph2 * 1.7 + t * 0.3)) + Math.sin(ph2 + t * 0.35) * 40 - k * 30;
+          ap.lineTo(x2, yt);
+          if (yt < y0) y0 = yt;
+        }
+        ap.closePath();
+        fillPathVGrad(ctx, v, ap, y0 - 1, y1 + 1, baseY - hgt, baseY + 30, AURORA_STOPS);
       }
-      for (i = 40; i >= 0; i--) {
-        x = i * step; ph = (x + px0) * 0.006 + off;
-        var yt = baseY - hgt * (0.75 + 0.25 * Math.sin(ph * 1.7 + t * 0.3)) + Math.sin(ph + t * 0.35) * 40 - k * 30;
-        ap.lineTo(x, yt);
-        if (yt < y0) y0 = yt;
-      }
-      ap.closePath();
-      fillPathVGrad(ctx, v, ap, y0 - 1, y1 + 1, baseY - hgt, baseY + 30, stops);
     }
     // vertical rays
-    ctx.fillStyle = 'rgba(120,255,190,' + (0.05 * a) + ')';
+    ctx.fillStyle = 'rgba(120,255,190,0.05)';
     for (var j = 0; j < 36; j++) {
       var rx = ((hash(j, 5) * v.w * 1.2 - v.x * 0.004 + Math.sin(t * 0.3 + j) * 20) % (v.w * 1.2) + v.w * 1.2) % (v.w * 1.2) - v.w * 0.1;
       ctx.fillRect(rx, baseY - v.h * 0.36, 2 + hash(j, 6) * 5, v.h * 0.36);
@@ -775,13 +791,31 @@
     ctx.drawImage(c.cv, 0, 0, c.W, c.H, L.X(c.lx0), L.Y(Hmax) - RANGE_PAD * r, c.W / dpr * r, c.H / dpr * r);
   }
   Sc._rangeCache = function () { var o = {}; for (var k in RC) o[k] = { builds: RC[k].builds, w: RC[k].W, h: RC[k].H }; return o; };
+  var STRIP_X = new Float64Array(512), STRIP_Y = new Float64Array(512);
+  function ensureStrip(n) {
+    if (STRIP_X.length < n) { var m = Math.max(n, STRIP_X.length * 2); STRIP_X = new Float64Array(m); STRIP_Y = new Float64Array(m); }
+  }
   function drawTreeline(ctx, v, L, hgt, col, seed) {
     var step = 9, n = Math.ceil(v.w / step) + 2, yb = Math.min(v.h + 2, L.base + 4 * L.sc);
+    if (ctx.isGL) {
+      var cnt = (n + 1) * 2;
+      ensureStrip(cnt);
+      var k = 0;
+      for (var i = -1; i < n; i++) {
+        var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc, li = Math.floor(lx / 14);
+        var th = hgt * (0.55 + 0.45 * Math.sin(lx * 0.004 + seed) * Math.sin(lx * 0.0017 + seed * 2)) + hash(li, seed) * hgt * 0.35;
+        STRIP_X[k] = sx; STRIP_Y[k++] = L.Y(th * 0.7);
+        STRIP_X[k] = sx + step * 0.5; STRIP_Y[k++] = L.Y(th);
+      }
+      ctx.fillStyle = col;
+      ctx.fillStrip(STRIP_X, STRIP_Y, yb, k);
+      return;
+    }
     ctx.beginPath(); ctx.moveTo(-step, yb);
-    for (var i = -1; i < n; i++) {
-      var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc, li = Math.floor(lx / 14);
-      var th = hgt * (0.55 + 0.45 * Math.sin(lx * 0.004 + seed) * Math.sin(lx * 0.0017 + seed * 2)) + hash(li, seed) * hgt * 0.35;
-      ctx.lineTo(sx, L.Y(th * 0.7)); ctx.lineTo(sx + step * 0.5, L.Y(th));
+    for (var i2 = -1; i2 < n; i2++) {
+      var sx2 = i2 * step, lx2 = L.cx + (sx2 - v.w * 0.5) / L.sc, li2 = Math.floor(lx2 / 14);
+      var th2 = hgt * (0.55 + 0.45 * Math.sin(lx2 * 0.004 + seed) * Math.sin(lx2 * 0.0017 + seed * 2)) + hash(li2, seed) * hgt * 0.35;
+      ctx.lineTo(sx2, L.Y(th2 * 0.7)); ctx.lineTo(sx2 + step * 0.5, L.Y(th2));
     }
     ctx.lineTo(v.w + step, yb); ctx.closePath();
     ctx.fillStyle = col; ctx.fill();
@@ -1410,18 +1444,31 @@
       // skip only when even the tallest hill (1.0 x amp) plus its tallest tree/house (~130 layer units) is below the screen
       if (L.Y(D.amp + 150) > v.h + 2) continue;
       var step = 10, n = Math.ceil(v.w / step) + 1;
-      var path = new Path2D(), topY = v.h;
-      path.moveTo(0, v.h + 2);
-      for (var i = 0; i <= n; i++) {
-        var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc, hy = L.Y(hillH(lx, D.amp, D.seed));
-        if (hy < topY) topY = hy;
-        path.lineTo(sx, hy);
+      var hk = d ? 0.75 : 1, path = null;
+      if (ctx.isGL) {
+        ensureStrip(n + 1);
+        for (var i = 0; i <= n; i++) {
+          var sx = i * step, lx = L.cx + (sx - v.w * 0.5) / L.sc;
+          STRIP_X[i] = sx; STRIP_Y[i] = L.Y(hillH(lx, D.amp, D.seed));
+        }
+        var gg = ctx.createLinearGradient(0, L.Y(D.amp), 0, L.base + 40 * L.sc);
+        gg.addColorStop(0, rgb(mixc(D.col, DP.hill, hk))); gg.addColorStop(1, rgb(mixc(D.sh, DP.hsh, hk)));
+        ctx.fillStyle = gg;
+        ctx.fillStrip(STRIP_X, STRIP_Y, v.h + 2, n + 1);
+      } else {
+        path = new Path2D();
+        var topY = v.h;
+        path.moveTo(0, v.h + 2);
+        for (var i2 = 0; i2 <= n; i2++) {
+          var sx2 = i2 * step, lx2 = L.cx + (sx2 - v.w * 0.5) / L.sc, hy2 = L.Y(hillH(lx2, D.amp, D.seed));
+          if (hy2 < topY) topY = hy2;
+          path.lineTo(sx2, hy2);
+        }
+        path.lineTo(v.w, v.h + 2); path.closePath();
+        // colour script: the hill light and shadow follow the stretch (crisp blue city, tan ranch, teal forest,
+        // lavender alpenglow shadows in the Rockies); the near hill gets a bit less of it than the far one
+        fillPathVGrad(ctx, v, path, topY - 1, v.h + 2, L.Y(D.amp), L.base + 40 * L.sc, [0, rgb(mixc(D.col, DP.hill, hk)), 1, rgb(mixc(D.sh, DP.hsh, hk))]);
       }
-      path.lineTo(v.w, v.h + 2); path.closePath();
-      // colour script: the hill light and shadow follow the stretch (crisp blue city, tan ranch, teal forest,
-      // lavender alpenglow shadows in the Rockies); the near hill gets a bit less of it than the far one
-      var hk = d ? 0.75 : 1;
-      fillPathVGrad(ctx, v, path, topY - 1, v.h + 2, L.Y(D.amp), L.base + 40 * L.sc, [0, rgb(mixc(D.col, DP.hill, hk)), 1, rgb(mixc(D.sh, DP.hsh, hk))]);
       // trees / houses along the hills
       var slot = d ? 70 : 55, i0 = Math.floor(L.lx0 / slot) - 2, i1 = Math.ceil(L.lx1 / slot) + 2;
       var skm = function (lx) { return lx / D.px / KM; };
@@ -1439,7 +1486,8 @@
       }
       // atmospheric haze over the hill and its trees
       ctx.fillStyle = haze(D.tA * 0.35 + hiHaze * 0.25 + D.hz * 0.2);
-      ctx.fill(path);
+      if (ctx.isGL) ctx.fillStrip(STRIP_X, STRIP_Y, v.h + 2, n + 1);
+      else ctx.fill(path);
       ctx.globalAlpha = 1;
     }
   }
@@ -2358,7 +2406,7 @@
     // twinkling Christmas lights along the parapet
     var roof = F.roofY;
     ctx.save();
-    var bulbR = Math.max(1.6, 6 * z);
+    var bulbR = Math.max(1.6, 6 * z), bulbD = bulbR * 2, dc = ctx.isGL ? dot().canvas : null;
     for (var lx = F.x0, i = 0; lx < F.x1; lx += 44, i++) {
       var seg = (lx - F.x0) % 176 / 176, sag = Math.sin(seg * Math.PI) * 14;
       var ph = Math.sin(t * 2.6 + i * 1.3);
@@ -2366,18 +2414,21 @@
       var X = v.sx(lx), Y = v.sy(roof - 22 - sag);
       if (X < -10 || X > v.w + 10) continue;
       ctx.globalAlpha = 0.55 + 0.45 * ph;
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, bulbR, 0, TAU); ctx.fill();
+      if (dc) { ctx.glTint = col; ctx.drawImage(dc, X - bulbR, Y - bulbR, bulbD, bulbD); }
+      else { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Y, bulbR, 0, TAU); ctx.fill(); }
     }
     // lights along the ramp guard rail
-    var P = R.pts;
+    var P = R.pts, rBulb = bulbR * 0.8, rBulbD = rBulb * 2;
     for (var k = 4, n = 0; k < P.length; k += 7, n++) {
       var p = P[k], nx = -Math.sin(p.angle), ny = Math.cos(p.angle);
       var X2 = v.sx(p.x + nx * 56), Y2 = v.sy(p.y + ny * 56);
       if (X2 < -10 || X2 > v.w + 10 || Y2 < -10 || Y2 > v.h + 10) continue;
       ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 3 + n * 0.9);
-      ctx.fillStyle = BULBS[(n + ((t * 2) | 0)) % 5];
-      ctx.beginPath(); ctx.arc(X2, Y2, bulbR * 0.8, 0, TAU); ctx.fill();
+      var col2 = BULBS[(n + ((t * 2) | 0)) % 5];
+      if (dc) { ctx.glTint = col2; ctx.drawImage(dc, X2 - rBulb, Y2 - rBulb, rBulbD, rBulbD); }
+      else { ctx.fillStyle = col2; ctx.beginPath(); ctx.arc(X2, Y2, rBulb, 0, TAU); ctx.fill(); }
     }
+    if (dc) ctx.glTint = null;
     ctx.globalAlpha = 1;
     // glow of the lit windows and lights (cheap additive halo)
     ctx.globalCompositeOperation = 'lighter';
@@ -2391,21 +2442,28 @@
     if (rgx > -rgr && rgx < v.w + rgr && rgy > -rgr && rgy < v.h + rgr) {
       var rg = ctx.createRadialGradient(rgx, rgy, 20 * z, rgx, rgy, rgr);
       var pu = 0.85 + 0.15 * Math.sin(t * 2.2);
-      rg.addColorStop(0, 'rgba(255,200,110,' + (0.30 * pu).toFixed(3) + ')'); rg.addColorStop(0.45, 'rgba(255,170,80,' + (0.10 * pu).toFixed(3) + ')'); rg.addColorStop(1, 'rgba(255,150,60,0)');
+      rg.addColorStop(0, 'rgba(255,200,110,0.30)'); rg.addColorStop(0.45, 'rgba(255,170,80,0.10)'); rg.addColorStop(1, 'rgba(255,150,60,0)');
+      ctx.globalAlpha = pu;
       ctx.fillStyle = rg; ctx.fillRect(rgx - rgr, rgy - rgr, rgr * 2, rgr * 2);
       ctx.globalCompositeOperation = 'source-over';
-      var mb = Math.max(1.4, 5 * z), per = [], q;
-      for (q = rsl + 10; q <= rsr - 10; q += 28) { per.push([q, rst + 6]); }
-      for (q = rst - 22; q >= rsb + 14; q -= 28) { per.push([rsr + 6, q]); }
-      for (q = rsr - 10; q >= rsl + 10; q -= 28) { per.push([q, rsb - 6]); }
-      for (q = rsb + 14; q <= rst - 22; q += 28) { per.push([rsl - 6, q]); }
-      var chase = (t * 9) | 0;
-      for (q = 0; q < per.length; q++) {
-        var on = (q + chase) % 3 === 0;
-        ctx.globalAlpha = on ? 1 : 0.45;
-        ctx.fillStyle = on ? '#fff3c4' : '#ffb347';
-        ctx.beginPath(); ctx.arc(v.sx(per[q][0]), v.sy(per[q][1]), mb, 0, TAU); ctx.fill();
+      var mb = Math.max(1.4, 5 * z), mbD = mb * 2, q;
+      var per = C.marqueePer;
+      if (!per) {
+        per = C.marqueePer = [];
+        for (q = rsl + 10; q <= rsr - 10; q += 28) per.push(q, rst + 6);
+        for (q = rst - 22; q >= rsb + 14; q -= 28) per.push(rsr + 6, q);
+        for (q = rsr - 10; q >= rsl + 10; q -= 28) per.push(q, rsb - 6);
+        for (q = rsb + 14; q <= rst - 22; q += 28) per.push(rsl - 6, q);
       }
+      var chase = (t * 9) | 0;
+      for (q = 0; q < per.length; q += 2) {
+        var on = ((q >> 1) + chase) % 3 === 0, mcol = on ? '#fff3c4' : '#ffb347';
+        ctx.globalAlpha = on ? 1 : 0.45;
+        var mx = v.sx(per[q]), my = v.sy(per[q + 1]);
+        if (dc) { ctx.glTint = mcol; ctx.drawImage(dc, mx - mb, my - mb, mbD, mbD); }
+        else { ctx.fillStyle = mcol; ctx.beginPath(); ctx.arc(mx, my, mb, 0, TAU); ctx.fill(); }
+      }
+      if (dc) ctx.glTint = null;
       ctx.globalAlpha = 1;
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -2422,7 +2480,8 @@
     var stx = v.sx(F.x0 + 470), sty = v.sy(roof + 204);
     var tw = 0.5 + 0.5 * Math.sin(t * 4);
     var sgl = ctx.createRadialGradient(stx, sty, 0, stx, sty, 40 * z);
-    sgl.addColorStop(0, 'rgba(255,230,120,' + (0.5 + tw * 0.4) + ')'); sgl.addColorStop(1, 'rgba(255,230,120,0)');
+    sgl.addColorStop(0, 'rgba(255,230,120,1)'); sgl.addColorStop(1, 'rgba(255,230,120,0)');
+    ctx.globalAlpha = 0.5 + tw * 0.4;
     ctx.fillStyle = sgl; ctx.fillRect(stx - 40 * z, sty - 40 * z, 80 * z, 80 * z);
     ctx.restore();
     drawCrew(ctx, v);

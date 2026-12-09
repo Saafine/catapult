@@ -1465,7 +1465,46 @@
     c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
     c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
   }
+  var GLOW_SPR = null, SNOW_DOT_SPR = null, XTAL_SPR = null;
+  function glowSprite() {
+    if (!GLOW_SPR) GLOW_SPR = sprite('glowWhite', 128, 128, 64, 64, function (x) {
+      var g = x.createRadialGradient(0, 0, 0, 0, 0, 62);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(-64, -64, 128, 128);
+    }, 1);
+    return GLOW_SPR;
+  }
+  function snowDotSprite() {
+    if (!SNOW_DOT_SPR) SNOW_DOT_SPR = sprite('snowDot', 24, 24, 12, 12, function (x) {
+      x.fillStyle = '#ffffff'; x.beginPath(); x.arc(0, 0, 10, 0, TAU); x.fill();
+    }, 2);
+    return SNOW_DOT_SPR;
+  }
+  function xtalSprite() {
+    if (!XTAL_SPR) XTAL_SPR = sprite('windXtal', 64, 64, 32, 32, function (x) {
+      x.strokeStyle = 'rgba(240,250,255,0.95)'; x.lineWidth = 3.2; x.lineCap = 'round';
+      x.beginPath();
+      var r = 27;
+      for (var arm = 0; arm < 6; arm++) {
+        var aa = arm * Math.PI / 3, ux = Math.cos(aa), uy = Math.sin(aa), mx = ux * r * 0.55, my = uy * r * 0.55;
+        x.moveTo(0, 0); x.lineTo(ux * r, uy * r);
+        x.moveTo(mx, my); x.lineTo(mx + Math.cos(aa + 0.75) * r * 0.32, my + Math.sin(aa + 0.75) * r * 0.32);
+        x.moveTo(mx, my); x.lineTo(mx + Math.cos(aa - 0.75) * r * 0.32, my + Math.sin(aa - 0.75) * r * 0.32);
+      }
+      x.stroke();
+    }, 2);
+    return XTAL_SPR;
+  }
   function glowDisc(c, x, y, r, col, a) {
+    if (c.isGL) {
+      var s = glowSprite(), prevA = c.globalAlpha, prevT = c.glTint, R = r * (64 / 62);
+      c.globalAlpha = prevA * a;
+      c.glTint = 'rgb(' + col + ')';
+      c.drawImage(s.c, x - R, y - R, R * 2, R * 2);
+      c.globalAlpha = prevA;
+      c.glTint = prevT;
+      return;
+    }
     var g = c.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
     c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
@@ -2372,8 +2411,10 @@
       var a = d >= 0 ? 0.95 * (1 - d / S) + 0.05 : 1 - U.smoothstep(hold * 0.35, hold, inPx), wdt = 120;
       var col = ty === 'wind' ? '110,185,255' : ty === 'chinook' ? '255,150,50' : ty === 'ufo' ? '120,255,160' : ty === 'spaceRocket' ? '255,160,70' : ty === 'ghostDog' ? '230,240,255' : ty === 'bear' ? '200,120,60' : '255,212,60';
       var g = ctx.createLinearGradient(v.w, 0, v.w - wdt, 0);
-      g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+      g.addColorStop(0, 'rgba(' + col + ',1)'); g.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.globalAlpha = a;
       ctx.fillStyle = g; ctx.fillRect(v.w - wdt, st, wdt, sb - st);
+      ctx.globalAlpha = 1;
       // little arrows pointing in from the edge
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.9, a * 1.3) + ')';
       var ay = U.clamp((st + sb) / 2, 90, v.h - 90), bob = Math.sin(v.t * 6) * 3;
@@ -2904,7 +2945,7 @@
       var by0 = Math.max(0, Math.floor(v.sy(zt + mg) / MS)), by1 = Math.min(Math.ceil(v.h / MS), Math.ceil(v.sy(zb - mg) / MS));
       if (bx1 > bx0 && by1 > by0) {
         var mb = mistBuffer(Math.ceil(v.w / MS) + 2, Math.ceil(v.h / MS) + 2, 0, ctx), mc = mb.ctx;
-        mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(bx0, by0, bx1 - bx0, by1 - by0);
+        mc.setTransform(1, 0, 0, 1, 0, 0); if (!mb.gl) mc.clearRect(bx0, by0, bx1 - bx0, by1 - by0);
         for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
           var pr = Math.max(cw, ch) * (0.9 + windHash(i, j, sd + 5) * 0.35) * (1 + 0.05 * Math.sin(t * 0.9 + i + j * 2));
           var px = zl + (i + 0.5) * cw + (windHash(i, j, sd) - 0.5) * cw * 0.5 + Math.sin(t * 0.45 + i * 1.7 + j) * cw * 0.07;
@@ -2947,7 +2988,7 @@
         ry0 = Math.max(0, Math.floor(ry0 / RS)); ry1 = Math.min(Math.ceil(v.h / RS), Math.ceil(ry1 / RS));
         if (rx1 > rx0 && ry1 > ry0) {
           var rb = mistBuffer(Math.ceil(v.w / RS) + 2, Math.ceil(v.h / RS) + 2, 1, ctx), rc2 = rb.ctx;
-          rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1; rc2.clearRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+          rc2.setTransform(1, 0, 0, 1, 0, 0); rc2.globalAlpha = 1; if (!rb.gl) rc2.clearRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
           for (q = 0; q < bil.length; q += 6) {
             var bsp = windBillowSprite(bil[q + 5]), kb = bil[q + 2] / RS;
             rc2.setTransform(kb * bil[q + 3], 0, 0, kb, bil[q] / RS, bil[q + 1] / RS);
@@ -2961,6 +3002,12 @@
       }
       // 3) curling gust ribbons: long tapered streamlines flowing east (screen left), each ending in a curl
       var RH = 230, CW = 1150, yb0 = Math.max(zb, vb), yt0 = Math.min(zt, vt);
+      var WPX = DRAW_BACK._wpx || (DRAW_BACK._wpx = new Float64Array(28));
+      var WPY = DRAW_BACK._wpy || (DRAW_BACK._wpy = new Float64Array(28));
+      var WLX = DRAW_BACK._wlx || (DRAW_BACK._wlx = new Float64Array(28));
+      var WLY = DRAW_BACK._wly || (DRAW_BACK._wly = new Float64Array(28));
+      var WRX = DRAW_BACK._wrx || (DRAW_BACK._wrx = new Float64Array(28));
+      var WRY = DRAW_BACK._wry || (DRAW_BACK._wry = new Float64Array(28));
       ctx.fillStyle = '#f8fcff';
       for (var row = Math.max(0, Math.floor((yb0 - zb) / RH) - 1); zb + row * RH < yt0 + RH; row++) {
         var hs = windHash(row, 3, sd), ly = zb + (row + 0.5) * RH + (hs - 0.5) * 100;
@@ -2969,28 +3016,39 @@
         var rc = 34 + hs * 30, W = Math.max(9 + hs * 9, 2.6 / z);
         for (var hx = zl - Lr - ((t * spd + hs * CW * 5) % CW); hx < zr; hx += CW) {
           if (hx + Lr < vl || hx - 2 * rc > vr) continue;
-          var pts = [], N = 18;
-          for (k = 0; k <= N; k++) { var xx = hx + Lr * (1 - k / N); pts.push([xx, ly + amp * Math.sin(xx / lam + t * 2.4 + hs * 6)]); }
-          var hy = pts[N][1], cx0 = hx, cy0 = hy + rc;
-          for (k = 1; k <= 9; k++) { var th = -Math.PI / 2 - k / 9 * Math.PI * 1.45, rk = rc * (1 - 0.5 * k / 9); pts.push([cx0 + Math.cos(th) * rk, cy0 + Math.sin(th) * rk]); }
-          var n = pts.length, L = [], R = [], vis = 0;
+          var N = 18, n = 28;
+          for (k = 0; k <= N; k++) { var xx = hx + Lr * (1 - k / N); WPX[k] = xx; WPY[k] = ly + amp * Math.sin(xx / lam + t * 2.4 + hs * 6); }
+          var hy = WPY[N], cx0 = hx, cy0 = hy + rc;
+          for (k = 1; k <= 9; k++) { var th = -Math.PI / 2 - k / 9 * Math.PI * 1.45, rk = rc * (1 - 0.5 * k / 9); WPX[N + k] = cx0 + Math.cos(th) * rk; WPY[N + k] = cy0 + Math.sin(th) * rk; }
+          var vis = 0;
           for (k = 0; k < n; k++) {
-            var a0 = pts[Math.max(0, k - 1)], a1 = pts[Math.min(n - 1, k + 1)], dx = a1[0] - a0[0], dy = a1[1] - a0[1], dl = Math.hypot(dx, dy) || 1;
-            var sK = k / (n - 1), m = inside(pts[k][0], pts[k][1]), wk = W * Math.pow(Math.sin(Math.PI * Math.min(1, sK * 1.08)), 0.75) * m * 0.5;
-            vis = Math.max(vis, m);
-            L.push(v.sx(pts[k][0] - dy / dl * wk), v.sy(pts[k][1] + dx / dl * wk)); R.push(v.sx(pts[k][0] + dy / dl * wk), v.sy(pts[k][1] - dx / dl * wk));
+            var k0 = k > 0 ? k - 1 : 0, k1 = k < n - 1 ? k + 1 : n - 1;
+            var dx = WPX[k1] - WPX[k0], dy = WPY[k1] - WPY[k0], dl = Math.hypot(dx, dy) || 1;
+            var sK = k / (n - 1), m = inside(WPX[k], WPY[k]), wk = W * Math.pow(Math.sin(Math.PI * Math.min(1, sK * 1.08)), 0.75) * m * 0.5;
+            if (m > vis) vis = m;
+            var nxw = dy / dl * wk, nyw = dx / dl * wk;
+            WLX[k] = v.sx(WPX[k] - nxw); WLY[k] = v.sy(WPY[k] + nyw);
+            WRX[k] = v.sx(WPX[k] + nxw); WRY[k] = v.sy(WPY[k] - nyw);
           }
           if (vis < 0.05) continue;
           ctx.globalAlpha = 0.55 + 0.35 * hs;
-          ctx.beginPath(); ctx.moveTo(L[0], L[1]);
-          for (k = 2; k < L.length; k += 2) ctx.lineTo(L[k], L[k + 1]);
-          for (k = R.length - 2; k >= 0; k -= 2) ctx.lineTo(R[k], R[k + 1]);
-          ctx.closePath(); ctx.fill();
+          if (ctx.isGL) {
+            ctx.fillRibbon(WLX, WLY, WRX, WRY, n);
+          } else {
+            ctx.beginPath(); ctx.moveTo(WLX[0], WLY[0]);
+            for (k = 1; k < n; k++) ctx.lineTo(WLX[k], WLY[k]);
+            for (k = n - 1; k >= 0; k--) ctx.lineTo(WRX[k], WRY[k]);
+            ctx.closePath(); ctx.fill();
+          }
         }
       }
       ctx.globalAlpha = 1;
       // 4) swirling snow (tiny tails along the gust) + slowly spinning six-armed ice crystals
-      var FR = 115, FS = 330, dots = [], tails = [], xtal = [];
+      var FR = 115, FS = 330;
+      var dots = DRAW_BACK._wdots || (DRAW_BACK._wdots = []);
+      var tails = DRAW_BACK._wtails || (DRAW_BACK._wtails = []);
+      var xtal = DRAW_BACK._wxtal || (DRAW_BACK._wxtal = []);
+      dots.length = 0; tails.length = 0; xtal.length = 0;
       for (row = Math.max(0, Math.floor((yb0 - zb) / FR) - 1); zb + row * FR < yt0 + FR; row++) {
         var h2 = windHash(row, 11, sd), fy0 = zb + (row + h2) * FR, fsp = 1300 + h2 * 650, sh = t * fsp + h2 * FS * 7;
         for (var kf = Math.floor((sh + zl - 400) / FS); kf * FS - sh < zr + 400; kf++) {
@@ -3005,24 +3063,36 @@
           else { dots.push(SX, SY, Math.max(1.4, (4 + ph * 4.5) * z) * mm); tails.push(SX, SY, Math.max(6, (90 + ph * 60) * z) * mm); }
         }
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = Math.max(1, 2.6 * z); ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = Math.max(1, 2.6 * z); ctx.lineCap = ctx.isGL ? 'butt' : 'round';
       ctx.beginPath();
       for (k = 0; k < tails.length; k += 3) { ctx.moveTo(tails[k], tails[k + 1]); ctx.lineTo(tails[k] + tails[k + 2], tails[k + 1] - 2); }
       ctx.stroke();
-      ctx.fillStyle = '#ffffff'; ctx.beginPath();
-      for (k = 0; k < dots.length; k += 3) { ctx.moveTo(dots[k] + dots[k + 2], dots[k + 1]); ctx.arc(dots[k], dots[k + 1], dots[k + 2], 0, TAU); }
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(240,250,255,0.95)'; ctx.lineWidth = Math.max(1, 2.2 * z); ctx.beginPath();
-      for (k = 0; k < xtal.length; k += 4) {
-        var cxs = xtal[k], cys = xtal[k + 1], cr = xtal[k + 2], ca = xtal[k + 3];
-        for (var arm = 0; arm < 6; arm++) {
-          var aa = ca + arm * Math.PI / 3, ux = Math.cos(aa), uy = Math.sin(aa), mx = cxs + ux * cr * 0.55, my = cys + uy * cr * 0.55;
-          ctx.moveTo(cxs, cys); ctx.lineTo(cxs + ux * cr, cys + uy * cr);
-          ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa + 0.75) * cr * 0.32, my + Math.sin(aa + 0.75) * cr * 0.32);
-          ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa - 0.75) * cr * 0.32, my + Math.sin(aa - 0.75) * cr * 0.32);
+      if (ctx.isGL) {
+        var sdSpr = snowDotSprite().c;
+        for (k = 0; k < dots.length; k += 3) { var dr = dots[k + 2] * 1.2; ctx.drawImage(sdSpr, dots[k] - dr, dots[k + 1] - dr, dr * 2, dr * 2); }
+        var xSpr = xtalSprite();
+        for (k = 0; k < xtal.length; k += 4) {
+          var cr2 = xtal[k + 2] / 27;
+          ctx.save(); ctx.translate(xtal[k], xtal[k + 1]); ctx.rotate(xtal[k + 3]);
+          ctx.drawImage(xSpr.c, -xSpr.ax * cr2, -xSpr.ay * cr2, xSpr.w * cr2, xSpr.h * cr2);
+          ctx.restore();
         }
+      } else {
+        ctx.fillStyle = '#ffffff'; ctx.beginPath();
+        for (k = 0; k < dots.length; k += 3) { ctx.moveTo(dots[k] + dots[k + 2], dots[k + 1]); ctx.arc(dots[k], dots[k + 1], dots[k + 2], 0, TAU); }
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(240,250,255,0.95)'; ctx.lineWidth = Math.max(1, 2.2 * z); ctx.beginPath();
+        for (k = 0; k < xtal.length; k += 4) {
+          var cxs = xtal[k], cys = xtal[k + 1], cr = xtal[k + 2], ca = xtal[k + 3];
+          for (var arm = 0; arm < 6; arm++) {
+            var aa = ca + arm * Math.PI / 3, ux = Math.cos(aa), uy = Math.sin(aa), mx = cxs + ux * cr * 0.55, my = cys + uy * cr * 0.55;
+            ctx.moveTo(cxs, cys); ctx.lineTo(cxs + ux * cr, cys + uy * cr);
+            ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa + 0.75) * cr * 0.32, my + Math.sin(aa + 0.75) * cr * 0.32);
+            ctx.moveTo(mx, my); ctx.lineTo(mx + Math.cos(aa - 0.75) * cr * 0.32, my + Math.sin(aa - 0.75) * cr * 0.32);
+          }
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
       // 5) snowflake emblem at the east (entry) edge + Old Man Winter blowing from the west edge
       if (o.w > 900) {
         var ex = v.sx(zl + 170), eyc = v.sy(U.clamp(o.y, Math.max(zb + 170, v.bottom + 200 / z), Math.min(zt - 170, v.top - 200 / z)));
@@ -3900,61 +3970,70 @@
   function drawParts(ctx, v) {
     if (!parts.length) return;
     ctx.save();
-    for (var i = 0; i < parts.length; i++) {
-      var q = parts[i], k = q.life / q.max, X = v.sx(q.x), Y = v.sy(q.y), s = q.size * v.z;
+    ctx.globalCompositeOperation = 'source-over';
+    var hasAdd = false, i, q, k, X, Y, s;
+    for (i = 0; i < parts.length; i++) {
+      q = parts[i];
+      if (q.kind === 'star' || q.kind === 'flash') { hasAdd = true; continue; }
+      k = q.life / q.max; X = v.sx(q.x); Y = v.sy(q.y); s = q.size * v.z;
       if (X < -300 || X > v.w + 300 || Y < -300 || Y > v.h + 300) continue;
       switch (q.kind) {
-        case 'star':
-          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = k; ctx.fillStyle = q.color;
-          ctx.save(); ctx.translate(X, Y); ctx.rotate(q.rot); star4(ctx, 0, 0, s * (0.6 + k * 0.6)); ctx.restore();
-          break;
         case 'shell':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 1.6); ctx.fillStyle = q.color;
+          ctx.globalAlpha = Math.min(1, k * 1.6); ctx.fillStyle = q.color;
           ctx.beginPath(); ctx.arc(X, Y, s * (0.5 + k * 0.5), 0, TAU); ctx.fill();
           ctx.globalAlpha = k * 0.35; ctx.strokeStyle = q.color; ctx.lineWidth = s * 0.6;
           ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X - q.vx * 0.05 * v.z, Y + q.vy * 0.05 * v.z); ctx.stroke();
           break;
-        case 'flash': {
-          ctx.globalCompositeOperation = 'lighter';
-          var g = ctx.createRadialGradient(X, Y, 0, X, Y, s);
-          g.addColorStop(0, 'rgba(255,255,255,' + (0.8 * k) + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
-          ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, s, 0, TAU); ctx.fill();
-          break;
-        }
         case 'ring':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = k; ctx.strokeStyle = q.color; ctx.lineWidth = Math.max(1, 6 * v.z * k);
+          ctx.globalAlpha = k; ctx.strokeStyle = q.color; ctx.lineWidth = Math.max(1, 6 * v.z * k);
           ctx.beginPath(); ctx.arc(X, Y, s * (1.3 - k * 0.8), 0, TAU); ctx.stroke();
           break;
         case 'leaf':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = q.color;
+          ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = q.color;
           ctx.save(); ctx.translate(X, Y); ctx.rotate(q.rot); ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.45, 0, 0, TAU); ctx.fill(); ctx.restore();
           break;
         case 'feather':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#e0b84f'; ctx.lineWidth = 1;
+          ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#e0b84f'; ctx.lineWidth = 1;
           ctx.save(); ctx.translate(X, Y); ctx.rotate(Math.sin(q.rot) * 0.8); ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.32, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.restore();
           break;
         case 'dirt':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2.5); ctx.fillStyle = q.color;
+          ctx.globalAlpha = Math.min(1, k * 2.5); ctx.fillStyle = q.color;
           ctx.save(); ctx.translate(X, Y); ctx.rotate(q.rot);
           ctx.beginPath(); ctx.moveTo(-s, -s * 0.3); ctx.lineTo(-s * 0.2, -s); ctx.lineTo(s * 0.9, -s * 0.5); ctx.lineTo(s, s * 0.4); ctx.lineTo(-s * 0.1, s); ctx.closePath(); ctx.fill();
           ctx.restore();
           break;
         case 'dust':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.5 * k; ctx.fillStyle = 'rgb(' + q.color + ')';
+          ctx.globalAlpha = 0.5 * k; ctx.fillStyle = 'rgb(' + q.color + ')';
           ctx.beginPath(); ctx.arc(X, Y, s * (1.6 - k * 0.8), 0, TAU); ctx.fill();
           break;
         case 'straw':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.strokeStyle = q.color; ctx.lineWidth = Math.max(1, s * 0.22);
+          ctx.globalAlpha = Math.min(1, k * 2); ctx.strokeStyle = q.color; ctx.lineWidth = Math.max(1, s * 0.22);
           ctx.beginPath(); ctx.moveTo(X - Math.cos(q.rot) * s, Y - Math.sin(q.rot) * s); ctx.lineTo(X + Math.cos(q.rot) * s, Y + Math.sin(q.rot) * s); ctx.stroke();
           break;
         case 'snow':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = q.color;
+          ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = q.color;
           ctx.beginPath(); ctx.arc(X, Y, s * 0.5, 0, TAU); ctx.fill();
           break;
         case 'gift':
-          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+          ctx.globalAlpha = 1;
           ctx.save(); ctx.translate(X, Y); ctx.scale(v.z * 0.6, v.z * 0.6); ctx.rotate(q.rot); blit(ctx, presentSprite(q.ci || 0)); ctx.restore();
           break;
+      }
+    }
+    if (hasAdd) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < parts.length; i++) {
+        q = parts[i];
+        if (q.kind !== 'star' && q.kind !== 'flash') continue;
+        k = q.life / q.max; X = v.sx(q.x); Y = v.sy(q.y); s = q.size * v.z;
+        if (X < -300 || X > v.w + 300 || Y < -300 || Y > v.h + 300) continue;
+        if (q.kind === 'star') {
+          ctx.globalAlpha = k; ctx.fillStyle = q.color;
+          ctx.save(); ctx.translate(X, Y); ctx.rotate(q.rot); star4(ctx, 0, 0, s * (0.6 + k * 0.6)); ctx.restore();
+        } else {
+          ctx.globalAlpha = 1;
+          glowDisc(ctx, X, Y, s, '255,255,255', 0.8 * k);
+        }
       }
     }
     ctx.restore();

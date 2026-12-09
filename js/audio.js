@@ -95,9 +95,10 @@
   };
 
   /* ------------------------------------------------------------ context + graph */
-  function makeIR(c, sec, decay) {
-    var len = Math.floor(c.sampleRate * sec), buf = c.createBuffer(2, len, c.sampleRate);
-    for (var ch = 0; ch < 2; ch++) {
+  function makeIR(c, sec, decay, chs) {
+    chs = chs || 1;
+    var len = Math.floor(c.sampleRate * sec), buf = c.createBuffer(chs, len, c.sampleRate);
+    for (var ch = 0; ch < chs; ch++) {
       var d = buf.getChannelData(ch);
       for (var i = 0; i < len; i++) { var k = i / len; d[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, decay) * (i < 200 ? i / 200 : 1); }
     }
@@ -123,7 +124,8 @@
     g.musicFilter = c.createBiquadFilter(); g.musicFilter.type = 'lowpass'; g.musicFilter.frequency.value = 18000; g.musicFilter.Q.value = 0.7;
     g.musicFilter.connect(g.comp);
     g.musicBus = c.createGain(); g.musicBus.gain.value = 0; g.musicBus.connect(g.musicFilter);
-    var conv = c.createConvolver(); conv.buffer = makeIR(c, 2.6, 2.6);
+    // 1.1 s mono IR (ConvolverNode upmixes mono IR to stereo): ~80% less audio-thread CPU on phones than 2.6 s stereo
+    var conv = c.createConvolver(); conv.buffer = makeIR(c, 1.1, 2.6, 1);
     g.revIn = c.createGain(); g.revIn.gain.value = 1; g.revIn.connect(conv);
     var revOut = c.createGain(); revOut.gain.value = 0.38; conv.connect(revOut); revOut.connect(g.comp);
     g.musicRev = c.createGain(); g.musicRev.gain.value = 0.22; g.musicBus.connect(g.musicRev); g.musicRev.connect(g.revIn);
@@ -859,20 +861,31 @@
       tone('triangle', 230, 160, 0.06, 0.06 * L.snare, t, o);
     }
   }
+  var musicSilenced = false, musicConnected = true, musicSilentAt = 0;
+  function parkMusic(live) {
+    if (!musicBus || musicConnected === live) return;
+    musicConnected = live;
+    if (live) { musicBus.connect(musicFilter); musicBus.connect(musicRev); }
+    else musicBus.disconnect();
+  }
   function musicPump() {
     if (!ctx) return;
     try {
       var now = ctx.currentTime;
+      if (muted || !musicWanted || musicSilenced || document.hidden) { music.next = now + 0.05; return; }
       if (music.next < now - 0.25) music.next = now + 0.05; // tab was asleep
       while (music.next < now + 0.14) {
-        if (!muted && musicWanted) scheduleStep(music.step, music.next);
+        scheduleStep(music.step, music.next);
         music.next += STEP; music.step++;
       }
     } catch (e) { if (!tickErr) { tickErr = true; console.warn('[audio] music', e); } }
   }
   A.music = function (on) {
     musicWanted = !!on;
-    if (ctx) musicBus.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.3);
+    if (ctx) {
+      if (on && !musicSilenced) parkMusic(true);
+      musicBus.gain.setTargetAtTime(on && !musicSilenced ? MUSIC_VOL : 0, ctx.currentTime, 0.3);
+    }
   };
 
   /* ------------------------------------------------------------ per-tick game-state driver */
@@ -962,6 +975,12 @@
       var bgT = bgOn ? volume * BGM_VOL * (paused ? 0.35 : ts < 0.7 ? 0.6 : mode === 'space' ? 0.75 : st === 'end' ? 0.6 : 1) : 0;
       var bgLive = bgmTick(bgT);
       var mv = bgOn || bgLive ? 0 : 1; // synth tune steps aside while the track plays
+      if (mv > 0 && musicWanted) {
+        musicSilenced = false; musicSilentAt = 0; parkMusic(true);
+      } else {
+        if (!musicSilentAt) musicSilentAt = now;
+        else if (now - musicSilentAt > 0.75) { musicSilenced = true; parkMusic(false); }
+      }
       if (musicWanted) musicBus.gain.setTargetAtTime(mv * (paused ? MUSIC_VOL * 0.6 : ts < 0.7 ? MUSIC_VOL * 0.7 : MUSIC_VOL), now, bgOn ? 0.25 : 0.4);
     } catch (e) { if (!tickErr) { tickErr = true; console.warn('[audio] tick', e); } }
   }

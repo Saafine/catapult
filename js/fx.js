@@ -201,7 +201,10 @@
 
   /* ------------------------------------------------------------ matrix helper */
   var BM = [1, 0, 0, 1, 0, 0];
-  function baseM(ctx) { var m = ctx.getTransform(); BM[0] = m.a; BM[1] = m.b; BM[2] = m.c; BM[3] = m.d; BM[4] = m.e; BM[5] = m.f; }
+  function baseM(ctx) {
+    if (ctx.isGL) { var gm = ctx.m; BM[0] = gm[0]; BM[1] = gm[1]; BM[2] = gm[2]; BM[3] = gm[3]; BM[4] = gm[4]; BM[5] = gm[5]; return; }
+    var m = ctx.getTransform(); BM[0] = m.a; BM[1] = m.b; BM[2] = m.c; BM[3] = m.d; BM[4] = m.e; BM[5] = m.f;
+  }
   function setRT(ctx, x, y, rot, sx, sy) {
     var c = Math.cos(rot), s = Math.sin(rot), a = BM[0], b = BM[1], cc = BM[2], d = BM[3];
     ctx.setTransform((a * c + cc * s) * sx, (b * c + d * s) * sx, (-a * s + cc * c) * sy, (-b * s + d * c) * sy, a * x + cc * y + BM[4], b * x + d * y + BM[5]);
@@ -1603,7 +1606,7 @@
     if (snowK < 0.02) return;
     ctx.save();
     ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
-    ctx.strokeStyle = '#ffffff'; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#ffffff'; ctx.lineCap = ctx.isGL ? 'butt' : 'round';
     var baseA = which === 'far' ? 0.55 : 0.85, sstep = DL.Render && DL.Render.low ? 2 : 1; // low tier: half the flakes
     for (var i = 0; i < arr.length; i += sstep) {
       var f = arr[i], m = Math.abs(f.mx) + Math.abs(f.my);

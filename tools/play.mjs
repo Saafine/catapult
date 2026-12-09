@@ -2096,7 +2096,7 @@ const SCENARIOS = {
     check(r.low.low && r.low.dpr <= 1 && r.low.saved === 'low', 'Low: low tier at <= 1x, saved (' + JSON.stringify(r.low) + ')');
     check(!r.high.low && Math.abs(r.high.dpr - r.high.dev) < 0.01 && r.high.levels === 1, 'High: full device DPR, no adaptation (' + JSON.stringify(r.high) + ')');
     check(r.ladder.join() === '2.5,2,1.6', 'auto ladder at a 3x screen: 2.5 -> 2 -> 1.6, high tier only (' + r.ladder + ')');
-    check(r.gl ? r.s0 === 0 && Math.abs(r.startDpr - r.high.dev) < 0.01 : r.startDpr <= 2.01 && (r.s0 === 0 || r.startDpr < r.high.dev), 'auto starts at <= 2x on the 2D canvas, at full DPR with WebGL (' + r.startDpr + ', level ' + r.s0 + ', gl ' + r.gl + ')');
+    check(r.startDpr <= 2.01 && (r.s0 === 0 || r.startDpr < r.high.dev), 'auto starts at <= 2x DPR (' + r.startDpr + ', level ' + r.s0 + ', gl ' + r.gl + ')');
     check(r.menuState === 'title' && r.menuLow === 0 && r.playState === 'flight', 'on a menu low fps never steps down (' + r.menuState + ': ' + r.menuLow + ')');
     check(r.down1 === 1 && r.down2 === 2 && r.up === 1, 'auto steps down after 1.5 s under 28 fps (kept: it helped) and back up after 6 s at >= 45 (' + [r.down1, r.down2, r.up] + ')');
     check(r.fail === 2 && r.blocked === 2 && r.later < 2, 'a failed up-step blocks that level for a while, then it may retry (' + [r.fail, r.blocked, r.later] + ')');

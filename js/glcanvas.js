@@ -22,7 +22,7 @@
   'use strict';
   var DL = (window.DL = window.DL || {});
   var TAU = Math.PI * 2;
-  var TOL = 0.3;                      // curve flattening tolerance, device px
+  var TOL = 0.75;                     // curve flattening tolerance, device px (~0.3-0.38 CSS px on phones)
   var MAXV = 32768, MAXI = 98304;     // batch size (vertices, indices)
   var FL = 9;                         // floats per vertex: x y u w col mode row r0 r1
   var RAMP_W = 256, RAMP_H = 256;     // gradient ramp texture: one gradient per row
@@ -351,6 +351,8 @@
     'miterLimit', 'font', 'textAlign', 'textBaseline', 'lineDashOffset', 'shadowBlur', 'shadowColor', 'shadowOffsetX',
     'shadowOffsetY', 'filter', 'imageSmoothingEnabled', 'imageSmoothingQuality', 'direction', 'letterSpacing', 'glTint'];
 
+  var EMPTY_DASH = [];
+
   function GLCanvas(canvas, opts) {
     opts = opts || {};
     this.canvas = canvas;
@@ -375,8 +377,10 @@
     this._ti = new Uint32Array(16384); this._tin = 0;
     this._pb = new PathB(); this._tpb = new PathB();
     this._P = new Float64Array(6);
+    this.m = new Float64Array([1, 0, 0, 1, 0, 0]);
     this._stack = []; this._sn = 0;
-    this._clips = [];
+    this._clips = []; this._fbs = [];
+    this._polys = []; this._dq = []; this._sdx = []; this._sdy = []; this._gs = [];
     this._mctx = document.createElement('canvas').getContext('2d');
     this._reset();
   }
@@ -424,6 +428,7 @@
     this.rampRow = new Uint8Array(RAMP_W * 4);
     this.texList = []; this.texMap = new WeakMap();
     this.slotTex = []; this.nSlots = 0;
+    this._boundTex = new Array(this.slots + 1).fill(null);
     this.batch = 1; this.frame = 0;
     this._bb = 'source-over'; this._glBlend = null;
     this._clips = [];
@@ -436,12 +441,12 @@
   }
 
   G._reset = function () {
-    this.m = new Float64Array([1, 0, 0, 1, 0, 0]);
+    var m = this.m; m[0] = 1; m[1] = 0; m[2] = 0; m[3] = 1; m[4] = 0; m[5] = 0;
     this.globalAlpha = 1; this.globalCompositeOperation = 'source-over';
     this.fillStyle = '#000000'; this.strokeStyle = '#000000';
     this.lineWidth = 1; this.lineCap = 'butt'; this.lineJoin = 'miter'; this.miterLimit = 10;
     this.font = '10px sans-serif'; this.textAlign = 'start'; this.textBaseline = 'alphabetic';
-    this.lineDashOffset = 0; this._dash = [];
+    this.lineDashOffset = 0; this._dash = EMPTY_DASH;
     this.shadowBlur = 0; this.shadowColor = 'rgba(0,0,0,0)'; this.shadowOffsetX = 0; this.shadowOffsetY = 0;
     this.filter = 'none'; this.imageSmoothingEnabled = true; this.imageSmoothingQuality = 'low';
     this.direction = 'inherit'; this.letterSpacing = '0px';
@@ -453,11 +458,11 @@
   /* ---------------- frame */
   G.resize = function () { /* the canvas element's size is the drawing buffer; read per frame */ };
   G.begin = function () {
-    var gl = this.gl, c = this.canvas;
+    var gl = this.gl;
     this.frame++;
     this._reset();
     this._clips.length = 0;
-    this._fbs = [];
+    this._fbs.length = 0;
     this._bindTarget(null);
     gl.disable(gl.STENCIL_TEST);
     gl.colorMask(true, true, true, true);
@@ -494,8 +499,11 @@
   /* ---------------- batching */
   G.flush = function () {
     if (!this.ni) { this.nv = 0; this.nSlots = 0; this.batch++; return; }
-    var gl = this.gl;
-    for (var k = 0; k < this.nSlots; k++) { gl.activeTexture(gl.TEXTURE1 + k); gl.bindTexture(gl.TEXTURE_2D, this.slotTex[k]); }
+    var gl = this.gl, bt = this._boundTex;
+    for (var k = 0; k < this.nSlots; k++) {
+      var tx = this.slotTex[k];
+      if (bt[1 + k] !== tx) { gl.activeTexture(gl.TEXTURE1 + k); gl.bindTexture(gl.TEXTURE_2D, tx); bt[1 + k] = tx; }
+    }
     if (this._glBlend !== this._bb) {
       var b = BLEND[this._bb] || BLEND['source-over'];
       gl.blendFunc(gl[b[0]], gl[b[1]]);
@@ -550,14 +558,14 @@
     if (!e || !e.tex || e.gen !== this.gen) {
       e = { tex: gl.createTexture(), gen: this.gen, batch: -1, slot: 0, used: 0, keep: !!src.__glKeep };
       this.texMap.set(src, e); this.texList.push(e);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex); texParams(gl);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex); this._boundTex[1] = e.tex; texParams(gl);
       up = true;
     } else if (src.__gld) {
       if (e.batch === this.batch) this.flush();
       up = true;
     }
     if (up) {
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, e.tex); this._boundTex[1] = e.tex;
       try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); } catch (err) { return null; }
       src.__gld = 0; this._sUploads++;   // (unit 1 is rebound to its batch texture at flush)
     }
@@ -587,21 +595,22 @@
   G._buildRamp = function (s) {
     var n = s.length / 2, st = [];
     for (var i = 0; i < n; i++) st.push({ o: s[i * 2], c: parseColor(s[i * 2 + 1]), i: i });
-    st.sort(function (a, b) { return a.o - b.o || a.i - b.i; });
-    var out = this.rampRow;
+    if (n > 1) st.sort(function (a, b) { return a.o - b.o || a.i - b.i; });
+    var out = this.rampRow, k = 0;
     for (var x = 0; x < RAMP_W; x++) {
-      var t = x / (RAMP_W - 1), c;
-      if (!n) c = [0, 0, 0, 0];
-      else if (t <= st[0].o) c = st[0].c;
-      else if (t >= st[n - 1].o) c = st[n - 1].c;
+      var t = x / (RAMP_W - 1), r, g, b, a;
+      if (!n) { r = g = b = a = 0; }
+      else if (t <= st[0].o) { var c0 = st[0].c; r = c0[0]; g = c0[1]; b = c0[2]; a = c0[3]; }
+      else if (t >= st[n - 1].o) { var cn = st[n - 1].c; r = cn[0]; g = cn[1]; b = cn[2]; a = cn[3]; }
       else {
-        var k = 0;
         while (k < n - 2 && st[k + 1].o < t) k++;
         var A = st[k], B = st[k + 1], f = B.o > A.o ? (t - A.o) / (B.o - A.o) : 1;
-        c = [A.c[0] + (B.c[0] - A.c[0]) * f, A.c[1] + (B.c[1] - A.c[1]) * f, A.c[2] + (B.c[2] - A.c[2]) * f, A.c[3] + (B.c[3] - A.c[3]) * f];
+        var ca = A.c, cb = B.c;
+        r = ca[0] + (cb[0] - ca[0]) * f; g = ca[1] + (cb[1] - ca[1]) * f;
+        b = ca[2] + (cb[2] - ca[2]) * f; a = ca[3] + (cb[3] - ca[3]) * f;
       }
-      var a = c[3];
-      out[x * 4] = c[0] * a * 255 + 0.5; out[x * 4 + 1] = c[1] * a * 255 + 0.5; out[x * 4 + 2] = c[2] * a * 255 + 0.5; out[x * 4 + 3] = a * 255 + 0.5;
+      var o = x * 4, a255 = a * 255;
+      out[o] = r * a255 + 0.5; out[o + 1] = g * a255 + 0.5; out[o + 2] = b * a255 + 0.5; out[o + 3] = a255 + 0.5;
     }
   };
   // set up the paint for the next vertices: _pm mode, _pc colour, _prow / _pr0 / _pr1 / _P gradient mapping
@@ -673,7 +682,8 @@
   /* ---------------- fills: triangulate the subpaths of a path builder into the temp mesh */
   G._tessFill = function (pb, rule) {
     this._mreset();
-    var polys = [];
+    var polys = this._polys;
+    polys.length = 0;
     for (var k = 0; k < pb.n; k++) { var p = pb.sp[k].p; if (p.length >= 6) polys.push(p); }
     if (!polys.length) return;
     if (polys.length === 1) return this._tessPoly(polys[0], null);
@@ -715,7 +725,7 @@
     this._mreset();
     var dash = this._dash, sc = mscale(this.m);
     for (var k = 0; k < pb.n; k++) {
-      var s = pb.sp[k], q = dedupe(s.p, s.closed);
+      var s = pb.sp[k], q = dedupe(s.p, s.closed, this._dq);
       if (q.length < 4) {
         // a zero-length segment still shows its cap
         if (s.p.length >= 4 && this.lineCap !== 'butt') this._dot(s.p[0], s.p[1], hw, this.lineCap === 'square');
@@ -727,13 +737,16 @@
       } else this._strokePoly(q, s.closed, hw);
     }
   };
-  function dedupe(p, closed) {
-    var q = [p[0], p[1]];
+  function dedupe(p, closed, q) {
+    q.length = 0;
+    if (p.length < 2) return q;
+    var lx = p[0], ly = p[1];
+    q.push(lx, ly);
     for (var i = 2; i < p.length; i += 2) {
       var x = p[i], y = p[i + 1];
-      if (Math.abs(x - q[q.length - 2]) > 1e-4 || Math.abs(y - q[q.length - 1]) > 1e-4) q.push(x, y);
+      if (Math.abs(x - lx) > 1e-4 || Math.abs(y - ly) > 1e-4) { q.push(x, y); lx = x; ly = y; }
     }
-    if (closed && q.length >= 4 && Math.abs(q[0] - q[q.length - 2]) < 1e-4 && Math.abs(q[1] - q[q.length - 1]) < 1e-4) q.length -= 2;
+    if (closed && q.length >= 4 && Math.abs(q[0] - lx) < 1e-4 && Math.abs(q[1] - ly) < 1e-4) q.length -= 2;
     return q;
   }
   function dashSplit(q, closed, dash, off, sc) {
@@ -780,10 +793,10 @@
     var n = q.length / 2, segs = closed ? n : n - 1, i;
     var join = this.lineJoin, cap = this.lineCap, ml = this.miterLimit;
     var rj = hw > TOL ? Math.cos(2 * Math.acos(1 - TOL / hw)) : -1;   // round joins flatter than this: a bevel
-    var dx = [], dy = [];
+    var dx = this._sdx, dy = this._sdy;
     for (i = 0; i < segs; i++) {
       var a = i * 2, b = ((i + 1) % n) * 2, ex = q[b] - q[a], ey = q[b + 1] - q[a + 1], L = Math.hypot(ex, ey);
-      dx.push(ex / L); dy.push(ey / L);
+      dx[i] = ex / L; dy[i] = ey / L;
     }
     // segment bodies (square caps lengthen the first / last one)
     for (i = 0; i < segs; i++) {
@@ -862,6 +875,7 @@
   };
   G.resetTransform = function () { this.setTransform(1, 0, 0, 1, 0, 0); };
   G.getTransform = function () { var m = this.m; return new DOMMatrix([m[0], m[1], m[2], m[3], m[4], m[5]]); };
+  G.copyTransform = function (out) { var m = this.m; out.a = m[0]; out.b = m[1]; out.c = m[2]; out.d = m[3]; out.e = m[4]; out.f = m[5]; return out; };
   G.transform = function (a, b, c, d, e, f) {
     var m = this.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
     m[0] = m0 * a + m2 * b; m[1] = m1 * a + m3 * b;
@@ -871,7 +885,7 @@
   G.translate = function (x, y) { var m = this.m; m[4] += m[0] * x + m[2] * y; m[5] += m[1] * x + m[3] * y; };
   G.scale = function (x, y) { var m = this.m; m[0] *= x; m[1] *= x; m[2] *= y; m[3] *= y; };
   G.rotate = function (a) { var c = Math.cos(a), s = Math.sin(a); this.transform(c, s, -s, c, 0, 0); };
-  G.setLineDash = function (d) { this._dash = (d || []).filter(function (x) { return isFinite(x) && x >= 0; }).map(Number); };
+  G.setLineDash = function (d) { this._dash = d && d.length ? d.filter(function (x) { return isFinite(x) && x >= 0; }).map(Number) : EMPTY_DASH; };
   G.getLineDash = function () { return this._dash.slice(); };
   G.createLinearGradient = function (x0, y0, x1, y1) { return new Grad(100, [x0, y0, x1, y1]); };
   G.createRadialGradient = function (x0, y0, r0, x1, y1, r1) { return new Grad(101, [x0, y0, r0, x1, y1, r1]); };
@@ -922,6 +936,49 @@
     this._v(m[0] * (x + w) + m[2] * (y + h) + m[4], m[1] * (x + w) + m[3] * (y + h) + m[5]);
     this._v(m[0] * x + m[2] * (y + h) + m[4], m[1] * x + m[3] * (y + h) + m[5]);
     this._t(0, 1, 2); this._t(0, 2, 3);
+    this._emit(this.fillStyle, 1);
+  };
+  // fast fill for a vertical/monotone strip (hills, treeline, aurora ribbons): bypasses Path2D + earcut
+  G.fillStrip = function (xs, y0s, y1s, n) {
+    if (n < 2 || !(this.globalAlpha > 0)) return;
+    var nv = n * 2, ni = (n - 1) * 6;
+    if (nv * 2 > this._tv.length) this._tv = new Float64Array(nv * 2);
+    if (ni > this._ti.length) this._ti = new Uint32Array(ni);
+    var tv = this._tv, ti = this._ti, m = this.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+    var constY1 = typeof y1s === 'number', y1c = constY1 ? y1s : 0;
+    for (var i = 0; i < n; i++) {
+      var x = xs[i], y0 = y0s[i], y1 = constY1 ? y1c : y1s[i], o = i * 4;
+      tv[o] = m0 * x + m2 * y0 + m4; tv[o + 1] = m1 * x + m3 * y0 + m5;
+      tv[o + 2] = m0 * x + m2 * y1 + m4; tv[o + 3] = m1 * x + m3 * y1 + m5;
+    }
+    var k = 0;
+    for (i = 0; i < n - 1; i++) {
+      var b = i * 2;
+      ti[k++] = b; ti[k++] = b + 1; ti[k++] = b + 2;
+      ti[k++] = b + 1; ti[k++] = b + 3; ti[k++] = b + 2;
+    }
+    this._tvn = nv; this._tin = ni;
+    this._emit(this.fillStyle, 1);
+  };
+  // fast fill for a general tapered ribbon (left/right edge coordinate arrays): bypasses earcut
+  G.fillRibbon = function (x0s, y0s, x1s, y1s, n) {
+    if (n < 2 || !(this.globalAlpha > 0)) return;
+    var nv = n * 2, ni = (n - 1) * 6;
+    if (nv * 2 > this._tv.length) this._tv = new Float64Array(nv * 2);
+    if (ni > this._ti.length) this._ti = new Uint32Array(ni);
+    var tv = this._tv, ti = this._ti, m = this.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+    for (var i = 0; i < n; i++) {
+      var lx = x0s[i], ly = y0s[i], rx = x1s[i], ry = y1s[i], o = i * 4;
+      tv[o] = m0 * lx + m2 * ly + m4; tv[o + 1] = m1 * lx + m3 * ly + m5;
+      tv[o + 2] = m0 * rx + m2 * ry + m4; tv[o + 3] = m1 * rx + m3 * ry + m5;
+    }
+    var k = 0;
+    for (i = 0; i < n - 1; i++) {
+      var b = i * 2;
+      ti[k++] = b; ti[k++] = b + 1; ti[k++] = b + 2;
+      ti[k++] = b + 1; ti[k++] = b + 3; ti[k++] = b + 2;
+    }
+    this._tvn = nv; this._tin = ni;
     this._emit(this.fillStyle, 1);
   };
   G.strokeRect = function (x, y, w, h) {
@@ -1020,7 +1077,7 @@
     }
     var W = Math.ceil(Math.max(w, t ? t.width : 0) / 64) * 64, H = Math.ceil(Math.max(h, t ? t.height : 0) / 64) * 64;
     var tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); texParams(gl);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); this._boundTex[1] = tex; texParams(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     var rb = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
@@ -1076,8 +1133,13 @@
     this._fbo = t || null;
     // a texture left bound on a unit by an earlier batch (or by target() creating it) may be this target's own:
     // the shader's samplers then read the texture being drawn into, a feedback loop that WebKit / Safari reject
-    // (INVALID_OPERATION: the draw is dropped). flush() rebinds the units each batch uses, so clear them all here
-    if (t) for (var k = 1; k <= this.slots; k++) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); }
+    // (INVALID_OPERATION: the draw is dropped). flush() rebinds the units each batch uses, so clear bound units here
+    if (t) {
+      var bt = this._boundTex;
+      for (var k = 1; k <= this.slots; k++) {
+        if (bt[k] !== null) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); bt[k] = null; }
+      }
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.msFb || t.fb : null);
     gl.viewport(0, 0, W, H);
     gl.uniform2f(this.uRes, W, H);
@@ -1102,12 +1164,11 @@
     var u0 = sx / W, v0 = sy / H, u1 = (sx + sw) / W, v1 = (sy + sh) / H;
     if (img.__glTarget) { v0 = 1 - v0; v1 = 1 - v1; }   // render targets are stored bottom-up
     var x1 = dx + dw, y1 = dy + dh, F = this.F, U = this.U, base = this.nv, o = base * FL;
-    var X = [dx, x1, x1, dx], Y = [dy, dy, y1, y1], UU = [u0, u1, u1, u0], VV = [v0, v0, v1, v1];
-    for (var i = 0; i < 4; i++) {
-      F[o] = m[0] * X[i] + m[2] * Y[i] + m[4]; F[o + 1] = m[1] * X[i] + m[3] * Y[i] + m[5];
-      F[o + 2] = UU[i]; F[o + 3] = VV[i]; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1;
-      o += FL;
-    }
+    var m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+    F[o] = m0 * dx + m2 * dy + m4; F[o + 1] = m1 * dx + m3 * dy + m5; F[o + 2] = u0; F[o + 3] = v0; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+    F[o] = m0 * x1 + m2 * dy + m4; F[o + 1] = m1 * x1 + m3 * dy + m5; F[o + 2] = u1; F[o + 3] = v0; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+    F[o] = m0 * x1 + m2 * y1 + m4; F[o + 1] = m1 * x1 + m3 * y1 + m5; F[o + 2] = u1; F[o + 3] = v1; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+    F[o] = m0 * dx + m2 * y1 + m4; F[o + 1] = m1 * dx + m3 * y1 + m5; F[o + 2] = u0; F[o + 3] = v1; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1;
     var I = this.I, ii = this.ni;
     I[ii] = base; I[ii + 1] = base + 1; I[ii + 2] = base + 2; I[ii + 3] = base; I[ii + 4] = base + 2; I[ii + 5] = base + 3;
     this.nv += 4; this.ni += 6;
@@ -1134,7 +1195,7 @@
   };
   G._atlasPage = function (id) {
     var gl = this.gl, tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); texParams(gl);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); this._boundTex[1] = tex; texParams(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS, ATLAS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     return { __glTex: true, id: id, width: ATLAS, height: ATLAS, e: { tex: tex, gen: this.gen, batch: -1, slot: 0, used: 0 }, keys: [], x: 0, y: 0, rowH: 0 };
   };
@@ -1183,7 +1244,7 @@
       if (lw) { x.strokeStyle = '#fff'; x.lineWidth = lw; x.lineJoin = join; x.strokeText(ch, pad + bl, pad + ba); }
       else { x.fillStyle = '#fff'; x.fillText(ch, pad + bl, pad + ba); }
       var gl = this.gl;
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, P.e.tex);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, P.e.tex); this._boundTex[1] = P.e.tex;
       gl.texSubImage2D(gl.TEXTURE_2D, 0, P.x, P.y, gl.RGBA, gl.UNSIGNED_BYTE, x.getImageData(0, 0, pw, ph));
       this._sUploads++;
       ng.w = w; ng.h = h; ng.x0 = -(bl + pad); ng.y0 = -(ba + pad); ng.page = P;
@@ -1213,11 +1274,14 @@
       gfont = fp[0] + (Math.round(Db * 100) / 100) + 'px' + fp[2];
       var lq = Math.max(0.25, Db / 48); glw = lw ? Math.round(lw / f / lq) * lq : 0;   // (outline width in ~2% steps)
     } else sc = Math.pow(2, Math.ceil(Math.log2(Math.max(0.25, ms)) * 3 - 1e-6) / 3);   // (no px size in the font)
-    var chars = Array.from(t), gs, total, i, A = this._atlas(), tries = 0, sw;
+    var hasSur = false, i;
+    for (i = 0; i < t.length; i++) { var cc = t.charCodeAt(i); if (cc >= 0xd800 && cc <= 0xdfff) { hasSur = true; break; } }
+    var chars = hasSur ? Array.from(t) : null, len = chars ? chars.length : t.length;
+    var gs = this._gs, total, A = this._atlas(), tries = 0, sw;
     // (a page switch while collecting may clear the page of glyphs collected before it: collect again)
     do {
-      sw = A.swaps; gs = []; total = 0;
-      for (i = 0; i < chars.length; i++) { var g = this._glyph(chars[i], gfont, sc, base, glw, join); gs.push(g); total += g.adv * f; }
+      sw = A.swaps; gs.length = 0; total = 0;
+      for (i = 0; i < len; i++) { var g = this._glyph(chars ? chars[i] : t[i], gfont, sc, base, glw, join); gs.push(g); total += g.adv * f; }
     } while (A.swaps !== sw && ++tries < 3);
     var k = maxW != null && total > maxW && total > 0 ? maxW / total : 1, al = this.textAlign;
     var pen = x - (al === 'center' ? total * k / 2 : al === 'right' || al === 'end' ? total * k : 0);
@@ -1234,18 +1298,17 @@
       if ((!use0 || P0.e.batch === this.batch) && (!use1 || P1.e.batch === this.batch)) break;
     }
     var col = pack(c[0] * a, c[1] * a, c[2] * a, a), mode;
-    var m = this.m, F = this.F, U = this.U, I = this.I;
+    var m = this.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], F = this.F, U = this.U, I = this.I;
     for (i = 0; i < gs.length; i++) {
       var q = gs[i];
       if (q.w) {
         mode = q.page.e.slot;
         var x0 = pen + q.x0 * f * k, y0 = y + q.y0 * f, x1 = x0 + q.w * f * k, y1 = y0 + q.h * f, base0 = this.nv, o = base0 * FL;
-        var X = [x0, x1, x1, x0], Y = [y0, y0, y1, y1], UU = [q.u0, q.u1, q.u1, q.u0], VV = [q.v0, q.v0, q.v1, q.v1];
-        for (var j = 0; j < 4; j++) {
-          F[o] = m[0] * X[j] + m[2] * Y[j] + m[4]; F[o + 1] = m[1] * X[j] + m[3] * Y[j] + m[5];
-          F[o + 2] = UU[j]; F[o + 3] = VV[j]; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1;
-          o += FL;
-        }
+        var u0 = q.u0, v0 = q.v0, u1 = q.u1, v1 = q.v1;
+        F[o] = m0 * x0 + m2 * y0 + m4; F[o + 1] = m1 * x0 + m3 * y0 + m5; F[o + 2] = u0; F[o + 3] = v0; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+        F[o] = m0 * x1 + m2 * y0 + m4; F[o + 1] = m1 * x1 + m3 * y0 + m5; F[o + 2] = u1; F[o + 3] = v0; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+        F[o] = m0 * x1 + m2 * y1 + m4; F[o + 1] = m1 * x1 + m3 * y1 + m5; F[o + 2] = u1; F[o + 3] = v1; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1; o += FL;
+        F[o] = m0 * x0 + m2 * y1 + m4; F[o + 1] = m1 * x0 + m3 * y1 + m5; F[o + 2] = u0; F[o + 3] = v1; U[o + 4] = col; F[o + 5] = mode; F[o + 6] = 0; F[o + 7] = 0; F[o + 8] = 1;
         var ii = this.ni;
         I[ii] = base0; I[ii + 1] = base0 + 1; I[ii + 2] = base0 + 2; I[ii + 3] = base0; I[ii + 4] = base0 + 2; I[ii + 5] = base0 + 3;
         this.nv += 4; this.ni += 6;

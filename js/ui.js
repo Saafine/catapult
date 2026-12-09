@@ -973,11 +973,10 @@
     ctx.fillStyle = tint || PANEL_BG;
     ctx.fill();
     ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.stroke();
-    // top sheen
-    ctx.clip();
+    // top sheen (the clamped gradient hits alpha 0 at y + 0.6*h, so filling the same rr path avoids a stencil clip)
     var g = ctx.createLinearGradient(0, y, 0, y + h * 0.6);
     g.addColorStop(0, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g; ctx.fillRect(x, y, w, h * 0.6);
+    ctx.fillStyle = g; ctx.fill();
     ctx.restore();
   }
   function bar(ctx, x, y, w, h, k, color, back) {
@@ -1626,13 +1625,21 @@
     }
   }
 
+  var altLblFont = '', altLblW = 0;
   function drawAltimeter(ctx, v, w, L, x, top, bot, labels) {
     var S = L.S;
     if (bot - top < 80) return;
     var maxA = CFG.MILESTONES[CFG.MILESTONES.length - 1].y * 1.12;
     function ay(alt) { return bot - (bot - top) * Math.sqrt(U.clamp(alt, 0, maxA) / maxA); }
     var tw = 8 * S, lblW = 0;
-    if (labels) { ctx.font = font(11 * S, 800); CFG.MILESTONES.forEach(function (m) { lblW = Math.max(lblW, ctx.measureText(m.label).width + 4 * S); }); }
+    if (labels) {
+      var af = font(11 * S, 800);
+      if (af !== altLblFont) {
+        altLblFont = af; altLblW = 0; ctx.font = af;
+        CFG.MILESTONES.forEach(function (m) { altLblW = Math.max(altLblW, ctx.measureText(m.label).width + 4 * S); });
+      }
+      lblW = altLblW;
+    }
     zone(x - 16 * S - lblW - 4, top - 12 * S, 16 * S + lblW + 4 + 26 * S, bot - top + 34 * S, 'side');
     var g = ctx.createLinearGradient(0, bot, 0, top);
     g.addColorStop(0, 'rgba(220,235,255,0.55)');
@@ -1726,25 +1733,27 @@
     rr(ctx, bx, by, bw, bh, bh / 2); ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
     var fk = wings ? 1 : k;
     if (fk > 0.01) {
-      ctx.save(); rr(ctx, bx, by, bw * fk, bh, bh / 2); ctx.clip();
       var gr = ctx.createLinearGradient(0, by, 0, by + bh);
       gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.25, col); gr.addColorStop(1, col);
-      ctx.fillStyle = gr; ctx.fillRect(bx, by, bw * fk, bh);
-      if (wings) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; for (var sx = (t * 120) % 30 - 30; sx < bw; sx += 30) ctx.fillRect(bx + sx, by, 10, bh); }
-      ctx.restore();
+      rr(ctx, bx, by, bw * fk, bh, bh / 2);
+      ctx.fillStyle = gr; ctx.fill();
+      if (wings) {
+        ctx.save(); ctx.clip();
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        for (var sx = (t * 120) % 30 - 30; sx < bw; sx += 30) ctx.fillRect(bx + sx, by, 10, bh);
+        ctx.restore();
+      }
     }
     // regen tick: a bright pulse at the end of the fill + a small '+' rising from it
     var ra = w.time - (p.regenAt == null ? -9 : p.regenAt);
     if (!wings && ra >= 0 && ra < 0.5 && G.state === 'flight') {
-      var pa = 1 - ra / 0.5, ex = bx + bw * fk;
-      ctx.save(); rr(ctx, bx, by, bw, bh, bh / 2); ctx.clip();
+      var pa = 1 - ra / 0.5, ex = bx + bw * fk, prevA = ctx.globalAlpha;
+      ctx.globalAlpha = prevA * pa;
       var pg = ctx.createRadialGradient(ex, by + bh / 2, 0, ex, by + bh / 2, 34 * S);
-      pg.addColorStop(0, 'rgba(255,255,255,' + (0.9 * pa) + ')'); pg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = pg; ctx.fillRect(ex - 34 * S, by, 68 * S, bh);
-      ctx.restore();
-      ctx.save(); ctx.globalAlpha = pa;
+      pg.addColorStop(0, 'rgba(255,255,255,0.9)'); pg.addColorStop(1, 'rgba(255,255,255,0)');
+      rr(ctx, bx, by, bw, bh, bh / 2); ctx.fillStyle = pg; ctx.fill();
       plain(ctx, '+', ex, by - 4 * S - (1 - pa) * 12 * S, 15 * S, '#b8f2ff', 'center', 900);
-      ctx.restore();
+      ctx.globalAlpha = prevA;
     }
     if (!wings) {
       var ck = cost / max;

@@ -403,8 +403,9 @@
       // auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
       // (Pixel, 2.625x screen: 2.5x ran 51 fps where 2x held 60); it steps up after 10 s of a clean 60
       var start = 0;
-      // Auto starts at <= 2x on a 2D canvas, at full resolution with the WebGL renderer (holds 60 there on a Pixel)
-      var maxStart = Render.gl ? Infinity : AUTO_START_DPR;
+      // Auto starts at <= 2x: above that the extra pixels are barely visible on a phone but cost GPU fill
+      // (a 2.5x phone starts at 2x and steps up to 2.5x after a clean 60 fps)
+      var maxStart = AUTO_START_DPR;
       if (Render.quality === 'auto') while (start < L.length - 1 && L[start].dpr > maxStart + 0.01) start++;
       Render.setLevel(start);
     },
