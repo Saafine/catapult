@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Freeze the current game and santa dog as pinned releases that a host page can embed by hash:
-//   builds/<build>/index.html        the single-file game build (tools/build.mjs)
-//   builds/santa-dog/<hash>.js       santa-dog/santa-dog.js, named by its own content hash
-// Neither is ever changed or deleted afterwards. Prints each URL with the hash the host checks:
-//   game: SHA-256 (hex). The host loads it into a sandboxed iframe (srcdoc) with <base href> at the site root, so
-//         the music comes from the live assets/music/ folder and is not copied per release (audio can't run code).
-//   dog:  Subresource Integrity (sha384-<base64>) for <script integrity="..." crossorigin="anonymous">.
-//   node tools/release.mjs
-// Commit builds/ and push; GitHub Pages then serves them next to the live game.
+// Upload the current game and santa dog to an S3 bucket as pinned releases, served publicly at assetsUrl:
+//   festive/catapult/<build>/index.html   the single-file game build (tools/build.mjs)
+//   festive/catapult/<build>/assets/...   its music, next to it, so the release is self-contained
+//   festive/santa-dog/<hash>.js           santa-dog/santa-dog.js, named by its own content hash
+// A release is never changed: an existing key must hold the same bytes, or the script stops.
+// Prints the game URL (a host page sends the whole tab there) and the dog URL with its
+// Subresource Integrity hash (sha384-<base64>) for <script integrity="..." crossorigin="anonymous">.
+// Where to upload is local, not in the repo: copy release.local.example.json to release.local.json (gitignored).
+//   node tools/release.mjs [--dry-run]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,34 +16,74 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PAGES_URL = 'https://saafine.github.io/catapult/';
+const CONFIG_FILE = path.join(ROOT, 'release.local.json');
+if (!fs.existsSync(CONFIG_FILE)) throw new Error('missing release.local.json: copy release.local.example.json and fill it in');
+const { bucket: BUCKET, assetsUrl: ASSETS_URL } = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+if (!BUCKET || !/^https:\/\/.+\/$/.test(ASSETS_URL || '')) throw new Error('release.local.json needs "bucket" and "assetsUrl" (https, ending in /)');
+const DRY_RUN = process.argv.includes('--dry-run');
+const CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.ogg': 'audio/ogg',
+  '.md': 'text/markdown; charset=utf-8',
+};
 const digest = (algo, buf, enc) => crypto.createHash(algo).update(buf).digest(enc);
+const aws = (args, opts = {}) => execFileSync('aws', args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 
-// write rel once; an existing release must be byte-identical
-function freeze(rel, content) {
-  const dest = path.join(ROOT, rel);
-  if (fs.existsSync(dest)) {
-    if (!fs.readFileSync(dest).equals(content)) throw new Error(rel + ' exists with different content; releases never change');
-    console.log('already released: ' + rel);
-  } else {
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, content);
-    console.log('released ' + rel);
+function exists(key) {
+  try {
+    aws(['s3api', 'head-object', '--bucket', BUCKET, '--key', key]);
+    return true;
+  } catch (e) {
+    if (/Not Found|404/.test(String(e.stderr))) return false;
+    throw new Error('head-object ' + key + ' failed: ' + e.stderr);
   }
-  console.log('  url: ' + PAGES_URL + rel);
+}
+
+function upload(key, file) {
+  const content = fs.readFileSync(file);
+  if (exists(key)) {
+    const live = aws(['s3', 'cp', 's3://' + BUCKET + '/' + key, '-'], { maxBuffer: 64 * 1024 * 1024 });
+    if (!live.equals(content)) throw new Error(key + ' exists with different content; releases never change');
+    console.log('already released: ' + key);
+    return;
+  }
+  const type = CONTENT_TYPES[path.extname(file)];
+  if (!type) throw new Error('no content type for ' + file);
+  if (DRY_RUN) {
+    console.log('would upload ' + key + ' (' + type + ', ' + content.length + ' bytes)');
+    return;
+  }
+  aws(['s3api', 'put-object', '--bucket', BUCKET, '--key', key, '--body', file, '--content-type', type, '--cache-control', CACHE_CONTROL]);
+  console.log('uploaded ' + key);
+}
+
+function filesUnder(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(full) : [full];
+  });
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'catapult-release-'));
 try {
   execFileSync(process.execPath, [path.join(ROOT, 'tools/build.mjs'), '--out=' + tmp], { stdio: 'inherit' });
-  const html = fs.readFileSync(path.join(tmp, 'index.html'));
-  const build = /<meta name="build" content="([0-9a-f]+)">/.exec(html.toString('utf8'))[1];
-  freeze('builds/' + build + '/index.html', html);
-  console.log('  sha256: ' + digest('sha256', html, 'hex'));
+  const html = fs.readFileSync(path.join(tmp, 'index.html'), 'utf8');
+  const build = /<meta name="build" content="([0-9a-f]+)">/.exec(html)[1];
+  const prefix = 'festive/catapult/' + build + '/';
+  // index.html goes last, so its URL never works before its music is there
+  const isPage = (file) => (path.basename(file) === 'index.html' ? 1 : 0);
+  const files = filesUnder(tmp).sort((a, b) => isPage(a) - isPage(b));
+  for (const file of files) upload(prefix + path.relative(tmp, file).split(path.sep).join('/'), file);
+  console.log('game: ' + ASSETS_URL + prefix + 'index.html');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-const dog = fs.readFileSync(path.join(ROOT, 'santa-dog/santa-dog.js'));
-freeze('builds/santa-dog/' + digest('sha256', dog, 'hex').slice(0, 8) + '.js', dog);
-console.log('  integrity: sha384-' + digest('sha384', dog, 'base64'));
+const dogFile = path.join(ROOT, 'santa-dog/santa-dog.js');
+const dog = fs.readFileSync(dogFile);
+const dogKey = 'festive/santa-dog/' + digest('sha256', dog, 'hex').slice(0, 8) + '.js';
+upload(dogKey, dogFile);
+console.log('dog:  ' + ASSETS_URL + dogKey);
+console.log('      integrity: sha384-' + digest('sha384', dog, 'base64'));

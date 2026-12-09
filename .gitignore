@@ -3,3 +3,4 @@ tools/shots/
 *.log
 bench-results/
 dist/
+release.local.json
