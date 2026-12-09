@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Upload the current game and santa dog to an S3 bucket as pinned releases, served publicly at assetsUrl:
-//   festive/catapult/<build>/index.html   the single-file game build (tools/build.mjs)
-//   festive/catapult/<build>/assets/...   its music, next to it, so the release is self-contained
-//   festive/santa-dog/<hash>.html         santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
+//   santa/catapult/<build>/index.html     the single-file game build (tools/build.mjs)
+//   santa/catapult/<build>/assets/...     its music, next to it, so the release is self-contained
+//   santa/santa-dog/<hash>.html           santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
 // A release is never changed: an existing key must hold the same bytes, or the script stops.
-// --promote=<build> makes an uploaded build the live game: copies it to festive/catapult/index.html (+ its assets)
+// --promote=<build> makes an uploaded build the live game: copies it to santa/catapult/index.html (+ its assets)
 // with no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches
 // the page's own URL. Promoting an older build rolls back.
 // Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
@@ -24,10 +24,12 @@ if (!fs.existsSync(CONFIG_FILE)) throw new Error('missing release.local.json: co
 const { bucket: BUCKET, assetsUrl: ASSETS_URL } = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 if (!BUCKET || !/^https:\/\/.+\/$/.test(ASSETS_URL || '')) throw new Error('release.local.json needs "bucket" and "assetsUrl" (https, ending in /)');
 const DRY_RUN = process.argv.includes('--dry-run');
-const PROMOTE = (process.argv.find((a) => a.startsWith('--promote=')) || '').slice('--promote='.length);
+// --promote=<build> or --promote <build> (npm run promote <build>)
+const promoteAt = process.argv.findIndex((a) => a === '--promote' || a.startsWith('--promote='));
+const PROMOTE = promoteAt < 0 ? '' : process.argv[promoteAt].slice('--promote='.length) || process.argv[promoteAt + 1] || '-';
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const LIVE_CACHE_CONTROL = 'no-cache';
-const GAME_PREFIX = 'festive/catapult/';
+const GAME_PREFIX = 'santa/catapult/';
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -110,7 +112,7 @@ try {
   const prefix = GAME_PREFIX + build + '/';
   const files = filesUnder(tmp).sort(pageLast);
   for (const file of files) upload(prefix + path.relative(tmp, file).split(path.sep).join('/'), file);
-  console.log('game: ' + ASSETS_URL + prefix + 'index.html   (make it live: --promote=' + build + ')');
+  console.log('game: ' + ASSETS_URL + prefix + 'index.html   (make it live: npm run promote ' + build + ')');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
@@ -125,7 +127,7 @@ const frameTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santa-dog-release-'));
 try {
   const frameFile = path.join(frameTmp, 'frame.html');
   fs.writeFileSync(frameFile, frame);
-  const frameKey = 'festive/santa-dog/' + digest('sha256', frame, 'hex').slice(0, 8) + '.html';
+  const frameKey = 'santa/santa-dog/' + digest('sha256', frame, 'hex').slice(0, 8) + '.html';
   upload(frameKey, frameFile);
   console.log('dog:  ' + ASSETS_URL + frameKey);
 } finally {

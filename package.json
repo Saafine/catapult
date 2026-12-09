@@ -7,6 +7,9 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "release": "node tools/release.mjs",
+    "release:dry": "node tools/release.mjs --dry-run",
+    "promote": "node tools/release.mjs --promote",
+    "promote:dry": "node tools/release.mjs --dry-run --promote",
     "test": "echo \"Error: no test specified\" && exit 1",
     "bench": "node tools/bench.mjs",
     "bench:compare": "node tools/bench.mjs --base HEAD"
