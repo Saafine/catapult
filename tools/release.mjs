@@ -4,7 +4,7 @@
 //   santa/catapult/<build>/assets/...     its music, next to it, so the release is self-contained
 //   santa/santa-dog/<hash>.html           santa-dog/frame.html with santa-dog.js inlined, named by its own content hash
 // A release is never changed: an existing key must hold the same bytes, or the script stops.
-// --promote=<build> makes an uploaded build the live game: copies it to santa/catapult/index.html (+ its assets)
+// --promote=<build> makes an uploaded build the live game: copies it to santa/index.html (+ its assets)
 // with no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches
 // the page's own URL. Promoting an older build rolls back.
 // Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
@@ -30,6 +30,7 @@ const PROMOTE = promoteAt < 0 ? '' : process.argv[promoteAt].slice('--promote='.
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const LIVE_CACHE_CONTROL = 'no-cache';
 const GAME_PREFIX = 'santa/catapult/';
+const LIVE_PREFIX = 'santa/';
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -78,7 +79,7 @@ function promote(build) {
   const keys = JSON.parse(listed.toString()) || [];
   if (!keys.includes(from + 'index.html')) throw new Error('no release ' + build + ': upload it first');
   for (const key of keys.sort(pageLast)) {
-    const to = GAME_PREFIX + key.slice(from.length);
+    const to = LIVE_PREFIX + key.slice(from.length);
     const type = CONTENT_TYPES[path.extname(key)];
     if (!type) throw new Error('no content type for ' + key);
     if (DRY_RUN) {
@@ -89,7 +90,7 @@ function promote(build) {
       '--metadata-directive', 'REPLACE', '--content-type', type, '--cache-control', LIVE_CACHE_CONTROL]);
     console.log('copied ' + key + ' -> ' + to);
   }
-  console.log('live: ' + ASSETS_URL + GAME_PREFIX + 'index.html (build ' + build + ')');
+  console.log('live: ' + ASSETS_URL + LIVE_PREFIX + 'index.html (build ' + build + ')');
 }
 
 if (PROMOTE) {
