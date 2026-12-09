@@ -8,10 +8,12 @@
 // --promote=<build> makes an uploaded build the live game: copies santa/<build>.html to santa/index.html with
 // no-cache, the one URL players open and bookmark. Open tabs pick it up through DL.Update, which re-fetches the
 // page's own URL. Promoting an older build rolls back.
+// --promote-dog=<hash> does the same for the dog: santa/santa-dog/<hash>.html -> santa/santa-dog.html, the URL the
+// host page embeds, so a new dog needs no change in the host page.
 // Prints the game URL (a host page sends the whole tab there) and the dog frame URL (a host page embeds it
 // in a sandboxed iframe, see the frame notes in santa-dog.js).
 // Where to upload is local, not in the repo: copy release.local.example.json to release.local.json (gitignored).
-//   node tools/release.mjs [--dry-run] [--promote=<build>]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
+//   node tools/release.mjs [--dry-run] [--promote=<build> | --promote-dog=<hash>]     uses the AWS CLI with the default credentials (AWS_PROFILE to pick one)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,13 +27,19 @@ if (!fs.existsSync(CONFIG_FILE)) throw new Error('missing release.local.json: co
 const { bucket: BUCKET, assetsUrl: ASSETS_URL } = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 if (!BUCKET || !/^https:\/\/.+\/$/.test(ASSETS_URL || '')) throw new Error('release.local.json needs "bucket" and "assetsUrl" (https, ending in /)');
 const DRY_RUN = process.argv.includes('--dry-run');
-// --promote=<build> or --promote <build> (npm run promote <build>)
-const promoteAt = process.argv.findIndex((a) => a === '--promote' || a.startsWith('--promote='));
-const PROMOTE = promoteAt < 0 ? '' : process.argv[promoteAt].slice('--promote='.length) || process.argv[promoteAt + 1] || '-';
+// --flag=<id> or --flag <id> (npm run promote <id>)
+function argValue(flag) {
+  const at = process.argv.findIndex((a) => a === flag || a.startsWith(flag + '='));
+  return at < 0 ? '' : process.argv[at].slice(flag.length + 1) || process.argv[at + 1] || '-';
+}
+const PROMOTE = argValue('--promote');
+const PROMOTE_DOG = argValue('--promote-dog');
 const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const LIVE_CACHE_CONTROL = 'no-cache';
 const GAME_PREFIX = 'santa/';
 const LIVE_KEY = GAME_PREFIX + 'index.html';
+const DOG_PREFIX = 'santa/santa-dog/';
+const DOG_LIVE_KEY = 'santa/santa-dog.html';
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -73,22 +81,23 @@ function upload(key, file) {
 const isPage = (file) => (path.basename(file) === 'index.html' ? 1 : 0);
 const pageLast = (a, b) => isPage(a) - isPage(b);
 
-function promote(build) {
-  if (!/^[0-9a-f]{8}$/.test(build)) throw new Error('--promote needs an 8-character build id');
-  const from = GAME_PREFIX + build + '.html';
-  if (!exists(from)) throw new Error('no release ' + build + ': upload it first');
+function promote(id, prefix, liveKey) {
+  if (!/^[0-9a-f]{8}$/.test(id)) throw new Error('promote needs an 8-character id');
+  const from = prefix + id + '.html';
+  if (!exists(from)) throw new Error('no release ' + from + ': upload it first');
   if (DRY_RUN) {
-    console.log('would copy ' + from + ' -> ' + LIVE_KEY);
+    console.log('would copy ' + from + ' -> ' + liveKey);
     return;
   }
-  aws(['s3api', 'copy-object', '--bucket', BUCKET, '--copy-source', BUCKET + '/' + from, '--key', LIVE_KEY,
+  aws(['s3api', 'copy-object', '--bucket', BUCKET, '--copy-source', BUCKET + '/' + from, '--key', liveKey,
     '--metadata-directive', 'REPLACE', '--content-type', CONTENT_TYPES['.html'], '--cache-control', LIVE_CACHE_CONTROL]);
-  console.log('copied ' + from + ' -> ' + LIVE_KEY);
-  console.log('live: ' + ASSETS_URL + LIVE_KEY + ' (build ' + build + ')');
+  console.log('copied ' + from + ' -> ' + liveKey);
+  console.log('live: ' + ASSETS_URL + liveKey + ' (' + id + ')');
 }
 
-if (PROMOTE) {
-  promote(PROMOTE);
+if (PROMOTE || PROMOTE_DOG) {
+  if (PROMOTE) promote(PROMOTE, GAME_PREFIX, LIVE_KEY);
+  if (PROMOTE_DOG) promote(PROMOTE_DOG, DOG_PREFIX, DOG_LIVE_KEY);
   process.exit(0);
 }
 
@@ -121,9 +130,9 @@ const frameTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santa-dog-release-'));
 try {
   const frameFile = path.join(frameTmp, 'frame.html');
   fs.writeFileSync(frameFile, frame);
-  const frameKey = 'santa/santa-dog/' + digest('sha256', frame, 'hex').slice(0, 8) + '.html';
-  upload(frameKey, frameFile);
-  console.log('dog:  ' + ASSETS_URL + frameKey);
+  const dogId = digest('sha256', frame, 'hex').slice(0, 8);
+  upload(DOG_PREFIX + dogId + '.html', frameFile);
+  console.log('dog:  ' + ASSETS_URL + DOG_PREFIX + dogId + '.html   (make it live: npm run promote:dog ' + dogId + ')');
 } finally {
   fs.rmSync(frameTmp, { recursive: true, force: true });
 }

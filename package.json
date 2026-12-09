@@ -10,6 +10,8 @@
     "release:dry": "node tools/release.mjs --dry-run",
     "promote": "node tools/release.mjs --promote",
     "promote:dry": "node tools/release.mjs --dry-run --promote",
+    "promote:dog": "node tools/release.mjs --promote-dog",
+    "promote:dog:dry": "node tools/release.mjs --dry-run --promote-dog",
     "test": "echo \"Error: no test specified\" && exit 1",
     "bench": "node tools/bench.mjs",
     "bench:compare": "node tools/bench.mjs --base HEAD"
